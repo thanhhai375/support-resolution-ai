@@ -353,6 +353,11 @@ async def run_migrations(engine: Any) -> None:
                     "ALTER TABLE copilot_packages ADD CONSTRAINT chk_copilot_approval_status "
                     "CHECK (UPPER(approval_status) IN ('PENDING', 'APPROVED', 'REJECTED'))"
                 ))
+                # CRM-67: ensure missing copilot_packages columns exist if table was created with older schema
+                await conn.execute(text("ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS intent VARCHAR(50);"))
+                await conn.execute(text("ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS next_step TEXT;"))
+                await conn.execute(text("ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS draft TEXT;"))
+                await conn.execute(text("ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS draft_response TEXT;"))
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
