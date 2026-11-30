@@ -151,15 +151,6 @@ def test_flow3_engineer_can_approve_and_staff_cannot(e2e_client, e2e_tokens, e2e
     assert ok.json()["status"] == "RESOLVED"
 
 
-@pytest.mark.xfail(
-    reason=(
-        "BUG: duyệt Support Package không lưu được vào DB tạo từ docs/database/schema.sql: "
-        "(1) bảng copilot_packages thiếu cột intent/next_step/draft/draft_response nên gói không được lưu; "
-        "(2) CHECK chk_copilot_approval_status chỉ cho 'Pending/Approved/Rejected' nhưng code ghi 'APPROVED'. "
-        "Bỏ xfail sau khi Dev sửa."
-    ),
-    strict=True,
-)
 def test_flow3_approval_status_persisted_as_approved(e2e_client, e2e_tokens, e2e_users, e2e_sql, e2e_ingested):
     """Flow 3 theo CRM-48: sinh Support Package -> ENGINEER duyệt -> approval_status = APPROVED trong DB."""
     staff = e2e_tokens["staff"]
