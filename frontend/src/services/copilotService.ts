@@ -18,6 +18,10 @@ export const isCopilotDemo = (token: string | null) => DEMO_AUTH_ENABLED && read
 const fixtures = new Map<string, CopilotDraft>()
 const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
+function optionalText(value: unknown) {
+  return typeof value === 'string' ? value.trim() || undefined : undefined
+}
+
 function parsePackage(value: unknown): CopilotDraft {
   if (!value || typeof value !== 'object') throw new Error('Support Package không hợp lệ.')
   const item = value as Record<string, unknown>
@@ -25,7 +29,22 @@ function parsePackage(value: unknown): CopilotDraft {
   const citations = Array.isArray(item.citations) ? item.citations.map((raw, index): KnowledgeExcerpt => {
     const c = raw as Record<string, unknown>
     if (!c || typeof c.document_title !== 'string' || typeof c.content_snippet !== 'string' || typeof c.page_number !== 'number') throw new Error('Trích dẫn từ Backend không hợp lệ.')
-    return { id: String(c.passage_id || `source-${index + 1}`), title: String(c.section || c.document_title), document: c.document_title, page: c.page_number, content: c.content_snippet, revision: String(c.version || 'Chưa xác định'), productLine: 'Chưa xác định' }
+    const section = optionalText(c.section)
+    return {
+      id: optionalText(c.passage_id) ?? `source-${index + 1}`,
+      title: section ?? c.document_title,
+      document: c.document_title,
+      page: c.page_number,
+      content: c.content_snippet,
+      productLine: 'Chưa xác định',
+      section,
+      documentCode: optionalText(c.document_code),
+      revision: optionalText(c.revision) ?? optionalText(c.version),
+      status: optionalText(c.status)?.toLowerCase(),
+      deepLink: optionalText(c.deep_link),
+      stableRef: optionalText(c.stable_ref),
+      supersessionRef: optionalText(c.supersession_ref),
+    }
   }) : []
   return { intent: item.intent, draft: item.draft, citations, approval_status: 'PENDING', rejection_reason: null,
     missing_facts: Array.isArray(item.missing_facts) ? item.missing_facts.filter((v): v is string => typeof v === 'string') : [],

@@ -5,7 +5,7 @@ import type { Ticket } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
 import { exportCopilotPdf, getCopilot, isCopilotDemo, reviewCopilot, type CopilotDraft } from '../services/copilotService'
 import SourceViewer from './SourceViewer'
-import type { KnowledgeExcerpt } from '../data/knowledge'
+import { isOutdatedSource, type KnowledgeExcerpt } from '../data/knowledge'
 import './ReviewApprovalPanel.css'
 
 export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ticket; onApproved: () => void }) {
@@ -88,7 +88,10 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
       {dirty && <p className="crm30-helper">Có chỉnh sửa chưa lưu. Nội dung sẽ được gửi kèm khi phê duyệt hoặc từ chối.</p>}
       <div className="copilot-citations"><h3>Tài liệu trích dẫn</h3>
         {data.citations.length === 0 && <p>Chưa có trích dẫn.</p>}
-        {data.citations.map(item => <button key={item.id} className="evidence-source-button" onClick={() => setSelected(item)}>Xem tài liệu nguồn {item.id} · {item.title} · Trang {item.page}</button>)}
+        {data.citations.map((item, index) => <button key={`${item.id}-${index}`} className="evidence-source-button" aria-haspopup="dialog" onClick={() => setSelected(item)}>
+          Xem tài liệu nguồn · {item.document} · Trang {item.page}
+          {isOutdatedSource(item) && <span className="kb-source-warning">Tài liệu đã hết hiệu lực</span>}
+        </button>)}
       </div>
       {data.approval_status === 'REJECTED' && <p className="crm30-reason"><strong>Lý do từ chối:</strong> {data.rejection_reason || 'Chưa có lý do.'}</p>}
       {canReview && !ticketFinal && data.approval_status === 'PENDING' && <div className="crm30-actions">
@@ -111,6 +114,6 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
           <button className="crm30-reject-confirm" disabled={busy || !reason.trim()}>{busy ? 'Đang xử lý…' : 'Xác nhận từ chối'}</button></div>
       </form>
     </dialog>
-    <SourceViewer excerpt={selected} onClose={() => setSelected(null)} illustrative={isCopilotDemo(token)} />
+    <SourceViewer excerpt={selected} onClose={() => setSelected(null)} illustrative={isCopilotDemo(token)} focusExcerpt />
   </section>
 }
