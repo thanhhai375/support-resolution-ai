@@ -7,7 +7,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { exportCopilotPdf, getCopilot, isCopilotDemo, reviewCopilot, type CopilotDraft } from '../services/copilotService'
 import SourceViewer from './SourceViewer'
 import WorkspaceState from './WorkspaceState'
-import type { KnowledgeExcerpt } from '../data/knowledge'
+import { isOutdatedSource, type KnowledgeExcerpt } from '../data/knowledge'
 import './ReviewApprovalPanel.css'
 
 const intentLabels: Record<string, string> = {
@@ -108,13 +108,27 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
           <span className="enterprise-tag">{data.citations.length} nguồn</span>
         </div>
         {data.citations.length === 0 && <p className="crm30-helper">Chưa có trích dẫn.</p>}
-        {data.citations.map(item => (
-          <button key={item.id} type="button" className="evidence-source-button" onClick={() => setSelected(item)} aria-label={`Xem tài liệu nguồn ${item.id} · ${item.title} · Trang ${item.page}`}>
-            <FileText size={18} aria-hidden="true" />
-            <span><strong>{item.title}</strong><small>{item.id} · Trang {item.page}</small></span>
-            <ArrowUpRight size={16} aria-hidden="true" />
-          </button>
-        ))}
+        {data.citations.map((item, index) => {
+          const outdated = isOutdatedSource(item)
+          return (
+            <button
+              key={`${item.id}-${index}`}
+              type="button"
+              className="evidence-source-button"
+              aria-haspopup="dialog"
+              aria-label={`Xem tài liệu nguồn · ${item.document} · Trang ${item.page}${outdated ? ' · Tài liệu đã hết hiệu lực' : ''}`}
+              onClick={() => setSelected(item)}
+            >
+              <FileText size={18} aria-hidden="true" />
+              <span>
+                <strong>{item.document}</strong>
+                <small>{item.id} · Trang {item.page}{item.section ? ` · ${item.section}` : ''}</small>
+                {outdated && <span className="kb-source-warning">Tài liệu đã hết hiệu lực</span>}
+              </span>
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </button>
+          )
+        })}
       </section>
       {data.approval_status === 'REJECTED' && <p className="crm30-reason"><strong>Lý do từ chối:</strong> {data.rejection_reason || 'Chưa có lý do.'}</p>}
       {canReview && !ticketFinal && data.approval_status === 'PENDING' && <div className="crm30-actions">
@@ -141,6 +155,6 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
           <button className="crm30-reject-confirm" disabled={busy || !reason.trim()}>{busy ? 'Đang xử lý…' : 'Xác nhận từ chối'}</button></div>
       </form>
     </dialog>
-    <SourceViewer excerpt={selected} onClose={() => setSelected(null)} illustrative={isCopilotDemo(token)} />
+    <SourceViewer excerpt={selected} onClose={() => setSelected(null)} illustrative={isCopilotDemo(token)} focusExcerpt />
   </section>
 }
