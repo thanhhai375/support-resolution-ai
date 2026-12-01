@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration 004: deletion_ledgers   (CRM-63 / SEC-04)
+-- Migration 005: deletion_ledgers   (CRM-63 / SEC-04)
 -- SongNhat Copilot — Sổ cái thu hồi & xóa dữ liệu
 -- Idempotent: an toàn khi chạy nhiều lần (CREATE TABLE IF NOT EXISTS)
 -- ============================================================

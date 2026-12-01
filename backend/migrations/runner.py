@@ -353,9 +353,25 @@ async def run_migrations(engine: Any) -> None:
                     "ALTER TABLE copilot_packages ADD CONSTRAINT chk_copilot_approval_status "
                     "CHECK (UPPER(approval_status) IN ('PENDING', 'APPROVED', 'REJECTED'))"
                 ))
+                # CRM-67: ensure missing copilot_packages columns exist if table was created with older schema
+                await conn.execute(text("ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS intent VARCHAR(50);"))
+                await conn.execute(text("ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS next_step TEXT;"))
+                await conn.execute(text("ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS draft TEXT;"))
+                await conn.execute(text("ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS draft_response TEXT;"))
+                # CRM-61: add telemetry, grounding, and budget hold columns safely.
+                for ddl in (
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS model_version VARCHAR(100)",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS prompt_version VARCHAR(100)",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS token_usage JSONB DEFAULT '{}'::jsonb",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS latency_ms DOUBLE PRECISION",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS package_status VARCHAR(30) DEFAULT 'COMPLETED'",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS hold_reason TEXT",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS grounding_score DOUBLE PRECISION",
+                ):
+                    await conn.execute(text(ddl))
 
-                # CRM-63 / SEC-04: Migration 004 — deletion_ledgers (idempotent)
-                logger.info("Thực thi migration 004: deletion_ledgers...")
+                # CRM-63 / SEC-04: Migration 005 — deletion_ledgers (idempotent)
+                logger.info("Thực thi migration 005: deletion_ledgers...")
                 _deletion_ledgers_sql = (
                     "CREATE TABLE IF NOT EXISTS deletion_ledgers ("
                     "    id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),"
@@ -390,9 +406,8 @@ async def run_migrations(engine: Any) -> None:
                     "CREATE INDEX IF NOT EXISTS idx_deletion_requested_at "
                     "ON deletion_ledgers(requested_at);"
                 ))
-
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
-            logger.info("Hoàn tất migration 004: deletion_ledgers thành công!")
+            logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
             async with engine.begin() as conn:

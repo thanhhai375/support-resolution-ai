@@ -383,8 +383,8 @@ curl -s "http://localhost:8000/api/v1/deletion-ledger?entity_type=KNOWLEDGE_PASS
 | `docker-compose.yml` | Cấu hình 4 container + volume độc lập + network |
 | `docs/database/schema.sql` | Schema đầy đủ bao gồm `deletion_ledgers` |
 | `backend/migrations/001_initial_schema.sql` | Migration cơ sở bao gồm `deletion_ledgers` |
-| `backend/migrations/004_deletion_ledgers.sql` | Migration riêng cho `deletion_ledgers` |
-| `backend/migrations/runner.py` | Tự động chạy migration 004 khi startup |
+| `backend/migrations/005_deletion_ledgers.sql` | Migration riêng cho `deletion_ledgers` |
+| `backend/migrations/runner.py` | Tự động chạy migration 005 khi startup |
 | `backend/models.py` | ORM model `DeletionLedger` |
 | `backend/app/services/deletion_ledger_service.py` | Service xử lý thu hồi & invalidation |
 | `backend/app/api/v1/deletion_ledger.py` | REST API endpoints (ADMIN/MANAGER only) |

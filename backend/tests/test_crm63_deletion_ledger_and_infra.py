@@ -2,7 +2,7 @@
 
 Kiểm tra:
 1. Schema deletion_ledgers đồng bộ trong schema.sql, 001_initial_schema.sql,
-   004_deletion_ledgers.sql và ORM model DeletionLedger.
+   005_deletion_ledgers.sql và ORM model DeletionLedger.
 2. Luồng thu hồi tài liệu tạo bản ghi deletion_ledger và invalidation trong < 5 phút.
 3. Nguồn bị thu hồi bị chặn ở revocation_repository.
 4. docker-compose.yml khai báo đủ 4 service chính với volume và CAMUNDA_URL.
@@ -26,7 +26,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]  # backend/
 
 SCHEMA_SQL         = REPO_ROOT / "docs" / "database" / "schema.sql"
 MIGRATION_001      = BACKEND_DIR / "migrations" / "001_initial_schema.sql"
-MIGRATION_004      = BACKEND_DIR / "migrations" / "004_deletion_ledgers.sql"
+MIGRATION_005      = BACKEND_DIR / "migrations" / "005_deletion_ledgers.sql"
 DOCKER_COMPOSE     = REPO_ROOT / "docker-compose.yml"
 BACKUP_SH          = REPO_ROOT / "scripts" / "backup_db.sh"
 RESTORE_SH         = REPO_ROOT / "scripts" / "restore_db.sh"
@@ -68,12 +68,12 @@ class TestDeletionLedgerSchema:
     def test_migration_001_has_deletion_ledgers(self):
         self._assert_table_in_sql(MIGRATION_001)
 
-    def test_migration_004_exists_and_has_deletion_ledgers(self):
-        assert MIGRATION_004.exists(), "File migration 004_deletion_ledgers.sql không tồn tại"
-        content = MIGRATION_004.read_text(encoding="utf-8")
+    def test_migration_005_exists_and_has_deletion_ledgers(self):
+        assert MIGRATION_005.exists(), "File migration 005_deletion_ledgers.sql không tồn tại"
+        content = MIGRATION_005.read_text(encoding="utf-8")
         assert "deletion_ledgers" in content
         assert "CREATE TABLE IF NOT EXISTS" in content, (
-            "Migration 004 phải dùng CREATE TABLE IF NOT EXISTS (idempotent)"
+            "Migration 005 phải dùng CREATE TABLE IF NOT EXISTS (idempotent)"
         )
         assert "sla_deadline_at" in content
         assert "INTERVAL '5 minutes'" in content
@@ -84,9 +84,9 @@ class TestDeletionLedgerSchema:
         assert "idx_deletion_status" in content
         assert "idx_deletion_requested_at" in content
 
-    def test_migration_004_idempotent(self):
+    def test_migration_005_idempotent(self):
         """Phải chứa IF NOT EXISTS để idempotent."""
-        content = MIGRATION_004.read_text(encoding="utf-8")
+        content = MIGRATION_005.read_text(encoding="utf-8")
         assert "IF NOT EXISTS" in content
 
     def test_schema_entity_type_values(self):
@@ -535,7 +535,7 @@ class TestSchemaConsistency:
 
     def test_deletion_ledgers_in_all_sql_files(self):
         """deletion_ledgers phải xuất hiện trong tất cả 3 file SQL."""
-        files = [SCHEMA_SQL, MIGRATION_001, MIGRATION_004]
+        files = [SCHEMA_SQL, MIGRATION_001, MIGRATION_005]
         for f in files:
             assert f.exists(), f"File không tồn tại: {f}"
             content = f.read_text(encoding="utf-8")
@@ -545,8 +545,8 @@ class TestSchemaConsistency:
 
     def test_sla_5_minutes_consistent(self):
         """Tất cả các file SQL phải dùng INTERVAL '5 minutes'."""
-        # schema.sql và 004 phải có
-        for f in [SCHEMA_SQL, MIGRATION_004]:
+        # schema.sql và 005 phải có
+        for f in [SCHEMA_SQL, MIGRATION_005]:
             content = f.read_text(encoding="utf-8")
             assert "5 minutes" in content, (
                 f"INTERVAL '5 minutes' thiếu trong {f.name}"

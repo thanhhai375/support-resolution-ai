@@ -229,6 +229,9 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
 
     ticket_id UUID NOT NULL,
 
+    -- Phân loại ý định yêu cầu
+    intent VARCHAR(50),
+
     -- Tóm tắt tình huống
     case_summary TEXT NOT NULL,
 
@@ -237,6 +240,11 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
 
     -- Nguồn trích dẫn tài liệu
     citations JSONB NOT NULL DEFAULT '[]'::JSONB,
+
+    -- Hướng dẫn bước kế tiếp và bản thảo phản hồi
+    next_step TEXT,
+    draft TEXT,
+    draft_response TEXT,
 
     -- Trạng thái phê duyệt
     approval_status VARCHAR(20) NOT NULL DEFAULT 'Pending',
@@ -255,10 +263,10 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
 
     CONSTRAINT chk_copilot_approval_status
         CHECK (
-            approval_status IN (
-                'Pending',
-                'Approved',
-                'Rejected'
+            UPPER(approval_status) IN (
+                'PENDING',
+                'APPROVED',
+                'REJECTED'
             )
         ),
 
