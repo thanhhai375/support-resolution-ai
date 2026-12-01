@@ -10,7 +10,7 @@ Lưu kết quả: py -m pytest tests/test_crm62_e2e_pipeline.py -v -rs --junitxm
 from __future__ import annotations
 import uuid
 import pytest
-from tests.conftest import SAMPLE_CSV
+from tests.conftest import e2e_sample_csv
 
 NORMAL = "Xin tài liệu hướng dẫn cho biến tần SD700 lỗi E001 khi tăng tốc"
 HAZARD = "Tủ điện đang bốc khói, có tia lửa, cần chuyển kỹ sư khẩn cấp"
@@ -26,7 +26,7 @@ def create_ticket(client, staff, title, description):
 
 def test_crm65_route_contract(e2e_app):
     """Các API chính có thật trong cùng ứng dụng FastAPI."""
-    paths = {(m, r.path) for r in e2e_app.routes for m in getattr(r, 'methods', [])}
+    paths = e2e_app.openapi()["paths"]
     for method, path in [
         ('POST', '/api/auth/login'),
         ('POST', '/api/v1/ingestion/upload'),
@@ -34,7 +34,7 @@ def test_crm65_route_contract(e2e_app):
         ('PATCH', '/api/v1/copilot/{ticket_id}/approve'),
         ('GET', '/api/v1/copilot/{ticket_id}/export'),
     ]:
-        assert (method, path) in paths, f'API thiếu: {method} {path}'
+        assert method.lower() in paths.get(path, {}), f'API thiếu: {method} {path}'
 
 
 def test_crm65_staff_ingests_real_db(e2e_client, e2e_tokens, e2e_sql):
@@ -42,8 +42,7 @@ def test_crm65_staff_ingests_real_db(e2e_client, e2e_tokens, e2e_sql):
     staff=e2e_tokens['staff']
     assert staff.get('Authorization', '').startswith('Bearer ')
     before=e2e_sql('SELECT count(*) FROM knowledge_passages')[0][0]
-    with open(SAMPLE_CSV, 'rb') as f:
-        res=e2e_client.post('/api/v1/ingestion/upload', files={'file': ('curated_knowledge_passages.csv',f,'text/csv')},data={'import_type':'increment'})
+    res=e2e_client.post('/api/v1/ingestion/upload', files={'file': ('curated_knowledge_passages.csv',e2e_sample_csv(),'text/csv')},data={'import_type':'increment'})
     assert res.status_code == 200, res.text
     body=res.json()
     assert body.get('db_available') is True, body

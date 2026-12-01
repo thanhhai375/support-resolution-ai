@@ -17,7 +17,7 @@ import uuid
 
 import pytest
 
-from tests.conftest import SAMPLE_CSV
+from tests.conftest import e2e_sample_csv
 
 HAZARD_TEXT = "Tủ điện đang bốc khói, có tia lửa"
 NORMAL_TEXT = "Biến tần SD700 báo lỗi E001 quá dòng khi tăng tốc"
@@ -50,12 +50,11 @@ def e2e_ingested(e2e_client, e2e_tokens):
     staff = e2e_tokens["staff"]
     # Lần GET đầu cũng khởi tạo sản phẩm DRIVES/MOTORS (cần cho khóa ngoại khi ghi CSV).
     before = _knowledge_items(e2e_client, staff)["total"]
-    with open(SAMPLE_CSV, "rb") as f:
-        res = e2e_client.post(
-            "/api/v1/ingestion/upload",
-            files={"file": ("curated_knowledge_passages.csv", f, "text/csv")},
-            data={"import_type": "increment"},
-        )
+    res = e2e_client.post(
+        "/api/v1/ingestion/upload",
+        files={"file": ("curated_knowledge_passages.csv", e2e_sample_csv(), "text/csv")},
+        data={"import_type": "increment"},
+    )
     after = _knowledge_items(e2e_client, staff)["total"]
     return {"response": res, "before": before, "after": after}
 
