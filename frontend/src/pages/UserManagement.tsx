@@ -1,4 +1,3 @@
-
 import { useMemo, useState } from 'react'
 import {
   Users,
@@ -6,7 +5,14 @@ import {
   UserX,
   Search,
   Pencil,
+  ArrowRight,
+  Info,
+  RotateCcw,
+  ShieldCheck,
+  X,
 } from 'lucide-react'
+import WorkspaceState from '../components/WorkspaceState'
+import WorkspaceDialog from '../components/WorkspaceDialog'
 import type { UserRole } from '../auth/token'
 
 interface ManagedUser {
@@ -56,6 +62,20 @@ const demoUsers: ManagedUser[] = [
     isActive: false,
   },
 ]
+
+function UserIdentity({ user }: { user: ManagedUser }) {
+  const initials = user.fullName.trim().split(/\s+/).slice(0, 2).map(name => name[0]).join('').toLocaleUpperCase('vi')
+  return (
+    <div className="user-account">
+      <span className={`user-avatar ${user.role.toLowerCase()}`} aria-hidden="true">{initials}</span>
+      <div><strong>{user.fullName}</strong><small>{user.email}</small></div>
+    </div>
+  )
+}
+
+function AccountStatus({ active }: { active: boolean }) {
+  return <span className={`user-status-badge ${active ? 'active' : 'inactive'}`}>{active ? 'Đang hoạt động' : 'Đã vô hiệu hóa'}</span>
+}
 
 export default function UserManagement() {
   const [search, setSearch] = useState('')
@@ -145,458 +165,138 @@ function saveRole() {
 }
 
   return (
-    <div className="user-management-page">
-      <div className="page-title-row">
+    <div className="enterprise-page user-management-page">
+      <header className="page-title-row">
         <div>
           <h1>Quản lý người dùng</h1>
-          <p className="subtitle">
-            Quản lý tài khoản và quyền truy cập hệ thống.
-          </p>
+          <p className="subtitle">Theo dõi tài khoản, vai trò và trạng thái truy cập.</p>
         </div>
-      </div>
+      </header>
 
-      <p className="user-management-notice" role="note">
-        Dữ liệu minh họa — chưa kết nối API quản lý
-        tài khoản thực tế.
-      </p>
+      <p className="enterprise-notice" role="note"><Info size={18} aria-hidden="true" /> Dữ liệu minh họa. Thay đổi trên màn hình chỉ áp dụng trong phiên hiện tại.</p>
 
-      {/* Thống kê tài khoản */}
       <div className="user-stats-grid">
         <section className="panel user-stat-card">
-          <span className="user-stat-icon total">
-            <Users size={24} />
-          </span>
-          <div>
-            <p>Tổng tài khoản</p>
-            <strong>{totalUsers}</strong>
-          </div>
+          <span className="user-stat-icon total"><Users size={21} aria-hidden="true" /></span>
+          <div><p>Tổng tài khoản</p><strong>{totalUsers}</strong></div>
         </section>
-
         <section className="panel user-stat-card">
-          <span className="user-stat-icon active">
-            <UserCheck size={24} />
-          </span>
-          <div>
-            <p>Đang hoạt động</p>
-            <strong>{activeUsers}</strong>
-          </div>
+          <span className="user-stat-icon active"><UserCheck size={21} aria-hidden="true" /></span>
+          <div><p>Đang hoạt động</p><strong>{activeUsers}</strong></div>
         </section>
-
         <section className="panel user-stat-card">
-          <span className="user-stat-icon inactive">
-            <UserX size={24} />
-          </span>
-          <div>
-            <p>Đã vô hiệu hóa</p>
-            <strong>{inactiveUsers}</strong>
-          </div>
+          <span className="user-stat-icon inactive"><UserX size={21} aria-hidden="true" /></span>
+          <div><p>Đã vô hiệu hóa</p><strong>{inactiveUsers}</strong></div>
         </section>
       </div>
 
-      {/* Danh sách người dùng */}
-      <section className="panel user-table-panel">
-        <div className="user-table-heading">
-          <h2>Danh sách tài khoản</h2>
-          <p className="subtitle">
-            Tra cứu người dùng theo vai trò và trạng thái.
-          </p>
+      <section className="panel user-table-panel enterprise-table-card" aria-labelledby="user-table-title">
+        <div className="enterprise-section-heading enterprise-table-heading">
+          <h2 id="user-table-title">Danh sách tài khoản</h2>
         </div>
-
-        {/* Bộ lọc */}
         <div className="user-table-toolbar">
           <label className="user-search-box">
-            <Search size={18} aria-hidden="true" />
-            <input
-              type="search"
-              placeholder="Tìm tên hoặc email..."
-              aria-label="Tìm kiếm người dùng"
-              value={search}
-              onChange={event =>
-                setSearch(event.target.value)
-              }
-            />
+            <Search size={17} aria-hidden="true" />
+            <input type="search" placeholder="Tìm tên hoặc email…" aria-label="Tìm kiếm người dùng" value={search} onChange={event => setSearch(event.target.value)} />
           </label>
-
-          <select
-            aria-label="Lọc theo vai trò"
-            value={roleFilter}
-            onChange={event =>
-              setRoleFilter(event.target.value)
-            }
-          >
+          <select aria-label="Lọc theo vai trò" value={roleFilter} onChange={event => setRoleFilter(event.target.value)}>
             <option value="ALL">Tất cả vai trò</option>
-            <option value="STAFF">Nhân viên hỗ trợ</option>
-            <option value="ENGINEER">Kỹ sư</option>
-            <option value="MANAGER">Quản lý</option>
-            <option value="ADMIN">Quản trị viên</option>
+            {Object.entries(roleLabels).map(([role, label]) => <option key={role} value={role}>{label}</option>)}
           </select>
-
-          <select
-            aria-label="Lọc theo trạng thái"
-            value={statusFilter}
-            onChange={event =>
-              setStatusFilter(event.target.value)
-            }
-          >
+          <select aria-label="Lọc theo trạng thái" value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
             <option value="ALL">Tất cả trạng thái</option>
             <option value="ACTIVE">Đang hoạt động</option>
             <option value="INACTIVE">Đã vô hiệu hóa</option>
           </select>
-
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={resetFilters}
-          >
-            Xóa bộ lọc
-          </button>
+          <button type="button" className="secondary-button" onClick={resetFilters}><RotateCcw size={16} aria-hidden="true" /> Xóa bộ lọc</button>
         </div>
-
-        {/* Bảng tài khoản */}
-        <div className="user-table-wrapper">
-          <table className="user-management-table">
-            <thead>
-              <tr>
-                <th>Người dùng</th>
-                <th>Vai trò</th>
-                <th>Trạng thái</th>
-                <th>Thao tác</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {filteredUsers.map(user => (
-                <tr key={user.id}>
-                  <td>
-                    <div className="user-account">
-                      <span className="user-avatar">
-                        {user.fullName.charAt(0)}
-                      </span>
-
-                      <div>
-                        <strong>{user.fullName}</strong>
-                        <small>{user.email}</small>
-                      </div>
-                    </div>
-                  </td>
-
-                  <td>
-                    <span
-                      className={`user-role-badge ${user.role.toLowerCase()}`}
-                    >
-                      {roleLabels[user.role]}
-                    </span>
-                  </td>
-
-                  <td>
-                    <span
-                      className={`user-status-badge ${
-                        user.isActive
-                          ? 'active'
-                          : 'inactive'
-                      }`}
-                    >
-                      {user.isActive
-                        ? 'Đang hoạt động'
-                        : 'Đã vô hiệu hóa'}
-                    </span>
-                  </td>
-                    <td>
-                      {user.id === '1' ? (
-                        <span className="user-protected-label">
-                          Được bảo vệ
-                        </span>
-                      ) : (
-                        <div className="user-row-actions">
-                          <button
-                            type="button"
-                            className="user-action-button edit"
-                            title="Thay đổi vai trò"
-                            aria-label="Thay đổi vai trò"
-                            onClick={() => openRoleModal(user)}
-                          >
-                            <Pencil size={17} />
-                          </button>
-
-                          <button
-                            type="button"
-                            className={`user-action-button ${
-                              user.isActive ? 'disable' : 'enable'
-                            }`}
-                            title={
-                              user.isActive
-                                ? 'Vô hiệu hóa tài khoản'
-                                : 'Kích hoạt tài khoản'
-                            }
-                            aria-label={
-                            user.isActive
-                              ? 'Vô hiệu hóa tài khoản'
-                              : 'Kích hoạt tài khoản'
-                          }
-                          onClick={() => setStatusUser(user)}
-                          >
-                            {user.isActive ? (
-                              <UserX size={18} />
-                            ) : (
-                              <UserCheck size={18} />
-                            )}
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                </tr>
-              ))}
-
-              {filteredUsers.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="user-empty">
-                    Không tìm thấy tài khoản phù hợp.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="user-table-footer" role="status">
-          Hiển thị {filteredUsers.length}/{totalUsers} tài khoản
-        </div>
+        {filteredUsers.length === 0 ? (
+          <WorkspaceState title="Không tìm thấy tài khoản phù hợp" description="Thử đổi từ khóa hoặc xóa bộ lọc.">
+            <button className="secondary-button" onClick={resetFilters}>Hiện tất cả tài khoản</button>
+          </WorkspaceState>
+        ) : <>
+          <p className="enterprise-table-hint">Cuộn ngang để xem trạng thái và thao tác.</p>
+          <div className="user-table-wrapper" role="region" aria-label="Bảng tài khoản" tabIndex={0}>
+            <table className="user-management-table">
+              <thead><tr>
+                <th scope="col">Người dùng</th><th scope="col">Vai trò</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th>
+              </tr></thead>
+              <tbody>
+                {filteredUsers.map(user => {
+                  const statusAction = user.isActive ? 'Vô hiệu hóa tài khoản' : 'Kích hoạt tài khoản'
+                  return (
+                    <tr key={user.id}>
+                      <td><UserIdentity user={user} /></td>
+                      <td><span className={`user-role-badge ${user.role.toLowerCase()}`}>{roleLabels[user.role]}</span></td>
+                      <td><AccountStatus active={user.isActive} /></td>
+                      <td>
+                        {user.id === '1' ? (
+                          <span className="user-protected-label enterprise-inline"><ShieldCheck size={16} aria-hidden="true" /> Được bảo vệ</span>
+                        ) : (
+                          <div className="user-row-actions">
+                            <button type="button" className="user-action-button edit" title="Thay đổi vai trò" aria-label={`Thay đổi vai trò của ${user.fullName}`} onClick={() => openRoleModal(user)}><Pencil size={16} aria-hidden="true" /></button>
+                            <button type="button" className={`user-action-button ${user.isActive ? 'disable' : 'enable'}`} title={statusAction} aria-label={`${statusAction} ${user.fullName}`} onClick={() => setStatusUser(user)}>
+                              {user.isActive ? <UserX size={17} aria-hidden="true" /> : <UserCheck size={17} aria-hidden="true" />}
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>}
+        <div className="user-table-footer" role="status">Hiển thị {filteredUsers.length}/{totalUsers} tài khoản</div>
       </section>
 
-{editingUser && (
-  <div
-    className="modal-backdrop"
-    onMouseDown={event => {
-      if (event.target === event.currentTarget) {
-        setEditingUser(null)
-      }
-    }}
-  >
-    <section
-      className="dialog-card user-role-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="user-role-modal-title"
-      onKeyDown={event => {
-        if (event.key === 'Escape') {
-          setEditingUser(null)
-        }
-      }}
-    >
-      <div className="dialog-heading">
-        <div>
-          <span className="dialog-kicker">
-            QUẢN TRỊ PHÂN QUYỀN
-          </span>
-          <h2 id="user-role-modal-title">
-            Thay đổi vai trò
-          </h2>
-        </div>
+      <WorkspaceDialog open={editingUser !== null} labelledBy="user-role-modal-title" className="user-dialog" onClose={() => setEditingUser(null)}>
+        {editingUser && <>
+          <div className="enterprise-dialog-heading">
+            <span className="enterprise-icon"><ShieldCheck size={21} aria-hidden="true" /></span>
+            <h2 id="user-role-modal-title">Thay đổi vai trò</h2>
+            <button type="button" className="enterprise-icon-button" aria-label="Đóng" onClick={() => setEditingUser(null)}><X size={19} aria-hidden="true" /></button>
+          </div>
+          <div className="enterprise-dialog-content">
+            <div className="user-dialog-identity">
+              <UserIdentity user={editingUser} />
+              <span className={`user-role-badge ${editingUser.role.toLowerCase()}`}>{roleLabels[editingUser.role]}</span>
+            </div>
+            <label className="field-label">Vai trò mới
+              <select data-initial-focus value={newRole} onChange={event => setNewRole(event.target.value as UserRole)}>
+                {Object.entries(roleLabels).map(([role, label]) => <option key={role} value={role}>{label} ({role})</option>)}
+              </select>
+            </label>
+            <p className="enterprise-notice"><Info size={16} aria-hidden="true" /> Thay đổi chỉ áp dụng trên dữ liệu minh họa.</p>
+          </div>
+          <div className="form-actions enterprise-dialog-actions">
+            <button type="button" className="secondary-button" onClick={() => setEditingUser(null)}>Hủy</button>
+            <button type="button" className="primary-button" onClick={saveRole} disabled={newRole === editingUser.role}>Áp dụng minh họa</button>
+          </div>
+        </>}
+      </WorkspaceDialog>
 
-        <button
-          type="button"
-          className="secondary-button"
-          aria-label="Đóng"
-          onClick={() => setEditingUser(null)}
-        >
-          ×
-        </button>
-      </div>
-
-      <div className="user-account">
-        <span className="user-avatar">
-          {editingUser.fullName.charAt(0)}
-        </span>
-
-        <div>
-          <strong>{editingUser.fullName}</strong>
-          <small>{editingUser.email}</small>
-        </div>
-      </div>
-
-      <div className="field-label">
-        Vai trò hiện tại
-        <span
-          className={`user-role-badge ${editingUser.role.toLowerCase()}`}
-        >
-          {roleLabels[editingUser.role]}
-        </span>
-      </div>
-
-      <label className="field-label">
-        Vai trò mới
-
-        <select
-          autoFocus
-          value={newRole}
-          onChange={event =>
-            setNewRole(event.target.value as UserRole)
-          }
-        >
-          <option value="STAFF">
-            Nhân viên hỗ trợ (STAFF)
-          </option>
-          <option value="ENGINEER">
-            Kỹ sư (ENGINEER)
-          </option>
-          <option value="MANAGER">
-            Quản lý (MANAGER)
-          </option>
-          <option value="ADMIN">
-            Quản trị viên (ADMIN)
-          </option>
-        </select>
-      </label>
-
-      <p className="user-management-notice">
-        Thay đổi chỉ áp dụng trên dữ liệu minh họa,
-        chưa cập nhật quyền thực tế trên Backend.
-      </p>
-
-      <div className="form-actions">
-        <button
-          type="button"
-          className="secondary-button"
-          onClick={() => setEditingUser(null)}
-        >
-          Hủy
-        </button>
-
-        <button
-          type="button"
-          className="primary-button"
-          onClick={saveRole}
-          disabled={newRole === editingUser.role}
-        >
-          Áp dụng minh họa
-        </button>
-      </div>
-    </section>
-  </div>
-)}
-
-{statusUser && (
-  <div
-    className="modal-backdrop"
-    onMouseDown={event => {
-      if (event.target === event.currentTarget) {
-        setStatusUser(null)
-      }
-    }}
-  >
-    <section
-      className="dialog-card user-status-modal"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="user-status-modal-title"
-      onKeyDown={event => {
-        if (event.key === 'Escape') {
-          setStatusUser(null)
-        }
-      }}
-    >
-      <div className="dialog-heading">
-        <span
-          className={`user-status-modal-icon ${
-            statusUser.isActive ? 'danger' : 'success'
-          }`}
-        >
-          {statusUser.isActive ? (
-            <UserX size={28} />
-          ) : (
-            <UserCheck size={28} />
-          )}
-        </span>
-
-        <button
-          type="button"
-          className="secondary-button"
-          aria-label="Đóng"
-          onClick={() => setStatusUser(null)}
-        >
-          ×
-        </button>
-      </div>
-
-      <div className="user-status-modal-content">
-        <h2 id="user-status-modal-title">
-          {statusUser.isActive
-            ? 'Vô hiệu hóa tài khoản?'
-            : 'Kích hoạt lại tài khoản?'}
-        </h2>
-
-        <p>
-          {statusUser.isActive
-            ? 'Bạn có chắc chắn muốn vô hiệu hóa tài khoản này không?'
-            : 'Bạn có muốn khôi phục trạng thái hoạt động của tài khoản này không?'}
-        </p>
-      </div>
-
-      <div className="user-account">
-        <span className="user-avatar">
-          {statusUser.fullName.charAt(0)}
-        </span>
-
-        <div>
-          <strong>{statusUser.fullName}</strong>
-          <small>{statusUser.email}</small>
-        </div>
-      </div>
-
-      <div className="user-status-preview">
-        <span
-          className={`user-status-badge ${
-            statusUser.isActive ? 'active' : 'inactive'
-          }`}
-        >
-          {statusUser.isActive
-            ? 'Đang hoạt động'
-            : 'Đã vô hiệu hóa'}
-        </span>
-
-        <span aria-hidden="true">→</span>
-
-        <span
-          className={`user-status-badge ${
-            statusUser.isActive ? 'inactive' : 'active'
-          }`}
-        >
-          {statusUser.isActive
-            ? 'Đã vô hiệu hóa'
-            : 'Đang hoạt động'}
-        </span>
-      </div>
-
-      <p className="user-management-notice">
-        Thao tác chỉ áp dụng trên dữ liệu minh họa,
-        chưa thay đổi quyền truy cập thực tế trên Backend.
-      </p>
-
-      <div className="form-actions">
-        <button
-          type="button"
-          className="secondary-button"
-          autoFocus
-          onClick={() => setStatusUser(null)}
-        >
-          Hủy
-        </button>
-
-        <button
-          type="button"
-          className={`user-confirm-button ${
-            statusUser.isActive ? 'danger' : 'success'
-          }`}
-          onClick={toggleUserStatus}
-        >
-          {statusUser.isActive
-            ? 'Vô hiệu hóa'
-            : 'Kích hoạt lại'}
-        </button>
-      </div>
-    </section>
-  </div>
-)}
+      <WorkspaceDialog open={statusUser !== null} labelledBy="user-status-modal-title" className="user-dialog" onClose={() => setStatusUser(null)}>
+        {statusUser && <>
+          <div className="enterprise-dialog-heading">
+            <span className={`enterprise-icon ${statusUser.isActive ? 'is-error' : 'is-success'}`}>
+              {statusUser.isActive ? <UserX size={21} aria-hidden="true" /> : <UserCheck size={21} aria-hidden="true" />}
+            </span>
+            <h2 id="user-status-modal-title">{statusUser.isActive ? 'Vô hiệu hóa tài khoản?' : 'Kích hoạt lại tài khoản?'}</h2>
+            <button type="button" className="enterprise-icon-button" aria-label="Đóng" onClick={() => setStatusUser(null)}><X size={19} aria-hidden="true" /></button>
+          </div>
+          <div className="enterprise-dialog-content">
+            <div className="user-dialog-identity"><UserIdentity user={statusUser} /></div>
+            <div className="user-status-preview"><AccountStatus active={statusUser.isActive} /><ArrowRight size={17} aria-hidden="true" /><AccountStatus active={!statusUser.isActive} /></div>
+            <p className="enterprise-notice"><Info size={16} aria-hidden="true" /> Thao tác chỉ áp dụng trên dữ liệu minh họa.</p>
+          </div>
+          <div className="form-actions enterprise-dialog-actions">
+            <button type="button" className="secondary-button" data-initial-focus onClick={() => setStatusUser(null)}>Hủy</button>
+            <button type="button" className={statusUser.isActive ? 'user-confirm-button danger' : 'primary-button'} onClick={toggleUserStatus}>{statusUser.isActive ? 'Vô hiệu hóa' : 'Kích hoạt lại'}</button>
+          </div>
+        </>}
+      </WorkspaceDialog>
     </div>
   )
 }

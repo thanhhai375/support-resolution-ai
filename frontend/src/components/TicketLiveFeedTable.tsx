@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { Ticket, TicketPriority, TicketStatus } from '../types/ticket'
 import { isHazardStatus, isResolvedStatus } from '../types/ticket'
-import { Search, RotateCcw } from 'lucide-react'
+import { ArrowDown, ArrowUpRight, ChevronLeft, ChevronRight, Search, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-react'
+
+import WorkspaceState from './WorkspaceState'
 
 const statusLabels: Record<TicketStatus, string> = {
   PENDING_REVIEW: 'Chờ duyệt',
@@ -22,10 +24,11 @@ function getStatusLabel(status: TicketStatus) {
 function getStatusClass(status: TicketStatus) {
   if (isResolvedStatus(status)) return 'resolved'
   if (isHazardStatus(status)) return 'hazard'
+  if (status === 'CLOSED') return 'closed'
   return status === 'PENDING_REVIEW' ? 'pending' : 'processing'
 }
 
-export default function TicketLiveFeedTable({ tickets, loading, onSelect }: { tickets: Ticket[]; loading: boolean; onSelect: (ticket: Ticket) => void }) {
+export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSelect }: { tickets: Ticket[]; loading: boolean; loadFailed: boolean; onSelect: (ticket: Ticket) => void }) {
   const [params, setParams] = useSearchParams()
   const keyword = params.get('search') ?? ''
   const [status, setStatus] = useState('ALL')
@@ -64,9 +67,13 @@ export default function TicketLiveFeedTable({ tickets, loading, onSelect }: { ti
       return next
     }, { replace: true })
   }
-  return <section className="ticket-feed" aria-label="Danh sách ticket">
+  return <section className="ticket-feed enterprise-table-card" aria-labelledby="ticket-feed-title">
+    <div className="enterprise-section-heading enterprise-table-heading">
+      <h2 id="ticket-feed-title">Yêu cầu hỗ trợ</h2>
+      {!loading && !loadFailed && <span className="enterprise-tag">{tickets.length.toLocaleString('vi-VN')} ticket</span>}
+    </div>
     <div className="table-toolbar">
-      <label className="search-box"><Search size={19} strokeWidth={2.2} aria-hidden="true" /><input aria-label="Tìm kiếm ticket" placeholder="Tìm theo mã case hoặc tiêu đề..." value={keyword} onChange={event => {
+      <label className="search-box"><Search size={19} strokeWidth={2.2} aria-hidden="true" /><input aria-label="Tìm kiếm ticket" placeholder="Tìm mã, tiêu đề hoặc khách hàng…" value={keyword} onChange={event => {
         setPage(1)
         setParams(current => {
           const next = new URLSearchParams(current)
@@ -103,56 +110,69 @@ export default function TicketLiveFeedTable({ tickets, loading, onSelect }: { ti
         )}
     </div>
 
-    <div className="table-scroll">
-      <table className="crm22-ticket-table">
-        
-        <thead>
-          <tr>
-            <th>Mã case</th>
-            <th>Tiêu đề</th>
-            <th>Thiết bị</th>
-            <th>Nhãn an toàn</th>
-            <th>Trạng thái</th>
-            <th>Ưu tiên</th>
-            <th>Người phụ trách</th>
-            <th>Thời gian</th>
-          </tr>
-        </thead>
+    {loading && <div className="sr-only" role="status">Đang tải danh sách ticket…</div>}
+    {!loading && loadFailed && (
+      <WorkspaceState status="error" title="Không tải được danh sách ticket" description="Tải lại trang để thử kết nối với API ticket." />
+    )}
+    {!loading && !loadFailed && filtered.length === 0 && (
+      <WorkspaceState
+        title={hasActiveFilters ? 'Không tìm thấy ticket phù hợp' : 'Chưa có ticket'}
+        description={hasActiveFilters ? 'Thử từ khóa khác hoặc xóa bộ lọc.' : 'Nguồn dữ liệu hiện tại chưa có yêu cầu hỗ trợ.'}
+      >
+        {hasActiveFilters && <button className="secondary-button" onClick={clearFilters}>Hiện tất cả ticket</button>}
+      </WorkspaceState>
+    )}
 
-        <tbody>
-          {loading
-            ? Array.from({ length: 8 }, (_, index) => <tr key={index}>{Array.from({ length: 8 }, (_, cell) => <td key={cell}><span className="skeleton" /></td>)}</tr>)
-            : filtered.length
-              ? filtered.slice(start, start + PAGE_SIZE).map(ticket => <tr key={ticket.id}>
-                <td><button className="ticket-id ticket-id-button" onClick={() => onSelect(ticket)}>{ticket.id}</button></td>
-                <td className="ticket-title"><button className="ticket-open-link" onClick={() => onSelect(ticket)}>{ticket.title}</button><small className="crm22-customer">{ticket.customerName}</small></td>
-                <td>{ticket.device || 'Chưa xác định'}</td>
-                <td>{ticket.safetyLabel ? <span className="crm22-safety yes">⚠ Có cảnh báo</span> : <span className="crm22-safety no">Không</span>}</td>
-                <td><span className={`status status-${getStatusClass(ticket.status)}`}>{getStatusLabel(ticket.status)}</span></td>
-                <td>
-                  <span className={`priority priority-${ticket.priority.toLowerCase()}`}>
-                    {priorityLabels[ticket.priority]}
-                  </span>
-                </td>
+    {(loading || (!loadFailed && filtered.length > 0)) && <>
+      <p className="enterprise-table-hint">Cuộn ngang để xem tất cả cột.</p>
+      <div className="table-scroll" role="region" aria-label="Bảng ticket" tabIndex={0}>
+        <table className="crm22-ticket-table">
+          <thead>
+            <tr>
+              <th scope="col">Mã ticket</th>
+              <th scope="col">Tiêu đề</th>
+              <th scope="col">Thiết bị</th>
+              <th scope="col">Nhãn an toàn</th>
+              <th scope="col">Trạng thái</th>
+              <th scope="col">Ưu tiên</th>
+              <th scope="col">Người phụ trách</th>
+              <th scope="col" aria-sort="descending"><span className="enterprise-inline">Ngày tiếp nhận <ArrowDown size={13} aria-hidden="true" /></span></th>
+            </tr>
+          </thead>
 
-                <td>
-                  {ticket.assignee || 'Chưa phân công'}
-                </td>
+          <tbody>
+            {loading
+              ? Array.from({ length: 5 }, (_, index) => <tr key={index} aria-hidden="true">{Array.from({ length: 8 }, (_, cell) => <td key={cell}><span className="skeleton" /></td>)}</tr>)
+              : filtered.slice(start, start + PAGE_SIZE).map(ticket => <tr key={ticket.id}>
+                  <td><button className="ticket-id ticket-id-button" onClick={() => onSelect(ticket)}>{ticket.id}</button></td>
+                  <td className="ticket-title"><button className="ticket-open-link" onClick={() => onSelect(ticket)}>{ticket.title}<ArrowUpRight size={14} aria-hidden="true" /></button><small className="crm22-customer">{ticket.customerName}</small></td>
+                  <td>{ticket.device || 'Chưa xác định'}</td>
+                  <td>{ticket.safetyLabel ? <span className="crm22-safety yes" title="Ticket có nhãn cảnh báo an toàn"><ShieldAlert size={14} aria-hidden="true" /> Có cảnh báo</span> : <span className="crm22-safety no" title="Ticket không có nhãn cảnh báo an toàn"><ShieldCheck size={14} aria-hidden="true" /> Không</span>}</td>
+                  <td><span className={`status status-${getStatusClass(ticket.status)}`}>{getStatusLabel(ticket.status)}</span></td>
+                  <td>
+                    <span className={`priority priority-${ticket.priority.toLowerCase()}`}>
+                      {priorityLabels[ticket.priority]}
+                    </span>
+                  </td>
 
-                <td>
-                  {ticket.createdAt
-                    ? new Date(ticket.createdAt).toLocaleDateString('vi-VN')
-                    : 'Chưa có'}
-                </td>
-              </tr>)
-              : <tr><td colSpan={8} className="empty-state">Không tìm thấy ticket phù hợp.</td></tr>}
-        </tbody>
-      </table>
-    </div>
+                  <td>
+                    {ticket.assignee || 'Chưa phân công'}
+                  </td>
 
-    <div className="table-footer">
-      <span>Hiển thị {filtered.length ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, filtered.length)} trên {filtered.length} ticket</span>
-      <div className="pagination"><button aria-label="Trang trước" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>‹</button><span>Trang {currentPage} / {pageCount}</span><button aria-label="Trang sau" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}>›</button></div>
-    </div>
+                  <td title={ticket.createdAt ? new Date(ticket.createdAt).toLocaleString('vi-VN') : undefined}>
+                    {ticket.createdAt
+                      ? new Date(ticket.createdAt).toLocaleDateString('vi-VN')
+                      : 'Chưa có'}
+                  </td>
+                </tr>)}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="table-footer">
+        <span aria-live="polite">{loading ? 'Đang tải…' : <>Hiển thị {filtered.length ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, filtered.length)} trên {filtered.length} ticket</>}</span>
+        <div className="pagination"><button aria-label="Trang trước" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} aria-hidden="true" /></button><span>Trang {currentPage} / {pageCount}</span><button aria-label="Trang sau" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} aria-hidden="true" /></button></div>
+      </div>
+    </>}
   </section>
 }

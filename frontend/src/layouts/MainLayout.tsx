@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { BookOpen, LayoutDashboard, BarChart3, Settings, Users, LogOut, Menu, Search, Ticket as TicketIcon, X } from 'lucide-react'
+import { CircleHelp, Database, BookOpen, LayoutDashboard, BarChart3, Settings, Users, LogOut, Menu, Search, Ticket as TicketIcon, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { readClaims } from '../auth/token'
 import { useTickets } from '../context/TicketsProvider'
+import WorkspaceDialog from '../components/WorkspaceDialog'
+import songNhatLogo from '../assets/songnhat-logo.png'
 
 
 const roleLabels = {
@@ -43,7 +45,7 @@ const navigation = [
   },
     {
     to: '/ai-settings',
-    label: 'AI Settings',
+    label: 'Cài đặt AI',
     accessibleLabel: 'AI Settings',
     icon: Settings,
     roles: ['MANAGER', 'ADMIN'],
@@ -60,11 +62,15 @@ const navigation = [
 
 export default function MainLayout() {
   const { token, role, signOut } = useAuth()
-  const { tickets, errorMessage, dataSource, notice, setNotice } = useTickets()
+  const { tickets, errorMessage, dataSource, loading, ticketLoadFailed, notice, setNotice } = useTickets()
   const navigate = useNavigate()
   const location = useLocation()
   const userName = readClaims(token)?.name || readClaims(token)?.sub || 'Người dùng'
   const avatar = Array.from(userName)[0].toLocaleUpperCase('vi')
+  const workspaceLocation = location.pathname.startsWith('/tickets/')
+    ? 'Chi tiết ticket'
+    : navigation.find(item => item.to === location.pathname)?.label ?? 'Không gian làm việc'
+  const sourceLabel = loading ? 'Đang tải' : ticketLoadFailed ? 'Không tải được dữ liệu' : dataSource === 'api' ? 'Backend API' : 'Dữ liệu minh họa'
   const [search, setSearch] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const [online, setOnline] = useState(navigator.onLine)
@@ -83,6 +89,27 @@ export default function MainLayout() {
     window.addEventListener('offline', update)
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
   }, [])
+
+  useLayoutEffect(() => {
+    const content = headingRef.current
+    const preference = matchMedia('(prefers-reduced-motion: reduce)')
+    if (!content || !content.animate || preference.matches) return
+
+    // Keep the safety alert and Copilot panel outside the route animation.
+    const surfaces = location.pathname.toLowerCase().startsWith('/tickets/')
+      ? Array.from(content.querySelectorAll('.ticket-breadcrumb, .ticket-detail-heading'))
+      : [content]
+    const animations = surfaces.map(surface => surface.animate(
+      [{ opacity: .88, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: 200, easing: 'cubic-bezier(.2,.7,.3,1)' },
+    ))
+    function cancel() { animations.forEach(animation => animation.cancel()) }
+    preference.addEventListener('change', cancel)
+    return () => {
+      preference.removeEventListener('change', cancel)
+      cancel()
+    }
+  }, [location.pathname])
 
   useEffect(() => {
     setMenuOpen(false)
@@ -152,26 +179,27 @@ export default function MainLayout() {
     <a className="skip-link" href="#main-content">Bỏ qua điều hướng</a>
     <header className="topbar">
       <button ref={menuButtonRef} className="mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label="Mở menu điều hướng" aria-controls="main-sidebar" aria-expanded={menuOpen}><Menu size={21} aria-hidden="true" /></button>
-      <Link className="brand" to="/dashboard" aria-label="Support AI – Dashboard">SONGNHAT</Link>
+      <Link className="brand" to="/dashboard" aria-label="SongNhat · Tổng quan"><img src={songNhatLogo} alt="" width={21} height={18} /> SongNhat</Link>
+      <div className="workspace-location"><span>Không gian làm việc</span><strong>{workspaceLocation}</strong></div>
       <div className="top-search-wrap">
         <label className="top-search"><Search size={18} aria-hidden="true" /><input value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setSearch('') }} placeholder="Tìm mã ticket, tiêu đề, khách hàng..." aria-label="Tìm kiếm ticket hoặc người dùng" />{search && <button className="search-clear" onClick={() => setSearch('')} aria-label="Xóa tìm kiếm"><X size={16} /></button>}</label>
         {search.trim() && <div className="global-search-results">
-          <div className="dropdown-eyebrow">KẾT QUẢ TÌM KIẾM</div>
+          <div className="dropdown-eyebrow">Kết quả tìm kiếm ticket</div>
           {results.length ? results.map(ticket => <button key={ticket.id} className="global-search-result" onClick={() => { navigate(`/tickets?search=${encodeURIComponent(ticket.id)}`); setSearch('') }}>
             <TicketIcon size={18} aria-hidden="true" /><span className="result-copy"><strong>{ticket.title}</strong><small>{ticket.id} · {ticket.customerName}</small></span>
-          </button>) : <p className="search-empty">Không tìm thấy ticket phù hợp.</p>}
+          </button>) : <p className="search-empty">{loading ? 'Đang tải danh sách ticket…' : ticketLoadFailed ? 'Chưa tải được danh sách ticket.' : 'Không tìm thấy ticket phù hợp.'}</p>}
         </div>}
       </div>
       <div className="top-actions">
-        <button className="header-link" onClick={() => setShowHelp(true)}>Trợ giúp</button><span className="header-separator">•</span>
+        <button className="header-link" type="button" title="Trợ giúp" onClick={() => setShowHelp(true)}><CircleHelp size={17} aria-hidden="true" /> <span>Trợ giúp</span></button>
         <span className="system-status" role="status"><span className={`dot ${online ? 'green-dot' : 'red-dot'}`} /><span>{online ? 'Trực tuyến' : 'Ngoại tuyến'}</span></span>
         <span className="user-summary" title={userName}><span className="admin-avatar" aria-hidden="true">{avatar}</span><span className="user-label">{userName}</span></span>
-        <button className="logout-button" onClick={signOut} aria-label="Logout"><LogOut size={17} aria-hidden="true" /><span>Logout</span></button>
+        <button className="logout-button" type="button" onClick={signOut} title="Đăng xuất" aria-label="Logout"><LogOut size={17} aria-hidden="true" /><span>Đăng xuất</span></button>
       </div>
     </header>
     {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
     <aside ref={sidebarRef} id="main-sidebar" className="sidebar" aria-label="Workspace" role={menuOpen ? 'dialog' : undefined} aria-modal={menuOpen ? true : undefined}>
-      <div className="sidebar-heading"><Link className="workspace-brand" to="/dashboard"><b>SN</b><span>SONGNHAT<small>Support Resolution AI</small></span></Link><button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Đóng menu"><X size={20} aria-hidden="true" /></button></div>
+      <div className="sidebar-heading"><Link className="workspace-brand" to="/dashboard"><b><img src={songNhatLogo} alt="" width={28} height={24} /></b><span>SongNhat<small>Support Resolution AI</small></span></Link><button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Đóng menu"><X size={20} aria-hidden="true" /></button></div>
       <nav className="navigation" aria-label="Điều hướng chính">
         {navigation
           .filter(item => role !== null && item.roles.includes(role))
@@ -191,14 +219,26 @@ export default function MainLayout() {
           ))}
       </nav>
 
-      <div className="sidebar-staff"><span className="staff-avatar">{avatar}</span><div><strong>{userName}</strong><small>{role ? roleLabels[role] : 'Chưa xác định vai trò'}</small></div></div>
+      <div className="sidebar-staff"><span className="staff-avatar" aria-hidden="true">{avatar}</span><div><strong>{userName}</strong><small>{role ? roleLabels[role] : 'Chưa xác định vai trò'}</small></div></div>
     </aside>
-    {notice && <div className="toast-notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Đóng thông báo">×</button></div>}
-    {showHelp && <div className="modal-backdrop"><section className="dialog-card" role="dialog" aria-modal="true" aria-labelledby="help-title"><h2 id="help-title">Trung tâm trợ giúp</h2><p className="subtitle">Chọn Tổng quan để theo dõi hoạt động. Danh sách ticket cho phép tìm kiếm, lọc và mở chi tiết yêu cầu. Phân tích dữ liệu hiển thị các chỉ số hỗ trợ.</p><button autoFocus className="primary-button dialog-action" onClick={() => setShowHelp(false)}>Đóng</button></section></div>}
+    {notice && <div className="toast-notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Đóng thông báo"><X size={16} aria-hidden="true" /></button></div>}
+    <WorkspaceDialog open={showHelp} labelledBy="help-title" onClose={() => setShowHelp(false)}>
+        <div className="enterprise-dialog-heading">
+          <span className="enterprise-icon"><CircleHelp size={21} aria-hidden="true" /></span>
+          <h2 id="help-title">Trung tâm trợ giúp</h2>
+          <button className="enterprise-icon-button" type="button" aria-label="Đóng trợ giúp" onClick={() => setShowHelp(false)}><X size={18} aria-hidden="true" /></button>
+        </div>
+        <div className="enterprise-dialog-content">
+          <p className="subtitle">Chọn Tổng quan để theo dõi hoạt động. Danh sách ticket cho phép tìm kiếm, lọc và mở chi tiết yêu cầu. Báo cáo và thống kê hiển thị các chỉ số hỗ trợ.</p>
+        </div>
+        <div className="form-actions enterprise-dialog-actions">
+          <button className="primary-button" type="button" data-initial-focus onClick={() => setShowHelp(false)}>Đóng</button>
+        </div>
+    </WorkspaceDialog>
     <main id="main-content" className="main-content" tabIndex={-1}>
       <div className="page-content">
         <div ref={headingRef} tabIndex={-1} className="route-content"><Outlet /></div>
-        <footer className="page-footer"><span>© 2026 SUPPORT AI</span><span title={errorMessage}>Nguồn dữ liệu: {dataSource === 'api' ? 'Backend API' : 'Dữ liệu minh họa'}</span></footer>
+        <footer className="page-footer"><span>© 2026 SongNhat Support Resolution AI</span><span className="enterprise-inline" title={errorMessage || undefined}><Database size={14} aria-hidden="true" /> {sourceLabel}</span></footer>
       </div>
     </main>
   </div>
