@@ -3,9 +3,15 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTickets } from '../context/TicketsProvider'
-import { useAuth } from '../auth/AuthProvider'
 import type { TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
-import { createTicketNote, getTicketNotes } from '../services/ticketService'
+import { useAuth } from '../auth/AuthProvider'
+import {
+  getTicketDetail,
+  updateTicketApi,
+  createTicketNote, getTicketNotes
+} from '../services/ticketService'
+
+import type { UpdateTicketInput } from '../services/ticketService'
 
 const statuses: Partial<Record<TicketStatus, string>> = {
   PENDING_REVIEW: 'Chờ duyệt',
@@ -32,15 +38,31 @@ export default function TicketDetail() {
 }
 
 function TicketDetailContent({ ticketId }: { ticketId?: string }) {
-  const { tickets, loading, updateTicket, deleteTicket, dataSource } = useTickets()
-  const { role } = useAuth()
-  const canDelete = role === 'ADMIN' || role === 'MANAGER'
+  const {
+    tickets,
+    loading,
+    dataSource,
+    updateTicket,
+    deleteTicket,
+    syncTicketDetail
+  } = useTickets()
   const navigate = useNavigate()
+  const { role } = useAuth()
+
+  const canDelete =
+  role === 'MANAGER' || role === 'ADMIN'
   const ticket = tickets.find(item => item.id === ticketId)
   const [reply, setReply] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [deletingTicket, setDeletingTicket] = useState(false)
   const [deleteError, setDeleteError] = useState('')
+  const [checkedFacts, setCheckedFacts] = useState<string[]>([])
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
+  const [savingTicket, setSavingTicket] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [saveSuccess, setSaveSuccess] = useState('')
+
   const [notes, setNotes] = useState<TicketNote[]>([])
   const [notePending, setNotePending] = useState(false)
   const [noteError, setNoteError] = useState('')
@@ -58,7 +80,45 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
     })
     return () => { active = false }
   }, [backendId, dataSource])
-  const [checkedFacts, setCheckedFacts] = useState<string[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+
+    setDetailError('')
+    setDetailLoading(false)
+
+    if (!backendId || dataSource !== 'api') return
+
+    setDetailLoading(true)
+
+    async function loadTicketDetail(id: string) {
+      try {
+        const detail = await getTicketDetail(id)
+
+        if (!cancelled) {
+          syncTicketDetail(detail)
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setDetailError(
+            error instanceof Error
+              ? error.message
+              : 'Không thể tải chi tiết ticket.'
+          )
+        }
+      } finally {
+        if (!cancelled) {
+          setDetailLoading(false)
+        }
+      }
+    }
+
+    void loadTicketDetail(backendId)
+
+    return () => {
+      cancelled = true
+    }
+  }, [backendId, dataSource, syncTicketDetail])
 
 const missingFacts = [
   'Model thiết bị',
@@ -74,9 +134,70 @@ function toggleFact(fact: string) {
       : [...current, fact]
   )
 }
-  if (loading) return <p role="status">Đang tải ticket…</p>
+  if (loading || detailLoading) {
+  return <p role="status">Đang tải chi tiết ticket…</p>
+}
   if (!ticket) return <section className="panel"><h1>Không tìm thấy ticket</h1><Link to="/tickets" className="text-link">Về danh sách ticket</Link></section>
   const replies = dataSource === 'mock' ? ticket.replies ?? [] : notes
+
+
+  async function saveTicketChanges(input: UpdateTicketInput) {
+    if (!ticket || savingTicket) return
+
+    setSaveError('')
+    setSaveSuccess('')
+
+    if (dataSource !== 'api' || !ticket.backendId) {
+      setSaveError(
+        'Chưa kết nối được Backend để cập nhật ticket.'
+      )
+      return
+    }
+
+    setSavingTicket(true)
+
+    try {
+      const updated = await updateTicketApi(
+        ticket.backendId,
+        input
+      )
+
+      syncTicketDetail(updated)
+
+      setSaveSuccess('Đã lưu thay đổi ticket vào Backend.')
+    } catch (error) {
+      setSaveError(
+        error instanceof Error
+          ? error.message
+          : 'Không thể cập nhật ticket.'
+      )
+    } finally {
+      setSavingTicket(false)
+    }
+  }
+
+
+  async function handleDeleteTicket() {
+    if (!ticket || deletingTicket || savingTicket || !canDelete) return
+
+    setDeleteError('')
+
+    setDeletingTicket(true)
+
+    try {
+      await deleteTicket(ticket)
+
+      navigate('/tickets', { replace: true })
+    } catch (error) {
+      setDeleteError(
+        error instanceof Error
+          ? error.message
+          : 'Không thể xóa ticket.'
+      )
+    } finally {
+      setDeletingTicket(false)
+    }
+  }
 
   async function sendReply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -99,22 +220,17 @@ function toggleFact(fact: string) {
     }
   }
 
-  async function confirmTicketDeletion() {
-    if (!ticket || !canDelete || deleting) return
-    setDeleting(true)
-    setDeleteError('')
-    try {
-      await deleteTicket(ticket)
-      navigate('/tickets', { replace: true })
-    } catch (cause) {
-      setDeleteError(cause instanceof Error ? cause.message : 'Không thể xóa ticket.')
-    } finally {
-      setDeleting(false)
-    }
-  }
-
-  
 return <>
+  {detailError && (
+    <section className="panel" role="alert">
+      <strong>Không thể đồng bộ chi tiết ticket</strong>
+      <p>{detailError}</p>
+      <small>
+        Đang hiển thị dữ liệu từ danh sách ticket hiện tại.
+      </small>
+    </section>
+  )}
+
   <div className="ticket-breadcrumb">
     <Link to="/tickets">Danh sách ticket</Link>
     <span>/</span>
@@ -212,8 +328,16 @@ return <>
     </div>
 
     <aside className="ticket-detail-side">
-      <ReviewApprovalPanel key={ticket.id} ticket={ticket} onApproved={() => updateTicket({ ...ticket, status: 'RESOLVED' })} />
-      
+      <ReviewApprovalPanel
+        key={ticket.id}
+        ticket={ticket}
+        onApproved={() =>
+          updateTicket({
+            ...ticket,
+            status: 'RESOLVED'
+          })
+        }
+      />
       <section className="panel ticket-info">
         <h2>Thông tin ticket</h2>
         <dl>
@@ -239,16 +363,30 @@ return <>
           <dd>{new Date(ticket.createdAt).toLocaleDateString('vi-VN')}</dd>
         </dl>
       </section>
-
       <label className="field-label">
         Trạng thái
         <select
           aria-label="Trạng thái"
           value={normalizeStatus(ticket.status)}
-          onChange={event => updateTicket({ ...ticket, status: event.target.value as TicketStatus })}
+          disabled={
+            savingTicket ||
+            dataSource !== 'api' ||
+            !ticket.backendId
+          }
+          onChange={event =>
+            void saveTicketChanges({
+              status: event.target.value as TicketStatus
+            })
+          }
         >
           {Object.entries(statuses).map(([key, label]) => (
-            <option key={key} value={key}>{label}</option>
+            <option
+              key={key}
+              value={key}
+              disabled={key === 'HAZARD_ESCALATED'}
+            >
+              {label}
+            </option>
           ))}
         </select>
       </label>
@@ -258,14 +396,48 @@ return <>
         <select
           aria-label="Mức ưu tiên"
           value={ticket.priority}
-          onChange={event => updateTicket({ ...ticket, priority: event.target.value as TicketPriority })}
+          disabled={
+            savingTicket ||
+            dataSource !== 'api' ||
+            !ticket.backendId
+          }
+          onChange={event =>
+            void saveTicketChanges({
+              priority: event.target.value as TicketPriority
+            })
+          }
         >
           {Object.entries(priorities).map(([key, label]) => (
-            <option key={key} value={key}>{label}</option>
+            <option key={key} value={key}>
+              {label}
+            </option>
           ))}
         </select>
       </label>
 
+      {savingTicket && (
+        <p role="status" style={{ color: '#4568e8', fontSize: 13 }}>
+          Đang lưu thay đổi...
+        </p>
+      )}
+
+      {saveSuccess && (
+        <p role="status" style={{ color: '#16865c', fontSize: 13 }}>
+          {saveSuccess}
+        </p>
+      )}
+
+      {saveError && (
+        <p role="alert" style={{ color: '#dc4655', fontSize: 13 }}>
+          {saveError}
+        </p>
+      )}
+
+      {(dataSource !== 'api' || !ticket.backendId) && (
+        <small>
+          Cần kết nối Backend để cập nhật trạng thái và mức ưu tiên.
+        </small>
+      )}
       <section className="insight-panel ai-suggestion">
         <strong>AI ASSISTANT</strong>
         <h2>Đề xuất xử lý</h2>
@@ -287,32 +459,63 @@ return <>
   </div>
 
   <div className="detail-footer">
-    <span>{dataSource === 'mock' ? 'Dữ liệu demo lưu trên trình duyệt.' : 'Ghi chú nội bộ được lưu cùng ticket.'}</span>
-    {deleteError && <p role="alert">{deleteError}</p>}
-    {canDelete && (confirmDelete ? (
-      <div>
-        <span>Xóa ticket này?</span>
+    <span>
+      Trạng thái và mức ưu tiên được lưu qua API.
+      Phản hồi hiện chỉ được xử lý cục bộ.
+    </span>
+
+    {deleteError && (
+      <p role="alert" style={{ color: '#dc4655' }}>
+        {deleteError}
+      </p>
+    )}
+
+    {canDelete && (
+      confirmDelete ? (
+        <div>
+          <span>
+            Bạn có chắc chắn muốn xóa ticket này?
+            Thao tác này không thể hoàn tác.
+          </span>
+
+          <button
+            className="danger-button"
+            disabled={deletingTicket || savingTicket}
+            onClick={() => void handleDeleteTicket()}
+          >
+            {deletingTicket
+              ? 'Đang xóa...'
+              : 'Xác nhận xóa'}
+          </button>
+
+          <button
+            className="secondary-button"
+            disabled={deletingTicket}
+            onClick={() => {
+              setConfirmDelete(false)
+              setDeleteError('')
+            }}
+          >
+            Hủy
+          </button>
+        </div>
+      ) : (
         <button
-          className="danger-button"
-          disabled={deleting}
-          onClick={() => void confirmTicketDeletion()}
+          className="danger-ghost"
+          disabled={
+            deletingTicket ||
+            savingTicket ||
+            dataSource !== 'api' ||
+            !ticket.backendId
+          }
+          onClick={() => setConfirmDelete(true)}
         >
-          {deleting ? 'Đang xóa…' : 'Xác nhận xóa'}
+          Xóa ticket
         </button>
-        <button
-          className="secondary-button"
-          disabled={deleting}
-          onClick={() => { setConfirmDelete(false); setDeleteError('') }}
-        >
-          Hủy
-        </button>
-      </div>
-    ) : (
-      <button className="danger-ghost" onClick={() => setConfirmDelete(true)}>
-        Xóa ticket
-      </button>
-    ))}
+      )
+    )}
   </div>
+
 </>
 
 }

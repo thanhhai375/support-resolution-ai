@@ -71,14 +71,13 @@ export const routes: RouteObject[] = [
             ),
           },
           {
-            path: 'user-management',
-            element: (
-              <RequireRole allowedRoles={['ADMIN']}>
-                <UserManagement />
-              </RequireRole>
-            ),
-          },
-
+          path: 'user-management',
+          element: (
+            <RequireRole allowedRoles={['ADMIN']}>
+              <UserManagement />
+            </RequireRole>
+          ),
+        },
           { path: '*', element: <NotFound /> },
         ],
       }],

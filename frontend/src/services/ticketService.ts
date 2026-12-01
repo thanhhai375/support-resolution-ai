@@ -91,43 +91,87 @@ function normalizeTicket(raw: unknown, index: number): Ticket {
       hazardReason: String(raw.hazard_reason ?? raw.hazardReason ?? ''),
 
       description: typeof raw.description === 'string' ? raw.description : '',
-      assignee: typeof raw.assignee === 'string' ? raw.assignee : 'Chưa phân công',
+      assignee: String(
+      raw.assignee
+      ?? raw.assigned_to
+      ?? 'Chưa phân công'
+    ),
   }
 }
 
-export async function getTickets(): Promise<{ tickets: Ticket[]; source: 'api' | 'mock' }> {
-  const token = getStoredToken()
-  if (isCopilotDemo(token)) return { tickets: mockTickets, source: 'mock' }
-  const tickets: Ticket[] = []
-  const size = 100
-  for (let page = 0; ; page++) {
-    const response = await fetch(`${API_BASE_URL}/api/tickets?page=${page}&size=${size}`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      signal: AbortSignal.timeout(15000),
-    })
-    if (!response.ok) throw new Error(`API trả về HTTP ${response.status}`)
-    const payload: unknown = await response.json()
-    const rows = Array.isArray(payload)
-  ? payload
-  : isRecord(payload)
-    ? (payload.items ?? payload.data ?? payload.tickets)
-    : undefined
-    if (!Array.isArray(rows)) throw new Error('API cần trả về mảng ticket hoặc object chứa data/tickets')
-    tickets.push(...rows.map((row, index) => normalizeTicket(row, tickets.length + index)))
-    if (rows.length < size || (isRecord(payload) && typeof payload.total === 'number' && tickets.length >= payload.total)) {
-      return { tickets, source: 'api' }
+export async function getTickets(): Promise<{
+  tickets: Ticket[]
+  source: 'api' | 'mock'
+}> {
+  const allTickets: Ticket[] = []
+  const seenIds = new Set<string>()
+
+  try {
+    const token = getStoredToken()
+    if (isCopilotDemo(token)) return { tickets: mockTickets, source: 'mock' }
+    const pageSize = 100
+    let page = 0
+
+    while (true) {
+      const response = await fetch(
+        `${API_BASE_URL}/api/tickets?page=${page}&size=${pageSize}`,
+        {
+          headers: token
+            ? { Authorization: `Bearer ${token}` }
+            : {},
+          signal: AbortSignal.timeout(15000),
+        }
+      )
+
+      if (!response.ok) {
+        throw new Error(
+          `API trả về HTTP ${response.status}`
+        )
+      }
+
+      const payload: unknown = await response.json()
+
+      const rows = Array.isArray(payload)
+        ? payload
+        : isRecord(payload)
+          ? (payload.items ?? payload.data ?? payload.tickets)
+          : undefined
+
+      if (!Array.isArray(rows)) {
+        throw new Error('Dữ liệu danh sách ticket không hợp lệ')
+      }
+
+      let added = 0
+
+      for (const raw of rows) {
+        const ticket = normalizeTicket(raw, allTickets.length)
+        const key = ticket.backendId ?? ticket.id
+
+        if (!seenIds.has(key)) {
+          seenIds.add(key)
+          allTickets.push(ticket)
+          added++
+        }
+      }
+
+      if (rows.length < pageSize) break
+
+      if (added === 0) {
+        throw new Error('API phân trang trả về dữ liệu trùng lặp')
+      }
+
+      page++
     }
-  }
-}
 
-export async function deleteTicketOnServer(id: string): Promise<void> {
-  const token = getStoredToken()
-  const response = await fetch(`${API_BASE_URL}/api/tickets/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-    signal: AbortSignal.timeout(15000),
-  })
-  if (!response.ok) throw new Error(response.status === 403 ? 'Bạn không có quyền xóa ticket.' : `Không thể xóa ticket (HTTP ${response.status}).`)
+    return {
+      tickets: allTickets,
+      source: 'api',
+    }
+  } catch (error) {
+    console.warn('Không tải được API /api/tickets:', error)
+
+    throw error
+  }
 }
 
 async function requestTicketNotes(id: string, init?: RequestInit) {
@@ -247,5 +291,133 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
     customerName: input.customerName,
     createdAt: String(raw.created_at ?? raw.createdAt ?? new Date().toISOString()),
     priority: input.priority,
+  }
+}
+
+export async function getTicketDetail(
+  backendId: string
+): Promise<Ticket> {
+  const token = getStoredToken()
+
+  const response = await fetch(
+    `${API_BASE_URL}/api/tickets/${encodeURIComponent(backendId)}`,
+    {
+      method: 'GET',
+      headers: token
+        ? { Authorization: `Bearer ${token}` }
+        : {},
+      signal: AbortSignal.timeout(15000),
+    }
+  )
+
+  if (!response.ok) {
+    throw new Error(
+      `Không tải được chi tiết ticket: HTTP ${response.status}`
+    )
+  }
+
+  const payload: unknown = await response.json()
+
+  return normalizeTicket(payload, 0)
+}
+
+export interface UpdateTicketInput {
+  status?: TicketStatus
+  priority?: TicketPriority
+}
+
+export async function updateTicketApi(
+  backendId: string,
+  input: UpdateTicketInput
+): Promise<Ticket> {
+  const token = getStoredToken()
+
+  const body: Record<string, string> = {}
+
+  const statusMap: Partial<Record<TicketStatus, string>> = {
+    PENDING_REVIEW: 'PENDING',
+    PROCESSING: 'IN_PROGRESS',
+    RESOLVED: 'RESOLVED',
+    CLOSED: 'CLOSED',
+  }
+
+  if (input.status !== undefined) {
+    const backendStatus = statusMap[input.status]
+
+    if (!backendStatus) {
+      throw new Error(
+        'Trạng thái này chưa được API Backend hỗ trợ.'
+      )
+    }
+
+    body.status = backendStatus
+  }
+
+  if (input.priority !== undefined) {
+    body.priority =
+      input.priority === 'URGENT'
+        ? 'CRITICAL'
+        : input.priority
+  }
+
+  const response = await fetch(
+    `${API_BASE_URL}/api/tickets/${encodeURIComponent(backendId)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token
+          ? { Authorization: `Bearer ${token}` }
+          : {}),
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000),
+    }
+  )
+
+  if (!response.ok) {
+    const errorText = await response.text()
+
+    throw new Error(
+      `Không cập nhật được ticket: HTTP ${response.status} - ${errorText}`
+    )
+  }
+
+  const payload: unknown = await response.json()
+
+  const raw =
+    isRecord(payload) && isRecord(payload.data)
+      ? payload.data
+      : payload
+
+  return normalizeTicket(raw, 0)
+}
+
+export async function deleteTicketApi(
+  backendId: string
+): Promise<void> {
+  const token = getStoredToken()
+
+  const response = await fetch(
+    `${API_BASE_URL}/api/tickets/${encodeURIComponent(backendId)}`,
+    {
+      method: 'DELETE',
+      headers: token
+        ? { Authorization: `Bearer ${token}` }
+        : {},
+      signal: AbortSignal.timeout(15000),
+    }
+  )
+
+  if (!response.ok) {
+    if (response.status === 403) {
+      throw new Error('Bạn không có quyền xóa ticket.')
+    }
+
+    const errorText = await response.text()
+
+    throw new Error(
+      `Không thể xóa ticket: HTTP ${response.status} - ${errorText}`
+    )
   }
 }

@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { createTicket as createTicketApi, deleteTicketOnServer, getTickets } from '../services/ticketService'
+import { createTicket as createTicketApi, deleteTicketApi, getTickets } from '../services/ticketService'
 import type { CreateTicketInput } from '../services/ticketService'
 import type { Ticket } from '../types/ticket'
 import { isHazardStatus, isResolvedStatus } from '../types/ticket'
@@ -112,6 +112,30 @@ function useTicketState() {
 }
 }
 
+
+  // Đồng bộ dữ liệu chi tiết từ Backend
+  const syncTicketDetail = useCallback((detail: Ticket) => {
+    if (!detail.backendId) return
+
+    setTickets(current =>
+      current.map(item =>
+        item.backendId === detail.backendId
+          ? {
+              ...item,
+              ...detail,
+              id: item.id,
+              device: detail.device === 'Chưa xác định'
+                ? item.device
+                : detail.device,
+              replies: item.replies,
+              responseTimeMinutes:
+                detail.responseTimeMinutes ?? item.responseTimeMinutes,
+            }
+          : item
+      )
+    )
+  }, [])
+
   function updateTicket(updated: Ticket) {
     setTickets(current => current.map(ticket => ticket.id === updated.id ? updated : ticket))
     setNotice(`Đã cập nhật ticket ${updated.id}.`)
@@ -120,7 +144,7 @@ function useTicketState() {
   async function deleteTicket(ticket: Ticket) {
     if (dataSource === 'api') {
       if (!ticket.backendId) throw new Error('Ticket thiếu UUID từ Backend.')
-      await deleteTicketOnServer(ticket.backendId)
+      await deleteTicketApi(ticket.backendId)
     }
     setTickets(current => current.filter(item => item.id !== ticket.id))
     setNotice(`Đã xóa ticket ${ticket.id}.`)
@@ -140,9 +164,20 @@ function useTicketState() {
       resolved,
     }
   }, [tickets])
+  return {
+    tickets,
+    loading,
+    dataSource,
+    errorMessage,
+    metrics,
+    createTicket,
+    updateTicket,
+    deleteTicket,
+    syncTicketDetail,
+    notice,
+    setNotice
+  }
 
-
-  return { tickets, loading, dataSource, errorMessage, metrics, createTicket, updateTicket, deleteTicket, notice, setNotice }
 }
 const TicketsContext = createContext<ReturnType<typeof useTicketState> | null>(null)
 export function TicketsProvider({ children }: { children: ReactNode }) {

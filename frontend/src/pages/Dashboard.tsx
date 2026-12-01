@@ -1,5 +1,7 @@
 import StatCard from '../components/StatCard'
 import TicketTrend from '../components/TicketTrend'
+import { useTickets } from '../context/TicketsProvider'
+
 
 export interface DashboardMetrics {
   total: number
@@ -14,6 +16,22 @@ export default function Dashboard({ metrics, loading }: { metrics: DashboardMetr
     metrics.total > 0
       ? Math.round((count / metrics.total) * 100)
       : 0
+
+  const { tickets, dataSource } = useTickets()
+
+  const safetyAlertCount = tickets.filter(
+  ticket => ticket.safetyLabel
+).length
+
+const safetyAlertRate =
+  loading || metrics.total === 0
+    ? '—'
+    : `${(
+        (safetyAlertCount / metrics.total) * 100
+      ).toFixed(1)}%`
+  const estimatedSavedTime = loading
+    ? '—'
+    : `${value(metrics.resolved * 3)}–${value(metrics.resolved * 4)} phút`
 
   const statusItems = [
     {
@@ -66,7 +84,74 @@ export default function Dashboard({ metrics, loading }: { metrics: DashboardMetr
       <StatCard label="Cảnh báo khẩn cấp" value={value(metrics.hazardEscalated)} helper="Ticket cần ưu tiên xử lý an toàn" icon="⚠" tone="red" />
       <StatCard label="Đã giải quyết" value={value(metrics.resolved)} helper="Ticket đã hoàn tất xử lý" icon="✓" tone="green" />
     </div>
+<section className="rfp-kpi-section">
+  <div className="rfp-kpi-heading">
+    <div>
+      <h2>Chỉ số hiệu quả hỗ trợ kỹ thuật</h2>
+      <p className="subtitle">
+        Theo dõi các chỉ số KPI theo RFP Annex E.
+      </p>
+    </div>
 
+    <span className="rfp-kpi-tag">
+      RFP ANNEX E
+    </span>
+  </div>
+
+<div className="stats-grid dashboard-stats">
+  <StatCard
+    label="Tổng ticket đã xử lý"
+    value={value(metrics.resolved)}
+    helper="Ticket ở trạng thái hoàn tất"
+    icon="✓"
+    tone="blue"
+  />
+
+  <StatCard
+    label="Useful Assistance Rate"
+    value="—"
+    helper="Mục tiêu ≥ 80% · Chưa có dữ liệu đánh giá AI"
+    icon="✓"
+    tone="green"
+  />
+
+  <StatCard
+    label="Thời gian tiết kiệm"
+    value={estimatedSavedTime}
+    helper="Ước tính 3–4 phút/ticket nếu tất cả ticket hoàn tất được AI hỗ trợ"
+    icon="◷"
+    tone="orange"
+  />
+
+  <StatCard
+    label="Tỷ lệ cảnh báo an toàn"
+    value={safetyAlertRate}
+    helper={`${value(safetyAlertCount)}/${value(metrics.total)} ticket có cảnh báo an toàn`}
+    icon="⚠"
+    tone="red"
+  />
+
+  <StatCard
+    label="Tỷ lệ chuyển tuyến kỹ sư"
+    value="—"
+    helper="Chưa có dữ liệu chuyển tuyến kỹ sư thực tế"
+    icon="↗"
+    tone="blue"
+  />
+</div>
+
+
+  <p className="rfp-kpi-note">
+    {loading
+      ? 'Đang tải dữ liệu KPI...'
+      : dataSource === 'api'
+        ? 'Chỉ số tính trên danh sách ticket hiện tại có nguồn từ API.'
+        : 'Đang sử dụng dữ liệu mẫu hoặc dữ liệu cục bộ.'}
+    {' '}Thời gian tiết kiệm là ước tính, chưa phải
+kết quả đo thực tế. Useful Assistance Rate và
+tỷ lệ chuyển tuyến kỹ sư đang chờ dữ liệu từ Backend.
+  </p>
+</section>
     <div className="dashboard-panels">
       <TicketTrend title="Xu hướng ticket tiếp nhận" />
       <section className="panel status-panel">

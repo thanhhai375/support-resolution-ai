@@ -12,6 +12,9 @@ async function mockTicketSession(page: Page, role: 'STAFF' | 'ENGINEER' | 'MANAG
     json: [{ id: 'ticket-62', ticket_number: 'TK-62', product_id: 'product-1', subject: 'Kiểm tra trích dẫn' }],
   }))
   await page.route('**/api/tickets/ticket-62/notes', route => route.fulfill({ json: [] }))
+  await page.route('**/api/tickets/ticket-62', route => route.fulfill({
+    json: { id: 'ticket-62', ticket_number: 'TK-62', product_id: 'product-1', subject: 'Kiểm tra trích dẫn' },
+  }))
 }
 
 test('TicketDetail opens the cited passage and routes to the original document', async ({ page }) => {
@@ -91,6 +94,7 @@ test('ticket deletion waits for the API and keeps the ticket on failure', async 
   await page.route('**/api/tickets/ticket-62/copilot', route => route.fulfill({ status: 404 }))
   let attempts = 0
   await page.route('**/api/tickets/ticket-62', route => {
+    if (route.request().method() === 'GET') return route.fallback()
     expect(route.request().method()).toBe('DELETE')
     attempts++
     return route.fulfill({ status: attempts === 1 ? 403 : 204 })
