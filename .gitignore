@@ -7,6 +7,11 @@ __pycache__/
 .env
 *.env
 
+# OPS-04: Database backup files — KHÔNG commit lên Git
+backups/*.dump
+backups/*.sql.gz
+backups/*.sha256
+
 # Editor / OS
 .vscode/
 .idea/

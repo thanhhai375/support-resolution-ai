@@ -214,6 +214,10 @@ def register_backend_components():
     app.include_router(ingestion_router)
     app.include_router(copilot_approval_router)
 
+    # CRM-63: Deletion Ledger endpoints (ADMIN/MANAGER only)
+    from app.api.v1.deletion_ledger import router as deletion_ledger_router
+    app.include_router(deletion_ledger_router)
+
     bearer = HTTPBearer(auto_error=False)
 
     @app.delete("/api/auth/revoke", status_code=204, tags=["auth"])

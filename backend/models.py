@@ -218,3 +218,51 @@ class AuditLog(Base):
     status_code = Column(Integer, nullable=False)
     details = Column(JSON, nullable=False, default=dict)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class DeletionLedger(Base):
+    """CRM-63 / SEC-04: Sổ cái thu hồi tài liệu & xóa dữ liệu khách hàng.
+
+    Mỗi yêu cầu thu hồi/xóa được ghi nhận tại đây cùng SLA invalidation ≤ 5 phút.
+    Tương thích PostgreSQL (có GENERATED column) và SQLite in-memory (không có
+    GENERATED column — sla_deadline_at được tính trong Python).
+    """
+    __tablename__ = "deletion_ledgers"
+    __table_args__ = {"extend_existing": True}
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    entity_type = Column(String(50), nullable=False)   # DOCUMENT | KNOWLEDGE_PASSAGE | CUSTOMER_DATA | TICKET
+    entity_id   = Column(String(255), nullable=False)
+
+    action       = Column(String(30), nullable=False)  # WITHDRAW | DELETE_REQUEST | TOMBSTONE
+    reason       = Column(Text, nullable=False)
+
+    requested_by  = Column(String(255), nullable=False)
+    requested_at  = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    # sla_deadline_at: PostgreSQL GENERATED column.  For SQLite (unit test) this
+    # column is set by the Python layer before flush so the constraint is met.
+    sla_deadline_at = Column(DateTime(timezone=True), nullable=True)
+
+    invalidated_at = Column(DateTime(timezone=True), nullable=True)
+
+    status = Column(String(20), nullable=False, default="PENDING")  # PENDING | COMPLETED | FAILED
+
+    audit_metadata = Column(JSON, nullable=False, default=dict)
+
+    def __init__(self, **kwargs: Any) -> None:
+        from datetime import timedelta, timezone as _tz
+        from datetime import datetime as _dt
+        # Set Python-level defaults so they are visible before flush/commit
+        if "status" not in kwargs:
+            kwargs["status"] = "PENDING"
+        if "audit_metadata" not in kwargs:
+            kwargs["audit_metadata"] = {}
+        # Pre-compute sla_deadline_at for SQLite compatibility
+        if "sla_deadline_at" not in kwargs:
+            requested_at = kwargs.get("requested_at") or _dt.now(_tz.utc)
+            if isinstance(requested_at, str):
+                requested_at = _dt.fromisoformat(requested_at)
+            kwargs["sla_deadline_at"] = requested_at + timedelta(minutes=5)
+        super().__init__(**kwargs)
