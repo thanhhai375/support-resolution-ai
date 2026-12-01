@@ -57,7 +57,7 @@ def _apply_schema(sync_url: str) -> None:
         conn.close()
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def e2e_pg_url():
     """URL PostgreSQL dạng đồng bộ (postgresql://...) của DB thật dùng cho E2E."""
     override = os.getenv("E2E_DATABASE_URL")

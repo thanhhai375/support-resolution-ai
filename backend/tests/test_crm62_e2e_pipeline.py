@@ -27,6 +27,10 @@ def create_ticket(client, staff, title, description):
 def test_crm65_route_contract(e2e_app):
     """Các API chính có thật trong cùng ứng dụng FastAPI."""
     paths = {(m, r.path) for r in e2e_app.routes for m in getattr(r, 'methods', [])}
+    # FastAPI >= 0.163 wraps included routers in _IncludedRouter; read OpenAPI paths too.
+    for path, operations in (e2e_app.openapi().get('paths') or {}).items():
+        for method in operations:
+            paths.add((method.upper(), path))
     for method, path in [
         ('POST', '/api/auth/login'),
         ('POST', '/api/v1/ingestion/upload'),
