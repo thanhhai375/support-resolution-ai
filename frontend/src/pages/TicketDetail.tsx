@@ -1,9 +1,11 @@
 import ReviewApprovalPanel from '../components/ReviewApprovalPanel'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTickets } from '../context/TicketsProvider'
-import type { TicketPriority, TicketStatus } from '../types/ticket'
+import { useAuth } from '../auth/AuthProvider'
+import type { TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
+import { createTicketNote, getTicketNotes } from '../services/ticketService'
 
 const statuses: Partial<Record<TicketStatus, string>> = {
   PENDING_REVIEW: 'Chờ duyệt',
@@ -26,11 +28,36 @@ const priorities: Record<TicketPriority, string> = { LOW: 'Thấp', MEDIUM: 'Tru
 
 export default function TicketDetail() {
   const { ticketId } = useParams()
-  const { tickets, loading, updateTicket, deleteTicket } = useTickets()
+  return <TicketDetailContent key={ticketId} ticketId={ticketId} />
+}
+
+function TicketDetailContent({ ticketId }: { ticketId?: string }) {
+  const { tickets, loading, updateTicket, deleteTicket, dataSource } = useTickets()
+  const { role } = useAuth()
+  const canDelete = role === 'ADMIN' || role === 'MANAGER'
   const navigate = useNavigate()
   const ticket = tickets.find(item => item.id === ticketId)
   const [reply, setReply] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+  const [notes, setNotes] = useState<TicketNote[]>([])
+  const [notePending, setNotePending] = useState(false)
+  const [noteError, setNoteError] = useState('')
+  const backendId = ticket?.backendId
+  useEffect(() => {
+    if (!backendId || dataSource !== 'api') return
+    let active = true
+    setNotePending(true)
+    getTicketNotes(backendId).then(value => {
+      if (active) setNotes(value)
+    }).catch((cause: unknown) => {
+      if (active) setNoteError(cause instanceof Error ? cause.message : 'Không thể tải ghi chú.')
+    }).finally(() => {
+      if (active) setNotePending(false)
+    })
+    return () => { active = false }
+  }, [backendId, dataSource])
   const [checkedFacts, setCheckedFacts] = useState<string[]>([])
 
 const missingFacts = [
@@ -49,13 +76,41 @@ function toggleFact(fact: string) {
 }
   if (loading) return <p role="status">Đang tải ticket…</p>
   if (!ticket) return <section className="panel"><h1>Không tìm thấy ticket</h1><Link to="/tickets" className="text-link">Về danh sách ticket</Link></section>
-  const replies = ticket.replies ?? []
+  const replies = dataSource === 'mock' ? ticket.replies ?? [] : notes
 
-  function sendReply(event: FormEvent<HTMLFormElement>) {
+  async function sendReply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!ticket || !reply.trim()) return
-    updateTicket({ ...ticket, replies: [...replies, { id: crypto.randomUUID(), content: reply.trim(), createdAt: new Date().toISOString() }] })
-    setReply('')
+    if (!ticket || !reply.trim() || notePending) return
+    setNoteError('')
+    setNotePending(true)
+    try {
+      if (dataSource === 'mock') {
+        updateTicket({ ...ticket, replies: [...replies, { id: crypto.randomUUID(), content: reply.trim(), createdAt: new Date().toISOString() }] })
+      } else {
+        if (!backendId) throw new Error('Ticket thiếu UUID từ Backend.')
+        const note = await createTicketNote(backendId, reply.trim())
+        setNotes(current => [...current, note])
+      }
+      setReply('')
+    } catch (cause) {
+      setNoteError(cause instanceof Error ? cause.message : 'Không thể lưu ghi chú.')
+    } finally {
+      setNotePending(false)
+    }
+  }
+
+  async function confirmTicketDeletion() {
+    if (!ticket || !canDelete || deleting) return
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await deleteTicket(ticket)
+      navigate('/tickets', { replace: true })
+    } catch (cause) {
+      setDeleteError(cause instanceof Error ? cause.message : 'Không thể xóa ticket.')
+    } finally {
+      setDeleting(false)
+    }
   }
 
   
@@ -108,7 +163,7 @@ return <>
           {replies.map(message => (
             <article className="message agent-message" key={message.id}>
               <small>
-                Nhân viên hỗ trợ • {new Date(message.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                {message.author ?? 'Nhân viên hỗ trợ'} • {new Date(message.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
               </small>
               <p>{message.content}</p>
             </article>
@@ -137,6 +192,7 @@ return <>
       </section>
 
       <form className="reply-form" onSubmit={sendReply}>
+        {noteError && <p role="alert">{noteError}</p>}
         <label className="sr-only" htmlFor="ticket-reply">
           Nội dung phản hồi
         </label>
@@ -146,9 +202,11 @@ return <>
           value={reply}
           onChange={event => setReply(event.target.value)}
           required
+          maxLength={4000}
+          disabled={notePending}
         />
-        <button className="primary-button" disabled={!reply.trim()}>
-          Gửi phản hồi
+        <button className="primary-button" disabled={notePending || !reply.trim()}>
+          {dataSource === 'mock' ? 'Gửi phản hồi demo' : 'Lưu ghi chú nội bộ'}
         </button>
       </form>
     </div>
@@ -229,22 +287,22 @@ return <>
   </div>
 
   <div className="detail-footer">
-    <span>Phản hồi và cập nhật được lưu trên trình duyệt này.</span>
-    {confirmDelete ? (
+    <span>{dataSource === 'mock' ? 'Dữ liệu demo lưu trên trình duyệt.' : 'Ghi chú nội bộ được lưu cùng ticket.'}</span>
+    {deleteError && <p role="alert">{deleteError}</p>}
+    {canDelete && (confirmDelete ? (
       <div>
         <span>Xóa ticket này?</span>
         <button
           className="danger-button"
-          onClick={() => {
-            deleteTicket(ticket.id)
-            navigate('/tickets', { replace: true })
-          }}
+          disabled={deleting}
+          onClick={() => void confirmTicketDeletion()}
         >
-          Xác nhận xóa
+          {deleting ? 'Đang xóa…' : 'Xác nhận xóa'}
         </button>
         <button
           className="secondary-button"
-          onClick={() => setConfirmDelete(false)}
+          disabled={deleting}
+          onClick={() => { setConfirmDelete(false); setDeleteError('') }}
         >
           Hủy
         </button>
@@ -253,7 +311,7 @@ return <>
       <button className="danger-ghost" onClick={() => setConfirmDelete(true)}>
         Xóa ticket
       </button>
-    )}
+    ))}
   </div>
 </>
 

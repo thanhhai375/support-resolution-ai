@@ -37,6 +37,7 @@ export default function Register() {
       })
       if (!response.ok) {
         if (response.status === 409) throw new Error('Email này đã được đăng ký. Vui lòng dùng email khác hoặc đăng nhập.')
+        if (response.status === 403) throw new Error('Đăng ký tự do đang tắt. Vui lòng liên hệ quản trị viên để được cấp tài khoản.')
         if (response.status === 404 || response.status === 405) throw new Error('Máy chủ hiện chưa hỗ trợ đăng ký tài khoản. Vui lòng liên hệ quản trị viên.')
         if (response.status === 400 || response.status === 422) throw new Error('Thông tin đăng ký chưa hợp lệ. Vui lòng kiểm tra lại.')
         throw new Error('Không thể đăng ký lúc này. Vui lòng thử lại sau.')

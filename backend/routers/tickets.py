@@ -4,7 +4,8 @@ from uuid import UUID
 import uuid
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import delete, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -14,7 +15,7 @@ from app.api.deps import require_role as _require_role
 
 from app.main import get_db
 
-from models import Ticket, Product, Category, UserRole
+from models import Ticket, Product, Category, UserRole, CopilotPackage, TicketNote
 
 from app.schemas.copilot import CopilotAnalyzeRequest, SupportPackageOut
 from app.services.copilot_engine import run_copilot_pipeline
@@ -127,6 +128,45 @@ class TicketUpdateSchema(BaseModel):
     product_id: Optional[UUID] = None
     category_id: Optional[UUID] = None
     assigned_to: Optional[Any] = None
+
+
+class TicketNoteRequest(BaseModel):
+    content: str = Field(max_length=4000)
+
+
+def _serialize_note(note: TicketNote) -> dict:
+    return {"id": str(note.id), "content": note.content, "author": note.author, "createdAt": note.created_at.isoformat()}
+
+
+@router.get("/{ticket_id}/notes")
+async def list_ticket_notes(
+    ticket_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
+):
+    if await db.get(Ticket, ticket_id) is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    notes = await db.execute(select(TicketNote).where(TicketNote.ticket_id == ticket_id).order_by(TicketNote.created_at, TicketNote.id))
+    return [_serialize_note(note) for note in notes.scalars()]
+
+
+@router.post("/{ticket_id}/notes", status_code=201)
+async def create_ticket_note(
+    ticket_id: UUID,
+    payload: TicketNoteRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
+):
+    if await db.get(Ticket, ticket_id) is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=422, detail="Note content is required")
+    note = TicketNote(ticket_id=ticket_id, content=content, author=current_user["email"])
+    db.add(note)
+    await db.commit()
+    await db.refresh(note)
+    return _serialize_note(note)
 
 
 def _normalize_status(value: Optional[str], default: str = "OPEN") -> str:
@@ -337,7 +377,8 @@ async def get_tickets(
     if is_hazard_escalated is not None:
         query = query.where(Ticket.is_hazard_escalated == is_hazard_escalated)
 
-    query = query.order_by(Ticket.created_at.desc()).offset(page * size).limit(size)
+    total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar_one()
+    query = query.order_by(Ticket.created_at.desc(), Ticket.id.desc()).offset(page * size).limit(size)
     result = await db.execute(query)
     tickets = result.scalars().all()
     items = [_serialize_ticket(t) for t in tickets]
@@ -345,12 +386,28 @@ async def get_tickets(
     return {
         "page": page,
         "size": size,
-        "total": len(items),
+        "total": total,
         "items": items,
     }
 
 
 # 3. GET /api/tickets/{ticket_id}: Lấy chi tiết ticket (STAFF trở lên)
+@router.get("/options", status_code=200)
+async def get_ticket_options(
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
+):
+    # Ensure a fresh installation has the same defaults as ticket creation.
+    await _resolve_product_and_category(db)
+    await db.commit()
+    products = (await db.execute(select(Product).order_by(Product.name))).scalars()
+    categories = (await db.execute(select(Category).order_by(Category.name))).scalars()
+    return {
+        "products": [{"id": str(item.id), "name": item.name} for item in products],
+        "categories": [{"id": str(item.id), "name": item.name} for item in categories],
+    }
+
+
 @router.get("/{ticket_id}", status_code=200)
 async def get_ticket_detail(
     ticket_id: UUID,
@@ -448,7 +505,6 @@ async def approve_ticket_response(
 ):
     from app.api.v1.camunda_workflow import _APPROVAL_CACHE, _review
     from app.camunda.worker import ProcessAlreadyReviewedError, complete_human_approval
-    from models import CopilotPackage
 
     approver_val = None
     edited_draft = None
@@ -488,6 +544,14 @@ async def approve_ticket_response(
 
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
+    pkg_res = await db.execute(
+        select(CopilotPackage)
+        .where(CopilotPackage.ticket_id == ticket.id)
+        .order_by(CopilotPackage.updated_at.desc(), CopilotPackage.created_at.desc())
+    )
+    pkg = pkg_res.scalars().first()
+    if pkg is not None and pkg.package_status == "HOLD":
+        raise HTTPException(status_code=409, detail="Copilot package is on hold")
 
     try:
         proc = await complete_human_approval(
@@ -503,12 +567,6 @@ async def approve_ticket_response(
     ticket.assigned_to = approver_str
     ticket.updated_at = now_dt
 
-    pkg_res = await db.execute(
-        select(CopilotPackage)
-        .where(CopilotPackage.ticket_id == ticket.id)
-        .order_by(CopilotPackage.updated_at.desc(), CopilotPackage.created_at.desc())
-    )
-    pkg = pkg_res.scalars().first()
     if pkg is not None:
         pkg.approval_status = "APPROVED"
         pkg.reviewed_by = approver_str
@@ -611,6 +669,7 @@ async def delete_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
+    await db.execute(delete(TicketNote).where(TicketNote.ticket_id == ticket_id))
     await db.delete(ticket)
     await db.commit()
     return Response(status_code=204)
@@ -625,32 +684,30 @@ async def generate_ticket_copilot_package(
     current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
 ):
     """Sinh Support Package hoàn chỉnh cho ticket (SUP-01 - SUP-08)."""
-    description = ""
+    ticket = await db.get(Ticket, ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Ticket not found")
+    if str(ticket.status).upper() in {"RESOLVED", "CLOSED", "AI_SOLVED"}:
+        raise HTTPException(status_code=409, detail="Ticket has already been resolved")
+    reviewed = await db.execute(
+        select(CopilotPackage.id).where(
+            CopilotPackage.ticket_id == ticket_id,
+            func.lower(CopilotPackage.approval_status).in_(("approved", "rejected")),
+        ).limit(1)
+    )
+    if reviewed.scalar_one_or_none() is not None:
+        raise HTTPException(status_code=409, detail="Copilot package has already been reviewed")
     if payload and payload.ticket_description and payload.ticket_description.strip():
         description = payload.ticket_description
     else:
-        try:
-            ticket_result = await db.execute(select(Ticket).where(Ticket.id == ticket_id))
-            ticket = ticket_result.scalars().first()
-            if ticket:
-                description = (
-                    f"{ticket.subject}\n{ticket.description}"
-                    if ticket.description
-                    else ticket.subject
-                )
-            else:
-                raise HTTPException(status_code=404, detail="Ticket not found")
-        except HTTPException:
-            raise
-        except Exception:
-            raise HTTPException(
-                status_code=404, detail="Ticket not found or database not initialized"
-            )
+        description = f"{ticket.subject}\n{ticket.description}" if ticket.description else ticket.subject
 
     package = await run_copilot_pipeline(
         ticket_description=description,
         ticket_id=ticket_id,
         db=db,
+        product_id=ticket.product_id,
+        limit=(payload.limit or 3) if payload else 3,
     )
     try:
         from app.api.v1.camunda_workflow import cache_copilot_package

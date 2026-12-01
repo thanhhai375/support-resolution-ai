@@ -10,6 +10,13 @@ export type TicketStatus =
 
 export type TicketPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'
 
+export interface TicketNote {
+  id: string
+  content: string
+  createdAt: string
+  author?: string
+}
+
 export interface Ticket {
   id: string
   backendId?: string
@@ -26,7 +33,7 @@ export interface Ticket {
   hazardReason?: string
   description?: string
   assignee?: string
-  replies?: { id: string; content: string; createdAt: string }[]
+  replies?: TicketNote[]
 }
 
 export interface TicketApiResponse {

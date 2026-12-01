@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router-dom'
 import { Bot, ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
+import { isCopilotDemo } from '../services/copilotService'
 
 interface AIConfig {
   safetyChecker: boolean
@@ -64,6 +65,47 @@ function loadConfig(): AIConfig {
 }
 
 export default function AISettings() {
+  const { token } = useAuth()
+  return isCopilotDemo(token) ? <DemoAISettings /> : <ServerAISettings token={token} />
+}
+
+type ServerPolicy = { model_version: string; max_input_tokens: number; max_output_tokens: number }
+
+function ServerAISettings({ token }: { token: string | null }) {
+  const [policy, setPolicy] = useState<ServerPolicy | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!token) return
+    const controller = new AbortController()
+    const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+    fetch(`${base}/api/copilot/settings`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+    }).then(async response => {
+      if (!response.ok) throw new Error(`Không thể tải cấu hình (HTTP ${response.status}).`)
+      const value: ServerPolicy = await response.json()
+      if (!controller.signal.aborted) setPolicy(value)
+    }).catch((cause: unknown) => {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không thể tải cấu hình.')
+    })
+    return () => controller.abort()
+  }, [token])
+
+  return <>
+    <div className="page-title-row"><h1>AI Settings</h1></div>
+    <section className="panel ai-config-panel">
+      <h2>Cấu hình Copilot đang áp dụng</h2>
+      {error && <p role="alert">{error}</p>}
+      {policy ? <dl>
+        <dt>Phiên bản model</dt><dd>{policy.model_version}</dd>
+        <dt>Giới hạn token đầu vào</dt><dd>{policy.max_input_tokens.toLocaleString('vi-VN')}</dd>
+        <dt>Giới hạn token đầu ra</dt><dd>{policy.max_output_tokens.toLocaleString('vi-VN')}</dd>
+      </dl> : !error && <p role="status">Đang tải cấu hình…</p>}
+    </section>
+  </>
+}
+
+function DemoAISettings() {
   const { role } = useAuth()
   const isAdmin = role === 'ADMIN'
 

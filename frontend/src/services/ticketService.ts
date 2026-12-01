@@ -1,5 +1,6 @@
-import type { Ticket, TicketPriority, TicketStatus } from '../types/ticket'
+import type { Ticket, TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
 import { getStoredToken } from '../auth/token'
+import { isCopilotDemo } from './copilotService'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
@@ -59,7 +60,7 @@ function normalizeTicket(raw: unknown, index: number): Ticket {
     id: String(raw.ticket_number ?? raw.id ?? raw.ticketId ?? raw.caseId ?? `TK-${index + 1}`),
     backendId: typeof raw.id === 'string' ? raw.id : undefined,
     productId: typeof raw.product_id === 'string' ? raw.product_id : undefined,
-    title: String(raw.subject ?? raw.title ?? 'Chưa có tiêu đề').replace('Khách hàng', '').trim(),
+    title: String(raw.subject ?? raw.title ?? 'Chưa có tiêu đề').trim(),
     customerName: String(
       raw.customerName
       ?? raw.customer_name
@@ -95,9 +96,12 @@ function normalizeTicket(raw: unknown, index: number): Ticket {
 }
 
 export async function getTickets(): Promise<{ tickets: Ticket[]; source: 'api' | 'mock' }> {
-  try {
-    const token = getStoredToken()
-    const response = await fetch(`${API_BASE_URL}/api/tickets?page=0&size=100`, {
+  const token = getStoredToken()
+  if (isCopilotDemo(token)) return { tickets: mockTickets, source: 'mock' }
+  const tickets: Ticket[] = []
+  const size = 100
+  for (let page = 0; ; page++) {
+    const response = await fetch(`${API_BASE_URL}/api/tickets?page=${page}&size=${size}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       signal: AbortSignal.timeout(15000),
     })
@@ -109,11 +113,39 @@ export async function getTickets(): Promise<{ tickets: Ticket[]; source: 'api' |
     ? (payload.items ?? payload.data ?? payload.tickets)
     : undefined
     if (!Array.isArray(rows)) throw new Error('API cần trả về mảng ticket hoặc object chứa data/tickets')
-    return { tickets: rows.map(normalizeTicket), source: 'api' }
-  } catch (error) {
-    console.warn('Không tải được API /api/tickets:', error)
-    return { tickets: mockTickets, source: 'mock' }
+    tickets.push(...rows.map((row, index) => normalizeTicket(row, tickets.length + index)))
+    if (rows.length < size || (isRecord(payload) && typeof payload.total === 'number' && tickets.length >= payload.total)) {
+      return { tickets, source: 'api' }
+    }
   }
+}
+
+export async function deleteTicketOnServer(id: string): Promise<void> {
+  const token = getStoredToken()
+  const response = await fetch(`${API_BASE_URL}/api/tickets/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+    signal: AbortSignal.timeout(15000),
+  })
+  if (!response.ok) throw new Error(response.status === 403 ? 'Bạn không có quyền xóa ticket.' : `Không thể xóa ticket (HTTP ${response.status}).`)
+}
+
+async function requestTicketNotes(id: string, init?: RequestInit) {
+  const response = await fetch(`${API_BASE_URL}/api/tickets/${encodeURIComponent(id)}/notes`, {
+    ...init,
+    headers: { Authorization: `Bearer ${getStoredToken()}`, 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(15000),
+  })
+  if (!response.ok) throw new Error(`Không thể xử lý ghi chú (HTTP ${response.status}).`)
+  return response.json()
+}
+
+export function getTicketNotes(id: string): Promise<TicketNote[]> {
+  return requestTicketNotes(id)
+}
+
+export function createTicketNote(id: string, content: string): Promise<TicketNote> {
+  return requestTicketNotes(id, { method: 'POST', body: JSON.stringify({ content }) })
 }
 export interface TicketOption {
   id: string

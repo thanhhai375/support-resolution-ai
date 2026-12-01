@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { createTicket as createTicketApi, getTickets } from '../services/ticketService'
+import { createTicket as createTicketApi, deleteTicketOnServer, getTickets } from '../services/ticketService'
 import type { CreateTicketInput } from '../services/ticketService'
 import type { Ticket } from '../types/ticket'
 import { isHazardStatus, isResolvedStatus } from '../types/ticket'
@@ -51,7 +51,7 @@ function useTicketState() {
           // Chỉ khôi phục dữ liệu đã lưu khi đang dùng Mock; API thật luôn là nguồn ưu tiên.
           if (result.source === 'mock') {
             try {
-              const saved = localStorage.getItem('support-ai-tickets-v2')
+              const saved = localStorage.getItem('support-ai-demo-tickets-v3')
               if (saved) {
                 const parsed: unknown = JSON.parse(saved)
                 if (Array.isArray(parsed)) initialTickets = parsed.filter(isTicket).map(ticket => ({ ...ticket, device: ticket.device ?? 'Chưa xác định', safetyLabel: ticket.safetyLabel ?? false }))
@@ -71,7 +71,6 @@ function useTicketState() {
       } catch {
         if (isMounted) {
           setErrorMessage('Không thể tải dữ liệu ticket.')
-          setTicketsReady(true)
         }
       } finally {
         if (isMounted) {
@@ -88,10 +87,10 @@ function useTicketState() {
   }, [])
 
   useEffect(() => {
-    if (!ticketsReady) return
-    try { localStorage.setItem('support-ai-tickets-v2', JSON.stringify(tickets)) }
+    if (!ticketsReady || dataSource !== 'mock') return
+    try { localStorage.setItem('support-ai-demo-tickets-v3', JSON.stringify(tickets)) }
     catch { setNotice('Không thể lưu dữ liệu trên trình duyệt. Bộ nhớ có thể đã đầy.') }
-  }, [tickets, ticketsReady])
+  }, [tickets, ticketsReady, dataSource])
 
   async function createTicket(input: CreateTicketInput) {
   try {
@@ -118,9 +117,13 @@ function useTicketState() {
     setNotice(`Đã cập nhật ticket ${updated.id}.`)
   }
 
-  function deleteTicket(id: string) {
-    setTickets(current => current.filter(ticket => ticket.id !== id))
-    setNotice(`Đã xóa ticket ${id}.`)
+  async function deleteTicket(ticket: Ticket) {
+    if (dataSource === 'api') {
+      if (!ticket.backendId) throw new Error('Ticket thiếu UUID từ Backend.')
+      await deleteTicketOnServer(ticket.backendId)
+    }
+    setTickets(current => current.filter(item => item.id !== ticket.id))
+    setNotice(`Đã xóa ticket ${ticket.id}.`)
   }
 
 

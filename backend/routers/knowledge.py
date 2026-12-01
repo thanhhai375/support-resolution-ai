@@ -109,6 +109,10 @@ def _map_citation(passage: KnowledgePassage) -> dict[str, Any]:
         "section_number": passage.section_number,
         "section_name": passage.section_name,
         "page_number": passage.page_number,
+        "status": meta.get("status") or meta.get("doc_status"),
+        "deep_link": meta.get("deep_link") or meta.get("source_url"),
+        "stable_ref": meta.get("stable_ref"),
+        "supersession_ref": meta.get("supersession_ref") or meta.get("supersession_link"),
     }
 
 
@@ -300,6 +304,7 @@ async def get_knowledge_passages(
                 KnowledgePassage.passage_content.ilike(kw),
                 KnowledgePassage.document_name.ilike(kw),
                 KnowledgePassage.section_name.ilike(kw),
+                KnowledgePassage.document_code.ilike(kw),
             )
         )
 
