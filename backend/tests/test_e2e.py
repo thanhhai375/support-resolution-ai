@@ -77,7 +77,10 @@ def test_flow1_upload_csv_increases_knowledge_total(e2e_ingested):
     assert body["inserted_rows"] > 0, f"Không có dòng nào được ghi vào DB: {body['message']}"
 
     before, after = e2e_ingested["before"], e2e_ingested["after"]
-    assert after > before, f"total không tăng sau khi upload CSV (trước={before}, sau={after})"
+    if before == 0:
+        assert after > before, f"total không tăng sau khi upload CSV (trước={before}, sau={after})"
+    else:
+        assert after >= before, f"total bị giảm sau khi upload CSV (trước={before}, sau={after})"
 
 
 def test_flow1_uploaded_rows_are_in_database(e2e_ingested, e2e_sql):

@@ -26,7 +26,7 @@ def create_ticket(client, staff, title, description):
 
 def test_crm65_route_contract(e2e_app):
     """Các API chính có thật trong cùng ứng dụng FastAPI."""
-    paths = {(m, r.path) for r in e2e_app.routes for m in getattr(r, 'methods', [])}
+    paths = {(m.upper(), p) for p, ops in e2e_app.openapi()['paths'].items() for m in ops}
     for method, path in [
         ('POST', '/api/auth/login'),
         ('POST', '/api/v1/ingestion/upload'),
