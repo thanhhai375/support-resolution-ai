@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router-dom'
-import { AlertCircle, Bot, CheckCircle2, Gauge, Info, LockKeyhole, RotateCcw, Save, ShieldCheck, Tags } from 'lucide-react'
+import { AlertCircle, Bot, CheckCircle2, Gauge, Info, LockKeyhole, RotateCcw, Save, ShieldCheck, Sparkles, Tags } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 
 interface AIConfig {
@@ -162,7 +162,7 @@ function resetSettings() {
   return (
     <div className="enterprise-page enterprise-settings">
       <header className="page-title-row settings-overview">
-        <span className="enterprise-icon"><Bot size={25} aria-hidden="true" /></span>
+        <span className="enterprise-icon"><Sparkles size={25} aria-hidden="true" /></span>
         <div>
           <h1>Cài đặt AI</h1>
           <p className="subtitle">Cấu hình phân loại ticket và kiểm tra cảnh báo an toàn.</p>

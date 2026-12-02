@@ -78,7 +78,7 @@ export default memo(function TicketTrend({
           aria-label={`Ticket theo ngày: ${days.map(day => `${day.label}: ${day.count}`).join(', ')}`}
         >
           <div className="ticket-trend-axis" aria-hidden="true">
-            {ticks.map(tick => <span key={tick}>{tick.toLocaleString('vi-VN')}</span>)}
+            {ticks.map((tick, index) => <span key={tick} style={{ top: `${index * 25}%` }}>{tick.toLocaleString('vi-VN')}</span>)}
           </div>
           <div className="ticket-trend-chart" aria-hidden="true">
             {days.map(day => (

@@ -129,12 +129,11 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
         <table className="crm22-ticket-table">
           <thead>
             <tr>
-              <th scope="col">Mã ticket</th>
-              <th scope="col">Tiêu đề</th>
-              <th scope="col">Thiết bị</th>
-              <th scope="col">Nhãn an toàn</th>
+              <th scope="col">Ticket</th>
               <th scope="col">Trạng thái</th>
               <th scope="col">Ưu tiên</th>
+              <th scope="col">Thiết bị</th>
+              <th scope="col">Nhãn an toàn</th>
               <th scope="col">Người phụ trách</th>
               <th scope="col" aria-sort="descending"><span className="enterprise-inline">Ngày tiếp nhận <ArrowDown size={13} aria-hidden="true" /></span></th>
             </tr>
@@ -142,12 +141,15 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
 
           <tbody>
             {loading
-              ? Array.from({ length: 5 }, (_, index) => <tr key={index} aria-hidden="true">{Array.from({ length: 8 }, (_, cell) => <td key={cell}><span className="skeleton" /></td>)}</tr>)
+              ? Array.from({ length: 5 }, (_, index) => <tr key={index} aria-hidden="true">{Array.from({ length: 7 }, (_, cell) => <td key={cell}><span className="skeleton" /></td>)}</tr>)
               : filtered.slice(start, start + PAGE_SIZE).map(ticket => <tr key={ticket.id}>
-                  <td><button className="ticket-id ticket-id-button" onClick={() => onSelect(ticket)}>{ticket.id}</button></td>
-                  <td className="ticket-title"><button className="ticket-open-link" onClick={() => onSelect(ticket)}>{ticket.title}<ArrowUpRight size={14} aria-hidden="true" /></button><small className="crm22-customer">{ticket.customerName}</small></td>
-                  <td>{ticket.device || 'Chưa xác định'}</td>
-                  <td>{ticket.safetyLabel ? <span className="crm22-safety yes" title="Ticket có nhãn cảnh báo an toàn"><ShieldAlert size={14} aria-hidden="true" /> Có cảnh báo</span> : <span className="crm22-safety no" title="Ticket không có nhãn cảnh báo an toàn"><ShieldCheck size={14} aria-hidden="true" /> Không</span>}</td>
+                  <td className="ticket-title">
+                    <button className="ticket-open-link" onClick={() => onSelect(ticket)}>{ticket.title}<ArrowUpRight size={13} aria-hidden="true" /></button>
+                    <div className="ticket-row-meta">
+                      <button className="ticket-id ticket-id-button" onClick={() => onSelect(ticket)}>{ticket.id}</button>
+                      <small className="crm22-customer">{ticket.customerName}</small>
+                    </div>
+                  </td>
                   <td><span className={`status status-${getStatusClass(ticket.status)}`}>{getStatusLabel(ticket.status)}</span></td>
                   <td>
                     <span className={`priority priority-${ticket.priority.toLowerCase()}`}>
@@ -155,6 +157,8 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
                     </span>
                   </td>
 
+                  <td>{ticket.device || 'Chưa xác định'}</td>
+                  <td>{ticket.safetyLabel ? <span className="crm22-safety yes" title="Ticket có nhãn cảnh báo an toàn"><ShieldAlert size={14} aria-hidden="true" /> Có cảnh báo</span> : <span className="crm22-safety no" title="Ticket không có nhãn cảnh báo an toàn"><ShieldCheck size={14} aria-hidden="true" /> Không</span>}</td>
                   <td>
                     {ticket.assignee || 'Chưa phân công'}
                   </td>

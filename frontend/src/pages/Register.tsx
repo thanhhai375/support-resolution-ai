@@ -54,7 +54,7 @@ export default function Register() {
   }
 
   return (
-    <AuthLayout title="Tạo tài khoản mới" className="auth-registration">
+    <AuthLayout title="Tạo tài khoản mới" registration>
       <section className="auth-card" aria-labelledby="register-title">
         <header className="auth-heading">
           <span className="auth-heading-icon"><UserRoundPlus size={22} aria-hidden="true" /></span>

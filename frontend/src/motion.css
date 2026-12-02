@@ -4,7 +4,19 @@
 .kb-dialog {
   --motion-fast: 160ms;
   --motion-standard: 200ms;
-  --motion-ease: cubic-bezier(.2, .7, .3, 1);
+  --motion-ease: var(--songnhat-ease);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .auth-registration .auth-card > :is(.auth-heading, .auth-form, .auth-switch) {
+    animation: auth-section-in 320ms var(--songnhat-ease) backwards;
+  }
+  .auth-registration .auth-card > .auth-form { animation-delay: 40ms; }
+  .auth-registration .auth-card > .auth-switch { animation-delay: 80ms; }
+}
+@keyframes auth-section-in {
+  from { opacity: .2; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .crm-shell .nav-item {
@@ -71,13 +83,16 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: #5c4bd8;
+  background: #8872d6;
   transform-origin: center bottom;
   transition: background-color var(--motion-fast);
   animation: workspace-chart-grow 460ms var(--motion-ease) both;
   content: '';
 }
-.ticket-trend-figure .ticket-trend-bar:hover::before { background: #372da5; }
+.ticket-trend-column:last-child .ticket-trend-bar::before { background: var(--primary); }
+.ticket-trend-figure .ticket-trend-bar:hover::before { background: var(--primary-dark); }
+.enterprise-dashboard .ticket-trend-figure .ticket-trend-bar::before { background: #5c4bd8; }
+.enterprise-dashboard .ticket-trend-figure .ticket-trend-bar:hover::before { background: #372da5; }
 .ticket-trend-figure .ticket-trend-bar b { animation: workspace-label-in 230ms ease-out both; }
 @keyframes workspace-chart-grow {
   from { transform: scaleY(0); }

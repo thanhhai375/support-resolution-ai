@@ -269,52 +269,81 @@ return <div className="enterprise-page enterprise-detail">
   )}
 
   <div className="ticket-detail-layout">
-    <div className="ticket-detail-main">
-      <section className="panel ticket-conversation">
-        <div className="enterprise-section-heading">
-          <h2 className="enterprise-icon-title"><MessageSquare size={18} aria-hidden="true" /> Lịch sử trao đổi</h2>
-          <span className="enterprise-tag">{replies.length + 1} tin nhắn</span>
-        </div>
-        <div className="conversation-history" aria-live="polite">
-          <article className="message customer-message">
-            <span className="message-avatar"><UserRound size={17} aria-hidden="true" /></span>
+    <section className="panel ticket-conversation">
+      <div className="enterprise-section-heading">
+        <h2 className="enterprise-icon-title"><MessageSquare size={18} aria-hidden="true" /> Lịch sử trao đổi</h2>
+        <span className="enterprise-tag">{replies.length + 1} tin nhắn</span>
+      </div>
+      <div className="conversation-history" aria-live="polite">
+        <article className="message customer-message">
+          <span className="message-avatar"><UserRound size={17} aria-hidden="true" /></span>
+          <div className="message-content">
+            <small>
+              {ticket.customerName} • {new Date(ticket.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+            </small>
+            <p>{ticket.description || ticket.title}</p>
+          </div>
+        </article>
+
+        {replies.map(message => (
+          <article className="message agent-message" key={message.id}>
+            <span className="message-avatar"><Headset size={17} aria-hidden="true" /></span>
             <div className="message-content">
               <small>
-                {ticket.customerName} • {new Date(ticket.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                Nhân viên hỗ trợ • {new Date(message.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
               </small>
-              <p>{ticket.description || ticket.title}</p>
+              <p>{message.content}</p>
             </div>
           </article>
+        ))}
+      </div>
+      <form className="reply-form" onSubmit={sendReply}>
+        <label className="field-label" htmlFor="ticket-reply">
+          Nội dung phản hồi
+        </label>
+        <textarea
+          id="ticket-reply"
+          placeholder="Nhập nội dung phản hồi..."
+          value={reply}
+          onChange={event => setReply(event.target.value)}
+          required
+        />
+        <button className="primary-button" disabled={!reply.trim()}>
+          <Send size={16} aria-hidden="true" /> Gửi phản hồi
+        </button>
+      </form>
+    </section>
 
-          {replies.map(message => (
-            <article className="message agent-message" key={message.id}>
-              <span className="message-avatar"><Headset size={17} aria-hidden="true" /></span>
-              <div className="message-content">
-                <small>
-                  Nhân viên hỗ trợ • {new Date(message.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-                </small>
-                <p>{message.content}</p>
-              </div>
-            </article>
-          ))}
-        </div>
-        <form className="reply-form" onSubmit={sendReply}>
-          <label className="field-label" htmlFor="ticket-reply">
-            Nội dung phản hồi
-          </label>
-          <textarea
-            id="ticket-reply"
-            placeholder="Nhập nội dung phản hồi..."
-            value={reply}
-            onChange={event => setReply(event.target.value)}
-            required
-          />
-          <button className="primary-button" disabled={!reply.trim()}>
-            <Send size={16} aria-hidden="true" /> Gửi phản hồi
-          </button>
-        </form>
+    <aside className="ticket-detail-side">
+      <ReviewApprovalPanel
+        key={ticket.id}
+        ticket={ticket}
+        onApproved={() =>
+          updateTicket({
+            ...ticket,
+            status: 'RESOLVED'
+          })
+        }
+      />
+      <section className="panel ticket-suggestion">
+        <h2 className="enterprise-icon-title"><Bot size={18} aria-hidden="true" /> Đề xuất xử lý</h2>
+        <p>Kiểm tra thông tin yêu cầu và xác nhận tình trạng với khách hàng trước khi thực hiện.</p>
+        <ol>
+          <li>Xem lại nội dung và lịch sử trao đổi.</li>
+          <li>Xác định nguyên nhân và mức độ ưu tiên.</li>
+          <li>Gửi phản hồi hướng dẫn cho khách hàng.</li>
+        </ol>
+        <button
+          className="primary-button"
+          onClick={() => setReply(`Chào bạn, mình đã tiếp nhận yêu cầu "${ticket.title}" và sẽ kiểm tra để hỗ trợ bạn. Bạn vui lòng cung cấp thêm thông tin về tình trạng đang gặp nhé.`)}
+        >
+          <Sparkles size={16} aria-hidden="true" /> Dùng gợi ý
+        </button>
+        <small>Gợi ý minh họa • Nhân viên cần kiểm tra trước khi gửi.</small>
       </section>
+    </aside>
 
+    <div className="ticket-detail-main">
       <section className="panel ticket-checklist">
         <h2 className="enterprise-icon-title"><ClipboardCheck size={18} aria-hidden="true" /> Thông tin cần xác minh</h2>
         <p className="missing-facts-progress">
@@ -439,35 +468,6 @@ return <div className="enterprise-page enterprise-detail">
         </div>
       </section>
     </div>
-
-    <aside className="ticket-detail-side">
-      <ReviewApprovalPanel
-        key={ticket.id}
-        ticket={ticket}
-        onApproved={() =>
-          updateTicket({
-            ...ticket,
-            status: 'RESOLVED'
-          })
-        }
-      />
-      <section className="panel ticket-suggestion">
-        <h2 className="enterprise-icon-title"><Bot size={18} aria-hidden="true" /> Đề xuất xử lý</h2>
-        <p>Kiểm tra thông tin yêu cầu và xác nhận tình trạng với khách hàng trước khi thực hiện.</p>
-        <ol>
-          <li>Xem lại nội dung và lịch sử trao đổi.</li>
-          <li>Xác định nguyên nhân và mức độ ưu tiên.</li>
-          <li>Gửi phản hồi hướng dẫn cho khách hàng.</li>
-        </ol>
-        <button
-          className="primary-button"
-          onClick={() => setReply(`Chào bạn, mình đã tiếp nhận yêu cầu "${ticket.title}" và sẽ kiểm tra để hỗ trợ bạn. Bạn vui lòng cung cấp thêm thông tin về tình trạng đang gặp nhé.`)}
-        >
-          <Sparkles size={16} aria-hidden="true" /> Dùng gợi ý
-        </button>
-        <small>Gợi ý minh họa • Nhân viên cần kiểm tra trước khi gửi.</small>
-      </section>
-    </aside>
   </div>
 
   <div className="detail-footer">
