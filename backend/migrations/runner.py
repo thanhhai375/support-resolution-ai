@@ -369,7 +369,45 @@ async def run_migrations(engine: Any) -> None:
                     "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS grounding_score DOUBLE PRECISION",
                 ):
                     await conn.execute(text(ddl))
+
+                # CRM-63 / SEC-04: Migration 005 — deletion_ledgers (idempotent)
+                logger.info("Thực thi migration 005: deletion_ledgers...")
+                _deletion_ledgers_sql = (
+                    "CREATE TABLE IF NOT EXISTS deletion_ledgers ("
+                    "    id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),"
+                    "    entity_type     VARCHAR(50)  NOT NULL,"
+                    "    entity_id       VARCHAR(255) NOT NULL,"
+                    "    action          VARCHAR(30) NOT NULL,"
+                    "    reason          TEXT        NOT NULL,"
+                    "    requested_by    VARCHAR(255) NOT NULL,"
+                    "    requested_at    TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    sla_deadline_at TIMESTAMPTZ  NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '5 minutes'),"
+                    "    invalidated_at  TIMESTAMPTZ,"
+                    "    status          VARCHAR(20) NOT NULL DEFAULT 'PENDING',"
+                    "    audit_metadata  JSONB       NOT NULL DEFAULT '{}'::JSONB,"
+                    "    CONSTRAINT chk_deletion_entity_type"
+                    "        CHECK (entity_type IN ('DOCUMENT', 'KNOWLEDGE_PASSAGE', 'CUSTOMER_DATA', 'TICKET')),"
+                    "    CONSTRAINT chk_deletion_action"
+                    "        CHECK (action IN ('WITHDRAW', 'DELETE_REQUEST', 'TOMBSTONE')),"
+                    "    CONSTRAINT chk_deletion_status"
+                    "        CHECK (status IN ('PENDING', 'COMPLETED', 'FAILED'))"
+                    ");"
+                )
+                await conn.execute(text(_deletion_ledgers_sql))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_deletion_entity "
+                    "ON deletion_ledgers(entity_type, entity_id);"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_deletion_status "
+                    "ON deletion_ledgers(status);"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_deletion_requested_at "
+                    "ON deletion_ledgers(requested_at);"
+                ))
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
+            logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
             async with engine.begin() as conn:

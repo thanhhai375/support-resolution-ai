@@ -1,0 +1,5 @@
+# Backup directory for SongNhat Copilot PostgreSQL dumps
+# OPS-04: giữ lại thư mục backups/ nhưng loại trừ nội dung dump
+*.dump
+*.sql.gz
+*.sha256
