@@ -1,7 +1,6 @@
-
 import { useCallback, useEffect, useState } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router-dom'
-import { Bot, ShieldCheck, CheckCircle2, AlertCircle } from 'lucide-react'
+import { AlertCircle, Bot, CheckCircle2, Gauge, Info, LockKeyhole, RotateCcw, Save, ShieldCheck, Sparkles, Tags } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import { isCopilotDemo } from '../services/copilotService'
 
@@ -203,219 +202,109 @@ function resetSettings() {
 
 
   return (
-    <>
-      <div className="page-title-row">
+    <div className="enterprise-page enterprise-settings">
+      <header className="page-title-row settings-overview">
+        <span className="enterprise-icon"><Sparkles size={25} aria-hidden="true" /></span>
         <div>
-          <h1>AI Settings</h1>
-          <p className="subtitle">
-            Quản lý cấu hình trợ lý AI cho không gian làm việc.
-          </p>
+          <h1>Cài đặt AI</h1>
+          <p className="subtitle">Cấu hình phân loại ticket và kiểm tra cảnh báo an toàn.</p>
         </div>
+      </header>
+
+      <p className="enterprise-notice" role="note">
+        {isAdmin ? <Info size={18} aria-hidden="true" /> : <LockKeyhole size={18} aria-hidden="true" />}
+        {isAdmin
+          ? 'Cấu hình thử nghiệm được lưu trên trình duyệt này.'
+          : 'Bạn có quyền xem. Quản trị viên có quyền chỉnh sửa cấu hình thử nghiệm.'}
+      </p>
+
+      <div className="enterprise-settings-grid">
+        <section className="panel enterprise-settings-card" aria-labelledby="ai-safety-title">
+          <div className="enterprise-settings-heading">
+            <span className="enterprise-icon is-success"><ShieldCheck size={22} aria-hidden="true" /></span>
+            <div><h2 id="ai-safety-title">Kiểm tra an toàn</h2><p className="subtitle">Các thiết lập phát hiện cảnh báo trong yêu cầu hỗ trợ.</p></div>
+          </div>
+
+          <div className="enterprise-setting">
+            <label className="enterprise-switch">
+              <span><strong>Phát hiện cảnh báo</strong><small>Bật hoặc tắt bộ kiểm tra an toàn.</small></span>
+              <input type="checkbox" role="switch" checked={config.safetyChecker} disabled={!isAdmin} onChange={event => {
+                setConfig(current => ({ ...current, safetyChecker: event.target.checked }))
+                setMessage('')
+              }} />
+              <span className="enterprise-switch-track" aria-hidden="true" />
+            </label>
+            <span className={`enterprise-tag ${config.safetyChecker ? 'is-success' : ''}`}>{config.safetyChecker ? 'Đang bật' : 'Đang tắt'}</span>
+          </div>
+
+          <div className="enterprise-setting">
+            <h3 className="enterprise-icon-title"><Tags size={17} aria-hidden="true" /> Từ khóa cảnh báo</h3>
+            <p className="subtitle">Danh sách minh họa, chỉ đọc.</p>
+            <div className="ai-keyword-list">
+              {safeKeywords.map(keyword => <span className="ai-keyword" key={keyword}>{keyword}</span>)}
+            </div>
+          </div>
+        </section>
+
+        <section className="panel enterprise-settings-card" aria-labelledby="ai-routing-title">
+          <div className="enterprise-settings-heading">
+            <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
+            <div><h2 id="ai-routing-title">Phân loại yêu cầu</h2><p className="subtitle">Mô hình thử nghiệm và ngưỡng tin cậy cho gợi ý.</p></div>
+          </div>
+          <div className="enterprise-setting model-setting">
+            <label className="field-label">Mô hình phân loại
+              <select value={config.intentModel} disabled={!isAdmin} onChange={event => {
+                setConfig(current => ({ ...current, intentModel: event.target.value }))
+                setMessage('')
+              }}>
+                <option value="default">Mô hình mặc định</option>
+                <option value="enhanced">Mô hình nâng cao</option>
+              </select>
+            </label>
+            <p className="subtitle">{config.intentModel === 'default' ? 'Dùng cấu hình phân loại mặc định cho bản thử nghiệm.' : 'Tùy chọn nâng cao dùng để minh họa trên bản thử nghiệm.'}</p>
+          </div>
+
+          <div className="enterprise-setting">
+            <div className="enterprise-section-heading">
+              <label className="enterprise-icon-title" htmlFor="confidence-threshold"><Gauge size={17} aria-hidden="true" /> Ngưỡng độ tin cậy</label>
+              <output className="enterprise-tag" htmlFor="confidence-threshold">{config.confidenceThreshold}%</output>
+            </div>
+            <div className="confidence-slider">
+              <span className="confidence-slider-fill" aria-hidden="true" style={{ transform: `scaleX(${config.confidenceThreshold / 100})` }} />
+              <input id="confidence-threshold" type="range" min="0" max="100" step="5" value={config.confidenceThreshold} disabled={!isAdmin} onChange={event => {
+              setConfig(current => ({ ...current, confidenceThreshold: Number(event.target.value) }))
+              setMessage('')
+              }} />
+            </div>
+            <div className="ai-threshold-marks" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
+            <p className="subtitle">
+              {config.confidenceThreshold < 50
+                ? 'Ngưỡng thấp có thể cho nhiều gợi ý hơn với độ tin cậy thấp hơn.'
+                : config.confidenceThreshold < 80
+                  ? 'Ngưỡng trung bình cân bằng số lượng gợi ý và độ tin cậy.'
+                  : 'Ngưỡng cao đòi hỏi độ tin cậy lớn hơn trước khi đưa ra gợi ý.'}
+            </p>
+          </div>
+        </section>
       </div>
 
-      <section className="panel ai-config-panel">
-        <div className="ai-config-heading">
-          <span className="settings-icon">
-            <Bot size={26} aria-hidden="true" />
-          </span>
-
-          <div>
-            <h2>Cấu hình trợ lý AI</h2>
-            <p>
-              Điều chỉnh các tham số hỗ trợ phân loại ticket
-              và kiểm tra an toàn.
-            </p>
-          </div>
-        </div>
-
-        <p className="ai-config-access">
-          {isAdmin
-            ? 'Quyền ADMIN: Bạn có thể thay đổi và lưu cấu hình thử nghiệm.'
-            : 'Quyền chỉ xem: Chỉ ADMIN mới được thay đổi và lưu cấu hình.'}
-        </p>
-
-        <div className="ai-config-grid">
-          <div className="ai-config-item">
-            <h3>Safety Checker</h3>
-            <p>Bật hoặc tắt chức năng kiểm tra cảnh báo an toàn.</p>
-
-            <label className="ai-config-toggle">
-              <input
-                type="checkbox"
-                checked={config.safetyChecker}
-                disabled={!isAdmin}
-                onChange={event => {
-                  setConfig(current => ({
-                    ...current,
-                    safetyChecker: event.target.checked,
-                  }))
-                  setMessage('')
-                }}
-              />
-            <span
-              className={`ai-safety-state ${
-                config.safetyChecker
-                  ? 'ai-safety-state--on'
-                  : 'ai-safety-state--off'
-              }`}
-            >
-              {config.safetyChecker ? (
-                <ShieldCheck size={16} aria-hidden="true" />
-              ) : (
-                <AlertCircle size={16} aria-hidden="true" />
-              )}
-
-              {config.safetyChecker ? 'Đang bật' : 'Đang tắt'}
-            </span>
-            </label>
-          </div>
-
-          <div className="ai-config-item">
-            <h3>Intent Model</h3>
-            <p>Chọn mô hình phân loại ý định của ticket.</p>
-
-            <select
-              aria-label="Intent Model"
-              value={config.intentModel}
-              disabled={!isAdmin}
-              onChange={event => {
-                setConfig(current => ({
-                  ...current,
-                  intentModel: event.target.value,
-                }))
-                setMessage('')
-              }}
-            >
-              <option value="default">
-                Default Model (Demo)
-              </option>
-              <option value="enhanced">
-                Enhanced Model (Demo)
-              </option>
-            </select>
-              <p className="ai-model-description">
-                {config.intentModel === 'default'
-                  ? 'Default Model: Cấu hình phân loại ý định mặc định dùng để minh họa giao diện.'
-                  : 'Enhanced Model: Tùy chọn mô hình nâng cao ở chế độ demo, chưa kết nối mô hình AI thực tế.'}
-              </p>
-          </div>
-
-          <div className="ai-config-item">
-            <h3>Confidence Threshold</h3>
-            <p>Ngưỡng độ tin cậy của kết quả phân loại.</p>
-
-            <div className="ai-threshold-value">
-              {config.confidenceThreshold}%
-            </div>
-
-            <input
-              type="range"
-              min="0"
-              max="100"
-              step="5"
-              aria-label="Confidence Threshold"
-              value={config.confidenceThreshold}
-              disabled={!isAdmin}
-              onChange={event => {
-                setConfig(current => ({
-                  ...current,
-                  confidenceThreshold: Number(event.target.value),
-                }))
-                setMessage('')
-              }}
-            />
-            <div className="ai-threshold-marks" aria-hidden="true">
-              <span>0%</span>
-              <span>50%</span>
-              <span>100%</span>
-            </div>
-
-            <p className="ai-threshold-description">
-              {config.confidenceThreshold < 50
-                ? 'Ngưỡng thấp: AI có thể đưa ra nhiều gợi ý hơn, nhưng độ tin cậy có thể thấp.'
-                : config.confidenceThreshold < 80
-                  ? 'Ngưỡng trung bình: Cân bằng giữa số lượng gợi ý và độ tin cậy.'
-                  : 'Ngưỡng cao: AI cần độ tin cậy lớn hơn trước khi đưa ra gợi ý.'}
-            </p>
-          </div>
-
-          <div className="ai-config-item">
-            <h3>SAFE Keywords</h3>
-            <p>
-              Danh sách từ khóa cảnh báo an toàn (minh họa, chỉ đọc).
-            </p>
-
-            <div className="ai-keyword-list">
-              {safeKeywords.map(keyword => (
-                <span className="ai-keyword" key={keyword}>
-                  {keyword}
-                </span>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="ai-config-footer">
-          <span className="settings-policy">
-            <ShieldCheck size={17} aria-hidden="true" />
-            Nhân viên cần kiểm tra gợi ý AI trước khi áp dụng.
-          </span>
-        <div className="ai-config-actions">
-          <span
-            className={`ai-save-status ${
-              hasChanges
-                ? 'ai-save-status--pending'
-                : 'ai-save-status--saved'
-            }`}
-            role="status"
-            aria-live="polite"
-          >
-            {hasChanges ? (
-              <>
-                <AlertCircle size={17} aria-hidden="true" />
-                Có thay đổi chưa lưu
-              </>
-            ) : (
-              <>
-                <CheckCircle2 size={17} aria-hidden="true" />
-                Đã lưu tất cả thay đổi
-              </>
-            )}
-          </span>
-          <button
-            type="button"
-            className="ai-reset-button"
-            disabled={!isAdmin}
-            onClick={resetSettings}
-          >
-            Khôi phục mặc định
-          </button>
-
-          <button
-            type="button"
-            className="primary-button"
-            disabled={!isAdmin || !hasChanges}
-            onClick={saveSettings}
-          >
-            {hasChanges && isAdmin
-              ? 'Lưu thay đổi'
-              : 'Đã lưu cài đặt'}
-          </button>
-        </div>
-
-        </div>
-
-        {message && (
-          <p className="ai-config-message" role="status">
-            {message}
+      <section className="panel enterprise-settings-footer" aria-label="Lưu cấu hình AI">
+        <div>
+          <p className={`enterprise-inline enterprise-save-state ${hasChanges ? 'is-pending' : ''}`} role="status">
+            {hasChanges ? <AlertCircle size={17} aria-hidden="true" /> : <CheckCircle2 size={17} aria-hidden="true" />}
+            {hasChanges ? 'Có thay đổi chưa lưu' : 'Không có thay đổi chờ lưu'}
           </p>
-        )}
-
-        <p className="ai-config-disclaimer">
-          Chế độ thử nghiệm: cấu hình chỉ được lưu trên trình duyệt,
-          chưa kết nối API Backend.
-        </p>
+          <p className="subtitle">Nhân viên cần kiểm tra gợi ý AI trước khi áp dụng.</p>
+        </div>
+        <div className="form-actions">
+          <button type="button" className="secondary-button" disabled={!isAdmin} onClick={resetSettings}><RotateCcw size={16} aria-hidden="true" /> Khôi phục mặc định</button>
+          <button type="button" className="primary-button" disabled={!isAdmin || !hasChanges} onClick={saveSettings}><Save size={16} aria-hidden="true" /> Lưu thay đổi</button>
+        </div>
       </section>
-    </>
+      {message && <p className={`enterprise-notice ${message.startsWith('Không thể') ? 'is-error' : 'is-success'}`} role="status">
+        {message.startsWith('Không thể') ? <AlertCircle size={17} aria-hidden="true" /> : <CheckCircle2 size={17} aria-hidden="true" />}
+        {message}
+      </p>}
+    </div>
   )
 }

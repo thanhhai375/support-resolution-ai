@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createTicket as createTicketApi, deleteTicketApi, getTickets } from '../services/ticketService'
 import type { CreateTicketInput } from '../services/ticketService'
@@ -29,9 +29,11 @@ function isTicket(value: unknown): value is Ticket {
 
 
 function useTicketState() {
+  const dashboardCountPlayed = useRef(false)
   const [tickets, setTickets] = useState<Ticket[]>([])
   const [ticketsReady, setTicketsReady] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [ticketLoadFailed, setTicketLoadFailed] = useState(false)
   const [dataSource, setDataSource] = useState<'api' | 'mock'>('mock')
   const [errorMessage, setErrorMessage] = useState('')
   const [notice, setNotice] = useState('')
@@ -70,6 +72,7 @@ function useTicketState() {
         }
       } catch {
         if (isMounted) {
+          setTicketLoadFailed(true)
           setErrorMessage('Không thể tải dữ liệu ticket.')
         }
       } finally {
@@ -168,8 +171,10 @@ function useTicketState() {
     tickets,
     loading,
     dataSource,
+    ticketLoadFailed,
     errorMessage,
     metrics,
+    dashboardCountPlayed,
     createTicket,
     updateTicket,
     deleteTicket,
