@@ -3,12 +3,12 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTickets } from '../context/TicketsProvider'
-import type { TicketPriority, TicketStatus } from '../types/ticket'
+import type { TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
 import {
   getTicketDetail,
   updateTicketApi,
-  deleteTicketApi
+  createTicketNote, getTicketNotes
 } from '../services/ticketService'
 
 import type { UpdateTicketInput } from '../services/ticketService'
@@ -34,6 +34,10 @@ const priorities: Record<TicketPriority, string> = { LOW: 'Thấp', MEDIUM: 'Tru
 
 export default function TicketDetail() {
   const { ticketId } = useParams()
+  return <TicketDetailContent key={ticketId} ticketId={ticketId} />
+}
+
+function TicketDetailContent({ ticketId }: { ticketId?: string }) {
   const {
     tickets,
     loading,
@@ -59,7 +63,23 @@ export default function TicketDetail() {
   const [saveError, setSaveError] = useState('')
   const [saveSuccess, setSaveSuccess] = useState('')
 
+  const [notes, setNotes] = useState<TicketNote[]>([])
+  const [notePending, setNotePending] = useState(false)
+  const [noteError, setNoteError] = useState('')
   const backendId = ticket?.backendId
+  useEffect(() => {
+    if (!backendId || dataSource !== 'api') return
+    let active = true
+    setNotePending(true)
+    getTicketNotes(backendId).then(value => {
+      if (active) setNotes(value)
+    }).catch((cause: unknown) => {
+      if (active) setNoteError(cause instanceof Error ? cause.message : 'Không thể tải ghi chú.')
+    }).finally(() => {
+      if (active) setNotePending(false)
+    })
+    return () => { active = false }
+  }, [backendId, dataSource])
 
   useEffect(() => {
     let cancelled = false
@@ -118,7 +138,7 @@ function toggleFact(fact: string) {
   return <p role="status">Đang tải chi tiết ticket…</p>
 }
   if (!ticket) return <section className="panel"><h1>Không tìm thấy ticket</h1><Link to="/tickets" className="text-link">Về danh sách ticket</Link></section>
-  const replies = ticket.replies ?? []
+  const replies = dataSource === 'mock' ? ticket.replies ?? [] : notes
 
 
   async function saveTicketChanges(input: UpdateTicketInput) {
@@ -162,19 +182,10 @@ function toggleFact(fact: string) {
 
     setDeleteError('')
 
-    if (dataSource !== 'api' || !ticket.backendId) {
-      setDeleteError(
-        'Chưa kết nối được Backend để xóa ticket.'
-      )
-      return
-    }
-
     setDeletingTicket(true)
 
     try {
-      await deleteTicketApi(ticket.backendId)
-
-      deleteTicket(ticket.id)
+      await deleteTicket(ticket)
 
       navigate('/tickets', { replace: true })
     } catch (error) {
@@ -188,11 +199,25 @@ function toggleFact(fact: string) {
     }
   }
 
-  function sendReply(event: FormEvent<HTMLFormElement>) {
+  async function sendReply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!ticket || !reply.trim()) return
-    updateTicket({ ...ticket, replies: [...replies, { id: crypto.randomUUID(), content: reply.trim(), createdAt: new Date().toISOString() }] })
-    setReply('')
+    if (!ticket || !reply.trim() || notePending) return
+    setNoteError('')
+    setNotePending(true)
+    try {
+      if (dataSource === 'mock') {
+        updateTicket({ ...ticket, replies: [...replies, { id: crypto.randomUUID(), content: reply.trim(), createdAt: new Date().toISOString() }] })
+      } else {
+        if (!backendId) throw new Error('Ticket thiếu UUID từ Backend.')
+        const note = await createTicketNote(backendId, reply.trim())
+        setNotes(current => [...current, note])
+      }
+      setReply('')
+    } catch (cause) {
+      setNoteError(cause instanceof Error ? cause.message : 'Không thể lưu ghi chú.')
+    } finally {
+      setNotePending(false)
+    }
   }
 
 return <>
@@ -254,7 +279,7 @@ return <>
           {replies.map(message => (
             <article className="message agent-message" key={message.id}>
               <small>
-                Nhân viên hỗ trợ • {new Date(message.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
+                {message.author ?? 'Nhân viên hỗ trợ'} • {new Date(message.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
               </small>
               <p>{message.content}</p>
             </article>
@@ -283,6 +308,7 @@ return <>
       </section>
 
       <form className="reply-form" onSubmit={sendReply}>
+        {noteError && <p role="alert">{noteError}</p>}
         <label className="sr-only" htmlFor="ticket-reply">
           Nội dung phản hồi
         </label>
@@ -292,9 +318,11 @@ return <>
           value={reply}
           onChange={event => setReply(event.target.value)}
           required
+          maxLength={4000}
+          disabled={notePending}
         />
-        <button className="primary-button" disabled={!reply.trim()}>
-          Gửi phản hồi
+        <button className="primary-button" disabled={notePending || !reply.trim()}>
+          {dataSource === 'mock' ? 'Gửi phản hồi demo' : 'Lưu ghi chú nội bộ'}
         </button>
       </form>
     </div>

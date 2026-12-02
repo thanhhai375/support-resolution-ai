@@ -1,12 +1,18 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_bearer_token, get_current_user, require_role
-from app.repositories import revocation_repository
+from app.core.config import settings
+from app.core.security import hash_password
+from app.main import get_db
+from app.repositories import revocation_repository, user_repository
 from app.schemas.auth import (
     AccessCheckResponse,
     CacheCleanupRequest,
     ExportAccessCheckRequest,
     LoginRequest,
+    RegisterRequest,
     RetrievalAccessCheckRequest,
     RevocationRecordResponse,
     RevokeTargetRequest,
@@ -14,8 +20,59 @@ from app.schemas.auth import (
     UserResponse,
 )
 from app.services import auth_service
+from models import User, UserRole
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+@router.post("/register", response_model=UserResponse, status_code=201)
+async def register(body: RegisterRequest, db: AsyncSession = Depends(get_db)) -> UserResponse:
+    if not settings.allow_public_registration:
+        raise HTTPException(status_code=403, detail="Public registration is disabled")
+    return await _create_account(body, "support_agent", db)
+
+
+async def _create_account(body: RegisterRequest, role: str, db: AsyncSession) -> UserResponse:
+    name = body.full_name.strip()
+    if not name or len(body.password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=422, detail="Invalid name or password length")
+    if user_repository.get_user_by_email(body.email):
+        raise HTTPException(status_code=409, detail="Email already registered")
+    account = User(
+        email=body.email.lower(), hashed_password=hash_password(body.password),
+        full_name=name, role=UserRole(auth_service.AUTH_TO_DB_ROLE[role]),
+    )
+    db.add(account)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Email already registered") from exc
+    await db.refresh(account)
+    user = user_repository.cache_persisted_user(
+        user_id=str(account.id), email=account.email, password_hash=account.hashed_password, full_name=name, role=role,
+    )
+    return UserResponse.model_validate(user)
+
+
+class AdminAccountRequest(RegisterRequest):
+    role: str
+
+
+@router.get("/users", response_model=list[UserResponse])
+async def list_users(_: dict = Depends(require_role("administrator"))):
+    return user_repository.list_users()
+
+
+@router.post("/users", response_model=UserResponse, status_code=201)
+async def create_user(
+    body: AdminAccountRequest,
+    _: dict = Depends(require_role("administrator")),
+    db: AsyncSession = Depends(get_db),
+):
+    if body.role not in settings.valid_roles or body.role not in auth_service.AUTH_TO_DB_ROLE:
+        raise HTTPException(status_code=422, detail="Unknown role")
+    return await _create_account(body, body.role, db)
 
 
 @router.post("/login", response_model=TokenResponse)

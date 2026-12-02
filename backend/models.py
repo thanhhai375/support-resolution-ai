@@ -126,6 +126,16 @@ class Ticket(Base):
         super().__init__(**kwargs)
 
 
+class TicketNote(Base):
+    __tablename__ = "ticket_notes"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ticket_id = Column(UUID(as_uuid=True), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
+    author = Column(String(255), nullable=False)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class KnowledgePassage(Base):
     __tablename__ = "knowledge_passages"
     __table_args__ = {"extend_existing": True}

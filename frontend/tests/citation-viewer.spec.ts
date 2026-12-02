@@ -1,15 +1,24 @@
 import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
 
-test('TicketDetail opens the cited passage and routes to the original document', async ({ page }) => {
+async function mockTicketSession(page: Page, role: 'STAFF' | 'ENGINEER' | 'MANAGER') {
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
-  const token = `${encode({ alg: 'HS256' })}.${encode({ sub: 'staff@example.com', role: 'STAFF', exp: Math.floor(Date.now() / 1000) + 3600 })}.test`
+  const token = `${encode({ alg: 'HS256' })}.${encode({ sub: 'test@example.com', exp: Math.floor(Date.now() / 1000) + 3600 })}.test`
   await page.addInitScript(value => localStorage.setItem('access_token', value), token)
   await page.route('**/api/auth/me', route => route.fulfill({
-    json: { id: 'staff-1', email: 'staff@example.com', full_name: 'Support Staff', role: 'STAFF' },
+    json: { id: 'test-1', email: 'test@example.com', full_name: 'Test User', role },
   }))
   await page.route('**/api/tickets?*', route => route.fulfill({
     json: [{ id: 'ticket-62', ticket_number: 'TK-62', product_id: 'product-1', subject: 'Kiểm tra trích dẫn' }],
   }))
+  await page.route('**/api/tickets/ticket-62/notes', route => route.fulfill({ json: [] }))
+  await page.route('**/api/tickets/ticket-62', route => route.fulfill({
+    json: { id: 'ticket-62', ticket_number: 'TK-62', product_id: 'product-1', subject: 'Kiểm tra trích dẫn' },
+  }))
+}
+
+test('TicketDetail opens the cited passage and routes to the original document', async ({ page }) => {
+  await mockTicketSession(page, 'STAFF')
   const citation = {
     document_title: 'Hướng dẫn kỹ thuật',
     document_code: 'DOC-62',
@@ -18,7 +27,7 @@ test('TicketDetail opens the cited passage and routes to the original document',
     content_snippet: 'Đây là đoạn trích dùng để đối chiếu.',
     revision: 'REV 02',
   }
-  await page.route('**/api/tickets/ticket-62/copilot/generate', route => route.fulfill({
+  await page.route('**/api/tickets/ticket-62/copilot', route => route.fulfill({
     json: {
       intent: 'DOCUMENT_REQUEST',
       draft: 'Vui lòng đối chiếu tài liệu.',
@@ -31,6 +40,7 @@ test('TicketDetail opens the cited passage and routes to the original document',
   }))
 
   await page.goto('/tickets/TK-62')
+  await expect(page.getByRole('button', { name: 'Xóa ticket', exact: true })).toHaveCount(0)
   const citations = page.getByRole('button', { name: /Xem tài liệu nguồn/ })
   const dialog = page.getByRole('dialog')
   const passage = dialog.getByRole('region', { name: 'Đoạn trích nguồn' })
@@ -59,4 +69,43 @@ test('TicketDetail opens the cited passage and routes to the original document',
   await citations.nth(2).click()
   await expect(dialog.getByText('Tài liệu đã hết hiệu lực')).toHaveCount(0)
   await expect(dialog.getByRole('link', { name: 'Mở tài liệu gốc' })).toHaveAttribute('href', 'https://docs.example.test/viewer#section-42')
+})
+
+test('a saved HOLD package is read only and does not trigger generation or review', async ({ page }) => {
+  await mockTicketSession(page, 'ENGINEER')
+  let generationRequests = 0
+  await page.route('**/api/tickets/ticket-62/copilot/generate', route => {
+    generationRequests++
+    return route.abort()
+  })
+  await page.route('**/api/tickets/ticket-62/copilot', route => route.fulfill({
+    json: { intent: 'DOCUMENT_REQUEST', draft: 'Đang tạm giữ.', status: 'HOLD', hold_reason: 'Vượt giới hạn token' },
+  }))
+  await page.goto('/tickets/TK-62')
+  await expect(page.getByText('Tạm giữ xử lý', { exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('Vượt giới hạn token')
+  await expect(page.getByRole('button', { name: 'Phê duyệt', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Từ chối', exact: true })).toHaveCount(0)
+  expect(generationRequests).toBe(0)
+})
+
+test('ticket deletion waits for the API and keeps the ticket on failure', async ({ page }) => {
+  await mockTicketSession(page, 'MANAGER')
+  await page.route('**/api/tickets/ticket-62/copilot', route => route.fulfill({ status: 404 }))
+  let attempts = 0
+  await page.route('**/api/tickets/ticket-62', route => {
+    if (route.request().method() === 'GET') return route.fallback()
+    expect(route.request().method()).toBe('DELETE')
+    attempts++
+    return route.fulfill({ status: attempts === 1 ? 403 : 204 })
+  })
+  await page.goto('/tickets/TK-62')
+  await page.getByRole('button', { name: 'Xóa ticket', exact: true }).click()
+  const confirm = page.getByRole('button', { name: 'Xác nhận xóa', exact: true })
+  await confirm.click()
+  await expect(page.getByRole('alert')).toContainText('Bạn không có quyền xóa ticket.')
+  await expect(page).toHaveURL('/tickets/TK-62')
+  await confirm.click()
+  await expect(page).toHaveURL('/tickets')
+  await expect(page.getByRole('button', { name: 'TK-62', exact: true })).toHaveCount(0)
 })

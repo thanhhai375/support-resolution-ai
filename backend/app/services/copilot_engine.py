@@ -657,6 +657,8 @@ async def _save_copilot_package_to_db(
         citations_data = [c.model_dump() for c in package.citations]
         intent_str = package.intent.value if hasattr(package.intent, "value") else str(package.intent)
 
+        if existing and str(existing.approval_status).lower() in {"approved", "rejected"}:
+            return
         if existing:
             existing.intent = intent_str
             existing.case_summary = summary_text

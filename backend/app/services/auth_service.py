@@ -2,6 +2,14 @@
 from app.core.security import create_access_token, decode_access_token, verify_password
 from app.repositories import revocation_repository, user_repository
 
+DB_TO_AUTH_ROLE = {
+    "STAFF": "support_agent",
+    "ENGINEER": "technical_approver",
+    "MANAGER": "knowledge_steward",
+    "ADMIN": "administrator",
+}
+AUTH_TO_DB_ROLE = {role: key for key, role in DB_TO_AUTH_ROLE.items()}
+
 EXPORT_ALLOWED_ROLES = {"support_agent", "technical_approver", "administrator"}
 RETRIEVAL_ALLOWED_ROLES = {
     "support_agent",

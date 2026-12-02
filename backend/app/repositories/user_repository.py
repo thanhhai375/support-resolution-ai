@@ -1,9 +1,4 @@
-"""User data access repository.
-
-Currently backed by an in-memory store until the `users` table (with
-`password_hash`) is added to the PostgreSQL schema. Replace the functions
-below with database queries without changing the service or API layers.
-"""
+"""Account lookup cache for a single backend process."""
 from app.core.config import settings
 from app.core.security import hash_password
 
@@ -36,6 +31,29 @@ def add_user(
 
 def get_user_by_email(email: str) -> dict | None:
     return _USERS.get(email.lower())
+
+
+def cache_persisted_user(
+    *, user_id: str, email: str, password_hash: str, full_name: str, role: str
+) -> dict:
+    user = {
+        "id": user_id,
+        "email": email.lower(),
+        "full_name": full_name,
+        "role": role,
+        "password_hash": password_hash,
+        "allowed_accounts": None,
+        "allowed_cases": None,
+    }
+    _USERS[user["email"]] = user
+    return user
+
+
+def list_users() -> list[dict]:
+    return [
+        {key: user[key] for key in ("id", "email", "full_name", "role")}
+        for user in sorted(_USERS.values(), key=lambda account: account["email"])
+    ]
 
 
 def update_user_role(email: str, role: str) -> dict | None:

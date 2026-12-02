@@ -1,5 +1,6 @@
-import type { Ticket, TicketPriority, TicketStatus } from '../types/ticket'
+import type { Ticket, TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
 import { getStoredToken } from '../auth/token'
+import { isCopilotDemo } from './copilotService'
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
@@ -59,7 +60,7 @@ function normalizeTicket(raw: unknown, index: number): Ticket {
     id: String(raw.ticket_number ?? raw.id ?? raw.ticketId ?? raw.caseId ?? `TK-${index + 1}`),
     backendId: typeof raw.id === 'string' ? raw.id : undefined,
     productId: typeof raw.product_id === 'string' ? raw.product_id : undefined,
-    title: String(raw.subject ?? raw.title ?? 'Chưa có tiêu đề').replace('Khách hàng', '').trim(),
+    title: String(raw.subject ?? raw.title ?? 'Chưa có tiêu đề').trim(),
     customerName: String(
       raw.customerName
       ?? raw.customer_name
@@ -107,6 +108,7 @@ export async function getTickets(): Promise<{
 
   try {
     const token = getStoredToken()
+    if (isCopilotDemo(token)) return { tickets: mockTickets, source: 'mock' }
     const pageSize = 100
     let page = 0
 
@@ -168,14 +170,26 @@ export async function getTickets(): Promise<{
   } catch (error) {
     console.warn('Không tải được API /api/tickets:', error)
 
-    // Không trả dữ liệu thiếu nếu lỗi xảy ra giữa các trang.
-    if (allTickets.length > 0) throw error
-
-    return {
-      tickets: mockTickets,
-      source: 'mock',
-    }
+    throw error
   }
+}
+
+async function requestTicketNotes(id: string, init?: RequestInit) {
+  const response = await fetch(`${API_BASE_URL}/api/tickets/${encodeURIComponent(id)}/notes`, {
+    ...init,
+    headers: { Authorization: `Bearer ${getStoredToken()}`, 'Content-Type': 'application/json' },
+    signal: AbortSignal.timeout(15000),
+  })
+  if (!response.ok) throw new Error(`Không thể xử lý ghi chú (HTTP ${response.status}).`)
+  return response.json()
+}
+
+export function getTicketNotes(id: string): Promise<TicketNote[]> {
+  return requestTicketNotes(id)
+}
+
+export function createTicketNote(id: string, content: string): Promise<TicketNote> {
+  return requestTicketNotes(id, { method: 'POST', body: JSON.stringify({ content }) })
 }
 export interface TicketOption {
   id: string

@@ -7,12 +7,12 @@ Nguyên tắc:
     * chạy local  -> test E2E được SKIP kèm lý do rõ ràng;
     * chạy trên CI (biến môi trường CI=true) -> test E2E bị FAIL, không được bỏ qua âm thầm.
 - Có thể dùng sẵn một DB khác bằng biến E2E_DATABASE_URL (ví dụ postgresql://user:pass@host:5432/db).
-  LƯU Ý: đó phải là DB TRỐNG dùng một lần (tests ghi dữ liệu và không dọn lại); chạy lại trên DB đã
-  có dữ liệu CSV thì Flow 1 sẽ fail vì tổng passage không còn tăng. Với testcontainers thì mỗi lần
-  chạy là một container mới nên không bị vấn đề này.
+  Dùng DB test riêng vì các bài kiểm thử ghi dữ liệu và giữ lại sau khi chạy.
 """
 from __future__ import annotations
 
+import csv
+import io
 import os
 import re
 import uuid
@@ -23,6 +23,20 @@ import pytest
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 SAMPLE_CSV = BACKEND_DIR / "app" / "ingestion" / "sample_data" / "curated_knowledge_passages.csv"
 SCHEMA_SQL = BACKEND_DIR.parent / "docs" / "database" / "schema.sql"
+
+
+def e2e_sample_csv() -> bytes:
+    """Give each upload distinct document identities in the shared test database."""
+    suffix = uuid.uuid4().hex[:12]
+    output = io.StringIO(newline="")
+    with SAMPLE_CSV.open(encoding="utf-8-sig", newline="") as source:
+        reader = csv.DictReader(source)
+        writer = csv.DictWriter(output, fieldnames=reader.fieldnames)
+        writer.writeheader()
+        for row in reader:
+            row["document_code"] = f"{row['document_code']}-E2E-{suffix}"
+            writer.writerow(row)
+    return output.getvalue().encode("utf-8")
 
 
 def _to_sync_url(url: str) -> str:

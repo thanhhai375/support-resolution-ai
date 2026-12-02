@@ -160,6 +160,19 @@ class TicketApprovalRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await ensure_db_initialized()
+    from sqlalchemy import select
+    from models import User
+    from app.repositories import user_repository
+
+    async with AsyncSessionLocal() as session:
+        users = await session.execute(select(User).where(User.is_active.is_(True)))
+        for user in users.scalars():
+            if user.email.lower() == settings.seed_admin_email.lower():
+                continue
+            user_repository.cache_persisted_user(
+                user_id=str(user.id), email=user.email, password_hash=user.hashed_password,
+                full_name=user.full_name or user.email, role=auth_service.DB_TO_AUTH_ROLE[user.role.value],
+            )
     yield
     await engine.dispose()
 

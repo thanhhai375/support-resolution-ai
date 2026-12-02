@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     # Default administrator account seeded on startup
     seed_admin_email: str = "admin@example.com"
     seed_admin_password: str = "Admin@123"
+    allow_public_registration: bool = False
 
 
 settings = Settings()

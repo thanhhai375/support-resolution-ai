@@ -61,6 +61,8 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
         "citations": list(package_dict.get("citations") or []),
         "missing_facts": list(package_dict.get("missing_facts") or []),
         "next_step": package_dict.get("next_step"),
+        "status": package_dict.get("status", "COMPLETED"),
+        "hold_reason": package_dict.get("hold_reason"),
         "is_hazard_escalated": bool(package_dict.get("is_hazard_escalated", False)),
         "approval_status": "PENDING",
         "rejection_reason": None,
@@ -248,6 +250,8 @@ async def _load_approval_from_db(
             "citations": list(pkg.citations or []),
             "missing_facts": list(pkg.missing_facts or []),
             "next_step": pkg.next_step,
+            "status": pkg.package_status or "COMPLETED",
+            "hold_reason": pkg.hold_reason,
             "approval_status": status_upper,
             "rejection_reason": pkg.review_note if status_upper == "REJECTED" else None,
             "approved_by": pkg.reviewed_by if status_upper == "APPROVED" else None,
@@ -376,6 +380,9 @@ async def _review(
     draft: Optional[str] = None,
     db: Optional[AsyncSession] = None,
 ) -> dict[str, Any]:
+    record = await _load_approval_from_db(ticket_id, db=db) or _APPROVAL_CACHE.get(str(ticket_id))
+    if record and record.get("status") == "HOLD":
+        raise HTTPException(status_code=409, detail="Copilot package is on hold")
     reviewed_dt = datetime.now(timezone.utc)
     reviewed_iso = reviewed_dt.isoformat()
 
