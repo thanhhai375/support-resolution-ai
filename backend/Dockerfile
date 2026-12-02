@@ -1,3 +1,4 @@
+
 # ==================================================
 # SONGNHAT COPILOT — Backend
 # python:3.11-slim | FastAPI + Uvicorn | port 8000
@@ -13,12 +14,13 @@ RUN apt-get update \
 WORKDIR /app
 
 # ------ dependency layer (cached unless requirements.txt changes) ------
-COPY requirements.txt .
+COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
     && pip install --no-cache-dir psycopg2-binary
 
 # ------ application source ------
-COPY . .
+COPY backend/ .
+COPY camunda/ ./camunda/
 
 # Expose FastAPI port
 EXPOSE 8000
