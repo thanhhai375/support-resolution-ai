@@ -1,5 +1,7 @@
 # ==============================================================
+# SONGNHAT COPILOT — Production Docker Compose
 #
+<<<<<<< HEAD
 #  SONGNHAT COPILOT — Full-Stack Docker Compose (CRM-63 / WP-06)
 #
 #  Services                 Container              Port
@@ -14,7 +16,22 @@
 #    docker compose up -d          # start everything
 #    docker compose down -v        # stop + remove volumes
 #    docker compose logs -f        # stream all logs
+=======
+# Start the complete stack from the repository root:
+#   docker compose up -d --build
 #
+# Internal service URLs (Docker network):
+#   PostgreSQL : db:5432
+#   Operaton   : http://operaton:8080/engine-rest
+#   Backend    : http://backend:8000
+#   Frontend   : http://frontend:80
+>>>>>>> 5d93168 (feat(crm-81): Docker Compose Production tích hợp Operaton)
+#
+# Host access:
+#   Frontend   : http://localhost:${FRONTEND_PORT:-80}
+#   Backend    : http://localhost:${BACKEND_PORT:-8000}
+#   Operaton   : http://localhost:${OPERATON_PORT:-8088}
+#   PostgreSQL : localhost:${POSTGRES_PORT:-5432}
 # ==============================================================
 
 name: songnhat-copilot
@@ -24,10 +41,7 @@ networks:
     driver: bridge
 
 services:
-
-  # ============================================================
-  # 1. PostgreSQL Database
-  # ============================================================
+  # 1. PostgreSQL
   db:
     image: postgres:16-alpine
     container_name: songnhat-db
@@ -35,9 +49,9 @@ services:
     networks:
       - songnhat-net
     environment:
-      POSTGRES_USER:     ${POSTGRES_USER:-songnhat}
+      POSTGRES_USER: ${POSTGRES_USER:-songnhat}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-songnhat_dev}
-      POSTGRES_DB:       ${POSTGRES_DB:-songnhat_copilot}
+      POSTGRES_DB: ${POSTGRES_DB:-songnhat_copilot}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:
@@ -47,11 +61,12 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 20
+      start_period: 5s
+    networks:
+      - songnhat-network
 
-  # ============================================================
-  # 2. Database Schema Initialisation (one-shot)
-  # ============================================================
+  # 2. One-shot schema initialization. Backend waits for successful completion.
   db-init:
     image: postgres:16-alpine
     container_name: songnhat-db-init
@@ -77,6 +92,7 @@ services:
       - ON_ERROR_STOP=1
       - -f
       - /schema.sql
+<<<<<<< HEAD
 
   # ============================================================
   # 3. Camunda BPMN Engine (Operaton — Camunda 7-compatible)
@@ -152,20 +168,97 @@ services:
       - ./backend:/app
       # Persistent runtime data for backend (uploads, quarantine, etc.)
       - backend_data:/app/runtime_data
+=======
+    restart: "no"
+    networks:
+      - songnhat-network
+
+  # 3. Operaton (Camunda 7 compatible workflow engine)
+  operaton:
+    image: ${OPERATON_IMAGE:-operaton/operaton:latest}
+    container_name: songnhat-operaton
+    restart: unless-stopped
+    environment:
+      DB_DRIVER: org.postgresql.Driver
+      DB_URL: jdbc:postgresql://db:5432/operaton
+      DB_USERNAME: ${POSTGRES_USER:-songnhat}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-songnhat_dev}
+      WAIT_FOR: db:5432
+      WAIT_FOR_TIMEOUT: 60
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${OPERATON_PORT:-8088}:8080"
+>>>>>>> 5d93168 (feat(crm-81): Docker Compose Production tích hợp Operaton)
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/docs')\" || exit 1"]
+      test:
+        - CMD-SHELL
+        - >-
+          (wget -qO- http://127.0.0.1:8080/engine-rest/engine
+          || curl -fsS http://127.0.0.1:8080/engine-rest/engine) >/dev/null 2>&1
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 90s
+    networks:
+      - songnhat-network
+
+  # 4. FastAPI backend — production image, no source bind mount, no reload.
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: songnhat-backend:production
+    container_name: songnhat-backend
+    restart: unless-stopped
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      operaton:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8000
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-songnhat}:${POSTGRES_PASSWORD:-songnhat_dev}@db:5432/${POSTGRES_DB:-songnhat_copilot}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-songnhat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-songnhat_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-songnhat_copilot}
+      CAMUNDA_URL: http://operaton:8080/engine-rest
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-secret-change-me}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@example.com}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Admin@123}
+      CORS_ORIGINS: '["http://localhost", "http://localhost:80", "http://127.0.0.1"]'
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/docs', timeout=3)\" || exit 1"]
       interval: 10s
       timeout: 5s
+<<<<<<< HEAD
       retries: 6
       start_period: 20s
 
   # ============================================================
   # 5. React Frontend (Vite build → Nginx)
   # ============================================================
+=======
+      retries: 12
+      start_period: 30s
+    networks:
+      - songnhat-network
+
+  # 5. React static frontend served by Nginx; Nginx proxies /api to backend.
+>>>>>>> 5d93168 (feat(crm-81): Docker Compose Production tích hợp Operaton)
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+    image: songnhat-frontend:production
     container_name: songnhat-frontend
     restart: unless-stopped
     networks:
@@ -174,6 +267,7 @@ services:
       backend:
         condition: service_healthy
     ports:
+<<<<<<< HEAD
       - "80:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:80/ || curl -fsS http://localhost:80/ || exit 1"]
@@ -185,6 +279,22 @@ services:
 # ==============================================================
 # Volumes — độc lập, không mất dữ liệu khi recreate container
 # ==============================================================
+=======
+      - "${FRONTEND_PORT:-80}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/ >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - songnhat-network
+
+networks:
+  songnhat-network:
+    name: songnhat-network
+    driver: bridge
+
+>>>>>>> 5d93168 (feat(crm-81): Docker Compose Production tích hợp Operaton)
 volumes:
   pgdata:
     driver: local

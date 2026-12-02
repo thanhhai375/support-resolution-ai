@@ -160,6 +160,7 @@ class TicketApprovalRequest(BaseModel):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await ensure_db_initialized()
+<<<<<<< HEAD
     from sqlalchemy import select
     from models import User
     from app.repositories import user_repository
@@ -175,6 +176,26 @@ async def lifespan(app: FastAPI):
             )
     yield
     await engine.dispose()
+=======
+
+    # In the production Compose stack the backend starts only after Operaton is
+    # healthy. Deploy the BPMN definition once at startup so the first ticket
+    # does not silently fall back to the local workflow implementation.
+    camunda_url = os.getenv("CAMUNDA_URL", "").strip()
+    if camunda_url:
+        from app.camunda.worker import deploy_bpmn_to_camunda
+
+        deployment = await deploy_bpmn_to_camunda(camunda_url=camunda_url)
+        logger.info(
+            "Operaton BPMN deployment completed: %s",
+            deployment.get("id", "unknown"),
+        )
+
+    try:
+        yield
+    finally:
+        await engine.dispose()
+>>>>>>> 5d93168 (feat(crm-81): Docker Compose Production tích hợp Operaton)
 
 
 app = FastAPI(
