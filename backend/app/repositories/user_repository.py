@@ -55,5 +55,34 @@ def _seed_admin() -> None:
         user_id="00000000-0000-0000-0000-000000000001",
     )
 
+def _seed_test_users() -> None:
+    # STAFF
+    add_user(
+        "staff@example.com",
+        "Staff@123",
+        full_name="Support Staff",
+        role="support_agent",
+        user_id="00000000-0000-0000-0000-000000000002",
+    )
+
+    # ENGINEER
+    add_user(
+        "engineer@example.com",
+        "Engineer@123",
+        full_name="Technical Engineer",
+        role="technical_approver",
+        user_id="00000000-0000-0000-0000-000000000003",
+    )
+
+    # MANAGER
+    add_user(
+        "manager@example.com",
+        "Manager@123",
+        full_name="Support Manager",
+        role="knowledge_steward",
+        user_id="00000000-0000-0000-0000-000000000004",
+    )
+
 
 _seed_admin()
+_seed_test_users()
