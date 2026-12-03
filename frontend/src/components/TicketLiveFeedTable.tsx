@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { Ticket, TicketPriority, TicketStatus } from '../types/ticket'
-import { isHazardStatus, isResolvedStatus } from '../types/ticket'
+import { isEscalatedStatus, isResolvedStatus } from '../types/ticket'
 import { ArrowDown, ArrowUpRight, ChevronLeft, ChevronRight, Search, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-react'
 
 import WorkspaceState from './WorkspaceState'
@@ -10,10 +10,10 @@ import { useTickets } from '../context/TicketsProvider'
 const statusLabels: Record<TicketStatus, string> = {
   PENDING_REVIEW: 'Chờ duyệt',
   PROCESSING: 'Đang xử lý',
-  HAZARD_ESCALATED: 'Cảnh báo khẩn cấp',
+  HAZARD_ESCALATED: 'Đã chuyển cấp',
   RESOLVED: 'Đã giải quyết',
   AI_SOLVED: 'Đã giải quyết',
-  ESCALATED: 'Cảnh báo khẩn cấp',
+  ESCALATED: 'Đã chuyển cấp',
   CLOSED: 'Đã đóng',
 }
 const priorityLabels: Record<TicketPriority, string> = { LOW: 'Thấp', MEDIUM: 'Trung bình', HIGH: 'Cao', URGENT: 'Khẩn cấp' }
@@ -24,7 +24,7 @@ function getStatusLabel(status: TicketStatus) {
 }
 function getStatusClass(status: TicketStatus) {
   if (isResolvedStatus(status)) return 'resolved'
-  if (isHazardStatus(status)) return 'hazard'
+  if (isEscalatedStatus(status)) return 'hazard'
   if (status === 'CLOSED') return 'closed'
   return status === 'PENDING_REVIEW' ? 'pending' : 'processing'
 }
@@ -40,7 +40,10 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
 
   const filtered = useMemo(() => tickets.filter(ticket => {
     const text = `${ticket.id} ${ticket.title} ${ticket.customerName} ${ticket.device}`.toLocaleLowerCase('vi')
-    const matchesStatus = status === 'ALL' || (status === 'RESOLVED' ? isResolvedStatus(ticket.status) : status === 'HAZARD_ESCALATED' ? isHazardStatus(ticket.status) : ticket.status === status)
+    const matchesStatus = status === 'ALL' || ticket.status === status
+      || (status === 'RESOLVED' && isResolvedStatus(ticket.status))
+      || (status === 'HAZARD_ESCALATED' && isEscalatedStatus(ticket.status))
+      || (status === 'SAFETY_ALERT' && ticket.safetyLabel)
     return text.includes(keyword.trim().toLocaleLowerCase('vi'))
       && matchesStatus
       && (priority === 'ALL' || ticket.priority === priority)
@@ -88,11 +91,16 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
       }} /></label>
       <select aria-label="Lọc trạng thái" value={status} onChange={event => { setStatus(event.target.value); setPage(1) }}>
         <option value="ALL">Tất cả trạng thái</option>
-        <option value="PENDING_REVIEW">Chờ duyệt</option>
-        <option value="PROCESSING">Đang xử lý</option>
-        <option value="HAZARD_ESCALATED">Cảnh báo khẩn cấp</option>
-        <option value="RESOLVED">Đã giải quyết</option>
-        <option value="CLOSED">Đã đóng</option>
+        <optgroup label="Trạng thái xử lý">
+          <option value="PENDING_REVIEW">Chờ duyệt</option>
+          <option value="PROCESSING">Đang xử lý</option>
+          <option value="HAZARD_ESCALATED">Đã chuyển cấp</option>
+          <option value="RESOLVED">Đã giải quyết</option>
+          <option value="CLOSED">Đã đóng</option>
+        </optgroup>
+        <optgroup label="Nhãn an toàn">
+          <option value="SAFETY_ALERT">Có cảnh báo an toàn</option>
+        </optgroup>
       </select>
       <select aria-label="Lọc mức ưu tiên" value={priority} onChange={event => { setPriority(event.target.value); setPage(1) }}>
         <option value="ALL">Tất cả mức ưu tiên</option>

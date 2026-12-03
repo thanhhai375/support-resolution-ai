@@ -57,6 +57,7 @@ function normalizePriority(value: unknown): TicketPriority {
 function normalizeTicket(raw: unknown, index: number): Ticket {
   if (!isRecord(raw)) throw new Error(`Ticket tại vị trí ${index} không hợp lệ`)
   const responseTime = raw.responseTimeMinutes
+  const safetyLabel = raw.is_hazard_escalated ?? raw.safetyLabel ?? raw.safety_label
   const device = [raw.product_name, raw.productName, raw.device, raw.equipment]
     .find((value): value is string => typeof value === 'string' && Boolean(value.trim()))
   return {
@@ -84,10 +85,7 @@ function normalizeTicket(raw: unknown, index: number): Ticket {
     responseTimeMinutes: typeof responseTime === 'number' && Number.isFinite(responseTime) && responseTime >= 0 ? responseTime : null,
     device: device?.trim() ?? UNKNOWN_TICKET_DEVICE,
 
-      safetyLabel: raw.safetyLabel === true
-        || raw.safety_label === true
-        || raw.is_hazard_escalated === true
-        || raw.safetyLabel === 'true',
+      safetyLabel: safetyLabel === true || safetyLabel === 'true',
 
       serialNumber: String(raw.serial_number ?? raw.serialNumber ?? ''),
 

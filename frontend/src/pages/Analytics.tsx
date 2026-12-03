@@ -149,7 +149,7 @@ export default function Analytics() {
         <div className="stats-grid dashboard-stats">
           <StatCard label="Tổng số ticket" value={displayValue(metrics.total)} count={count(metrics.total)} loading={loading} helper="Tất cả yêu cầu đã ghi nhận" icon={Ticket} tone="blue" />
           <StatCard label="Chờ duyệt" value={displayValue(metrics.pendingReview)} count={count(metrics.pendingReview)} loading={loading} helper="Đang chờ nhân viên xác nhận" icon={Clock3} tone="orange" />
-          <StatCard label="Cảnh báo khẩn cấp" value={displayValue(metrics.hazardEscalated)} count={count(metrics.hazardEscalated)} loading={loading} helper="Cần ưu tiên xử lý an toàn" icon={ShieldAlert} tone="red" />
+          <StatCard label="Cảnh báo khẩn cấp" value={displayValue(metrics.safetyAlerts)} count={count(metrics.safetyAlerts)} loading={loading} helper="Cần ưu tiên xử lý an toàn" icon={ShieldAlert} tone="red" />
           <StatCard label="Đã giải quyết" value={displayValue(metrics.resolved)} count={count(metrics.resolved)} loading={loading} helper="Đã hoàn tất xử lý" icon={CheckCircle2} tone="green" />
         </div>
       </CountUp>

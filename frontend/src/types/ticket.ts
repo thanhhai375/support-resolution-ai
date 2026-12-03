@@ -28,6 +28,7 @@ export interface Ticket {
   createdAt: string
   responseTimeMinutes: number | null
   device: string
+  // Nhãn an toàn độc lập với trạng thái xử lý và mức ưu tiên.
   safetyLabel: boolean
   serialNumber?: string
   hazardReason?: string
@@ -48,6 +49,6 @@ export function isResolvedStatus(status: TicketStatus): boolean {
     || status === 'CLOSED'
 }
 
-export function isHazardStatus(status: TicketStatus): boolean {
+export function isEscalatedStatus(status: TicketStatus): boolean {
   return status === 'HAZARD_ESCALATED' || status === 'ESCALATED'
 }

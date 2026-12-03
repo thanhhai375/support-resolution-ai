@@ -6,6 +6,7 @@ import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTickets } from '../context/TicketsProvider'
 import type { Ticket, TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
+import { isEscalatedStatus } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
 import {
   getTicketDetail,
@@ -18,7 +19,7 @@ import type { UpdateTicketInput } from '../services/ticketService'
 const statuses: Partial<Record<TicketStatus, string>> = {
   PENDING_REVIEW: 'Chờ duyệt',
   PROCESSING: 'Đang xử lý',
-  HAZARD_ESCALATED: 'Cảnh báo khẩn cấp',
+  HAZARD_ESCALATED: 'Đã chuyển cấp',
   RESOLVED: 'Đã giải quyết',
   CLOSED: 'Đã đóng',
 }
@@ -29,7 +30,7 @@ const normalizeStatus = (status: TicketStatus): TicketStatus => {
 }
 function statusClass(status: TicketStatus) {
   if (status === 'RESOLVED' || status === 'AI_SOLVED') return 'resolved'
-  if (status === 'HAZARD_ESCALATED' || status === 'ESCALATED') return 'hazard'
+  if (isEscalatedStatus(status)) return 'hazard'
   if (status === 'CLOSED') return 'closed'
   return status === 'PENDING_REVIEW' ? 'pending' : 'processing'
 }
@@ -64,10 +65,8 @@ function TicketOverview({ ticket }: { ticket: Ticket }) {
           <div>
             <h2 id="ticket-safety-title">Cảnh báo an toàn khẩn cấp</h2>
             <p>
-            {ticket.hazardReason?.trim() &&
-              ticket.hazardReason.trim().toLowerCase() !== 'sdsd'
-                ? ticket.hazardReason
-                : 'Chưa có mô tả nguy cơ đầy đủ. Cần xác minh tình trạng an toàn của thiết bị trước khi hướng dẫn khách hàng tiếp tục vận hành.'}
+              {ticket.hazardReason?.trim()
+                || 'Chưa có mô tả nguy cơ đầy đủ. Cần xác minh tình trạng an toàn của thiết bị trước khi hướng dẫn khách hàng tiếp tục vận hành.'}
             </p>
           </div>
         </section>

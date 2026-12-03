@@ -1,5 +1,4 @@
 import { ArrowRight, CalendarDays, CheckCircle2, Clock3, CornerUpRight, Database, Info, ShieldAlert, Sparkles, Ticket } from 'lucide-react'
-import { useMemo } from 'react'
 import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import StatCard from '../components/StatCard'
@@ -12,19 +11,20 @@ import { useTickets } from '../context/TicketsProvider'
 export interface DashboardMetrics {
   total: number
   pendingReview: number
-  hazardEscalated: number
+  safetyAlerts: number
+  escalated: number
   resolved: number
 }
 
 export default function Dashboard({ metrics, loading }: { metrics: DashboardMetrics; loading: boolean }) {
-  const { tickets, dataSource, ticketLoadFailed } = useTickets()
+  const { dataSource, ticketLoadFailed } = useTickets()
   const unavailable = loading || ticketLoadFailed
   const count = (number: number) => (progress: number) => Math.round(number * progress).toLocaleString('vi-VN')
   const value = (number: number) => unavailable ? '—' : number.toLocaleString('vi-VN')
   const getPercent = (count: number) =>
     metrics.total > 0 ? Math.round((count / metrics.total) * 100) : 0
 
-  const safetyAlertCount = useMemo(() => tickets.filter(ticket => ticket.safetyLabel).length, [tickets])
+  const safetyAlertCount = metrics.safetyAlerts
   const safetyAlertRate = unavailable || metrics.total === 0
     ? '—'
     : `${((safetyAlertCount / metrics.total) * 100).toFixed(1)}%`
@@ -34,10 +34,10 @@ export default function Dashboard({ metrics, loading }: { metrics: DashboardMetr
 
   const statusItems = [
     { label: 'Chờ duyệt', count: metrics.pendingReview, tone: 'blue' },
-    { label: 'Cảnh báo khẩn cấp', count: metrics.hazardEscalated, tone: 'red' },
+    { label: 'Đã chuyển cấp', count: metrics.escalated, tone: 'red' },
     { label: 'Đã giải quyết', count: metrics.resolved, tone: 'green' },
   ]
-  const otherCount = Math.max(0, metrics.total - metrics.pendingReview - metrics.hazardEscalated - metrics.resolved)
+  const otherCount = metrics.total - metrics.pendingReview - metrics.escalated - metrics.resolved
 
   const content = (
     <div className="enterprise-page enterprise-dashboard" aria-busy={loading}>
@@ -60,7 +60,7 @@ export default function Dashboard({ metrics, loading }: { metrics: DashboardMetr
       <div className="stats-grid dashboard-stats">
         <StatCard label="Tổng số ticket" value={value(metrics.total)} count={count(metrics.total)} loading={loading} helper="Tất cả yêu cầu đã ghi nhận" icon={Ticket} tone="blue" />
         <StatCard label="Chờ duyệt" value={value(metrics.pendingReview)} count={count(metrics.pendingReview)} loading={loading} helper="Đang chờ nhân viên xác nhận" icon={Clock3} tone="orange" />
-        <StatCard label="Cảnh báo khẩn cấp" value={value(metrics.hazardEscalated)} count={count(metrics.hazardEscalated)} loading={loading} helper="Cần ưu tiên xử lý an toàn" icon={ShieldAlert} tone="red" />
+        <StatCard label="Cảnh báo khẩn cấp" value={value(safetyAlertCount)} count={count(safetyAlertCount)} loading={loading} helper="Cần ưu tiên xử lý an toàn" icon={ShieldAlert} tone="red" />
         <StatCard label="Đã giải quyết" value={value(metrics.resolved)} count={count(metrics.resolved)} loading={loading} helper="Đã hoàn tất xử lý" icon={CheckCircle2} tone="green" />
       </div>
 

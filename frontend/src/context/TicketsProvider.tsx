@@ -5,7 +5,7 @@ import { isCopilotDemo } from '../services/copilotService'
 import { createTicket as createTicketApi, deleteTicketApi, getTicketOptions, getTickets } from '../services/ticketService'
 import type { CreateTicketInput, TicketOptions } from '../services/ticketService'
 import type { Ticket } from '../types/ticket'
-import { isHazardStatus, isResolvedStatus, UNKNOWN_TICKET_DEVICE } from '../types/ticket'
+import { isEscalatedStatus, isResolvedStatus, UNKNOWN_TICKET_DEVICE } from '../types/ticket'
 
 function isTicket(value: unknown): value is Ticket {
   if (typeof value !== 'object' || value === null) return false
@@ -199,13 +199,15 @@ function useTicketState() {
   const metrics = useMemo(() => {
     const total = ticketRecords.length
     const pendingReview = ticketRecords.filter(ticket => ticket.status === 'PENDING_REVIEW').length
-    const hazardEscalated = ticketRecords.filter(ticket => isHazardStatus(ticket.status)).length
+    const safetyAlerts = ticketRecords.filter(ticket => ticket.safetyLabel).length
+    const escalated = ticketRecords.filter(ticket => isEscalatedStatus(ticket.status)).length
     const resolved = ticketRecords.filter(ticket => isResolvedStatus(ticket.status)).length
 
     return {
       total,
       pendingReview,
-      hazardEscalated,
+      safetyAlerts,
+      escalated,
       resolved,
     }
   }, [ticketRecords])
