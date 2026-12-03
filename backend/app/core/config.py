@@ -29,5 +29,9 @@ class Settings(BaseSettings):
     seed_admin_password: str = "Admin@123"
     allow_public_registration: bool = False
 
+    # Gemini API (CRM-78)
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+
 
 settings = Settings()

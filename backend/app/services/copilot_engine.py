@@ -11,6 +11,9 @@ import unicodedata
 import uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+import httpx
+
+from app.core.config import settings
 from app.schemas.copilot import (
     CaseSummary,
     CitationItem,
@@ -31,6 +34,10 @@ MAX_MODEL_CALLS_PER_PACKAGE = 2
 MAX_PASSAGE_CHARS = 8000
 DEFAULT_MODEL_VERSION = os.getenv("COPILOT_MODEL_VERSION", "songnhat-copilot-v2.1")
 DEFAULT_PROMPT_VERSION = os.getenv("COPILOT_PROMPT_VERSION", "songnhat-rfp-prompt-v2.1")
+GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_TIMEOUT_SECONDS = 15.0
+MIN_GROUNDING_SCORE = 0.95
 
 SYSTEM_PROMPT_INSTRUCTIONS = (
     "You are SongNhat Technical Support Copilot. Classify intent, list missing facts, "
@@ -707,6 +714,102 @@ async def _save_copilot_package_to_db(
                 await rb
 
 
+def _resolve_gemini_config(api_key: Optional[str] = None) -> Tuple[str, str]:
+    """Resolve Gemini API key and model name from explicit arg, env, or settings."""
+    env_key = os.getenv("GEMINI_API_KEY")
+    cfg_key = getattr(settings, "gemini_api_key", None)
+    resolved_key = (api_key if api_key is not None else (env_key if env_key is not None else cfg_key)) or ""
+
+    env_model = os.getenv("GEMINI_MODEL")
+    cfg_model = getattr(settings, "gemini_model", None)
+    resolved_model = (env_model or cfg_model or DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
+    return resolved_key.strip(), resolved_model
+
+
+def _build_gemini_user_prompt(
+    ticket_description: str,
+    intent: IntentEnum,
+    citations: List[CitationItem],
+    missing_facts: List[str],
+) -> str:
+    """Build a bounded Vietnamese/English support prompt for Gemini REST API."""
+    passage_lines = (
+        "\n".join(f"- {_format_passage_for_prompt(c)}" for c in citations)
+        if citations
+        else "(Không có đoạn trích tri thức phù hợp)"
+    )
+    missing_lines = ", ".join(missing_facts[:5]) if missing_facts else "Không có"
+    intent_val = intent.value if hasattr(intent, "value") else str(intent)
+    return (
+        f"Intent: {intent_val}\n"
+        f"Ticket description: {ticket_description.strip()}\n"
+        f"Approved knowledge passages:\n{passage_lines}\n"
+        f"Missing facts to ask customer: {missing_lines}\n\n"
+        "Hãy viết bản nháp phản hồi khách hàng bằng tiếng Việt trung tính, dưới 180 từ, "
+        "chỉ trích dẫn đúng các [passage_id:...] có trong danh sách trên (không bịa đặt trích dẫn)."
+    )
+
+
+async def call_gemini_api(
+    user_prompt: str,
+    api_key: str,
+    model: str = DEFAULT_GEMINI_MODEL,
+    max_output_tokens: int = MAX_OUTPUT_TOKENS,
+    timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
+    system_prompt: str = SYSTEM_PROMPT_INSTRUCTIONS,
+) -> Tuple[str, Dict[str, int]]:
+    """Call Gemini REST API (generativelanguage.googleapis.com) enforcing token & timeout caps."""
+    if not api_key or not api_key.strip():
+        raise ValueError("GEMINI_API_KEY is empty")
+
+    in_tokens_est = estimate_tokens(system_prompt) + estimate_tokens(user_prompt)
+    if in_tokens_est > MAX_INPUT_TOKENS:
+        raise ValueError(f"Input prompt ({in_tokens_est} tokens) exceeds {MAX_INPUT_TOKENS} token cap")
+
+    capped_output_tokens = max(1, min(int(max_output_tokens), MAX_OUTPUT_TOKENS))
+    url = f"{GEMINI_API_BASE_URL}/{model}:generateContent"
+    payload = {
+        "systemInstruction": {
+            "parts": [{"text": system_prompt}],
+        },
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": user_prompt}],
+            }
+        ],
+        "generationConfig": {
+            "maxOutputTokens": capped_output_tokens,
+            "temperature": 0.2,
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        response = await client.post(
+            url,
+            params={"key": api_key.strip()},
+            json=payload,
+        )
+        response.raise_for_status()
+        data = response.json()
+
+    candidates = data.get("candidates") or []
+    if not candidates:
+        raise ValueError("Gemini API returned no candidates")
+
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    text = " ".join(str(p.get("text", "")).strip() for p in parts if p.get("text")).strip()
+    if not text:
+        raise ValueError("Gemini API returned empty text")
+
+    usage_meta = data.get("usageMetadata") or {}
+    usage = {
+        "input_tokens": int(usage_meta.get("promptTokenCount") or in_tokens_est),
+        "output_tokens": int(usage_meta.get("candidatesTokenCount") or estimate_tokens(text)),
+    }
+    return text, usage
+
+
 async def run_copilot_pipeline(
     ticket_description: str,
     ticket_id: Optional[Union[int, str, uuid.UUID]] = None,
@@ -715,7 +818,7 @@ async def run_copilot_pipeline(
     product_id: Optional[Any] = None,
     limit: int = 3,
     model_caller: Optional[Callable[..., Any]] = None,
-    provider_timeout_seconds: float = 15.0,
+    provider_timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
 ) -> CopilotPackageResponse:
     """Hàm điều phối khép kín End-to-End Copilot Pipeline theo chuẩn SongNhat RFP (CRM-28, CRM-43 & CRM-61)."""
     start_time = time.perf_counter()
@@ -796,6 +899,7 @@ async def run_copilot_pipeline(
     summary = _build_case_summary(ticket_description, citations, missing_facts)
     calls_used = 0
     draft = ""
+    active_model_version = DEFAULT_MODEL_VERSION
 
     if model_caller is not None:
         max_out_cap = min(MAX_OUTPUT_TOKENS, 1200)
@@ -893,12 +997,66 @@ async def run_copilot_pipeline(
             return hold_pkg
     else:
         calls_used = 1
-        draft = _compose_neutral_draft(
-            ticket_description=ticket_description,
-            intent=intent,
-            citations=citations,
-            missing_facts=missing_facts,
-        )
+        resolved_api_key, gemini_model = _resolve_gemini_config(api_key)
+        used_gemini = False
+
+        if resolved_api_key:
+            gemini_prompt = _build_gemini_user_prompt(
+                ticket_description=ticket_description,
+                intent=intent,
+                citations=citations,
+                missing_facts=missing_facts,
+            )
+            try:
+                gemini_draft, _gemini_usage = await call_gemini_api(
+                    user_prompt=gemini_prompt,
+                    api_key=resolved_api_key,
+                    model=gemini_model,
+                    max_output_tokens=MAX_OUTPUT_TOKENS,
+                    timeout_seconds=provider_timeout_seconds,
+                )
+                gemini_words = gemini_draft.split()
+                if len(gemini_words) >= 180:
+                    gemini_draft = " ".join(gemini_words[:175]) + "..."
+
+                gemini_grounding = _measure_and_verify_grounding(
+                    draft=gemini_draft,
+                    citations=citations,
+                    summary=summary,
+                    ticket_description=ticket_description,
+                )
+                cleaned_gemini_draft = gemini_grounding["cleaned_draft"]
+                out_toks_gemini = estimate_tokens(cleaned_gemini_draft) + estimate_tokens(next_step)
+
+                if (
+                    cleaned_gemini_draft
+                    and gemini_grounding["grounding_score"] >= MIN_GROUNDING_SCORE
+                    and out_toks_gemini <= MAX_OUTPUT_TOKENS
+                ):
+                    draft = cleaned_gemini_draft
+                    active_model_version = gemini_model
+                    used_gemini = True
+                else:
+                    logger.warning(
+                        "Gemini response did not meet grounding/budget requirements "
+                        "(score=%.2f, out_tokens=%d); falling back to local draft.",
+                        gemini_grounding["grounding_score"],
+                        out_toks_gemini,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "Gemini API call failed (%s); falling back smoothly to local draft.",
+                    exc,
+                )
+
+        if not used_gemini:
+            draft = _compose_neutral_draft(
+                ticket_description=ticket_description,
+                intent=intent,
+                citations=citations,
+                missing_facts=missing_facts,
+            )
+            active_model_version = f"{DEFAULT_MODEL_VERSION}-fallback"
 
     # =========================================================================
     # BƯỚC 5: HẬU KIỂM GROUNDING (>= 95% & ZERO FABRICATED CITATIONS)
@@ -951,7 +1109,7 @@ async def run_copilot_pipeline(
         status="COMPLETED",
         hold_reason=None,
         grounding_score=grounding_score,
-        model_version=DEFAULT_MODEL_VERSION,
+        model_version=active_model_version,
         prompt_version=DEFAULT_PROMPT_VERSION,
         token_usage={
             "input_tokens": int(input_tokens),
