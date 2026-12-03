@@ -1,4 +1,5 @@
-
+import { useContext } from 'react'
+import { CountProgress } from './CountUp'
 import {
   Ticket,
   Clock3,
@@ -12,7 +13,7 @@ import type { LucideIcon } from 'lucide-react'
 interface StatCardProps {
   label: string
   value: string
-  animatedValue?: string
+  count?: (progress: number) => string
   loading?: boolean
   helper: string
   icon: string | LucideIcon
@@ -30,13 +31,15 @@ const toneIcons = {
 export default function StatCard({
   label,
   value,
-  animatedValue,
+  count,
   loading = false,
   helper,
   tone,
   icon,
 }: StatCardProps) {
   const Icon = typeof icon === 'string' ? toneIcons[tone] : icon
+  const progress = useContext(CountProgress)
+  const animatedValue = !loading && value !== '—' && progress < 1 ? count?.(progress) : undefined
 
   return (
     <article className={`stat-card stat-card--${tone}`}>

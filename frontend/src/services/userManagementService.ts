@@ -1,3 +1,4 @@
+import { normalizeRole, type UserRole } from '../auth/token'
 
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL ?? ''
@@ -21,17 +22,21 @@ async function request(
     throw new Error('Bạn chưa đăng nhập.')
   }
 
-  const response = await fetch(
-    `${API_BASE_URL}${path}`,
-    {
+  const timeout = AbortSignal.timeout(15000)
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
       ...init,
       headers: {
         Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
       },
-      signal: AbortSignal.timeout(15000),
-    }
-  )
+      signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+      cache: 'no-store',
+    })
+  } catch {
+    throw new Error(timeout.aborted ? 'Máy chủ phản hồi quá thời gian chờ.' : 'Không thể kết nối máy chủ.')
+  }
 
   if (response.status === 403) {
     throw new Error('Chỉ ADMIN được thực hiện thao tác này.')
@@ -39,6 +44,10 @@ async function request(
 
   if (response.status === 401) {
     throw new Error('Phiên đăng nhập không hợp lệ.')
+  }
+
+  if (response.status === 409 && path === '/api/auth/users' && init?.method === 'POST') {
+    throw new Error('Email này đã được đăng ký.')
   }
 
   if (!response.ok) {
@@ -51,16 +60,22 @@ async function request(
 }
 
 export async function getRevokedUsers(
-  token: string | null
+  token: string | null,
+  signal?: AbortSignal,
 ): Promise<RevokedUser[]> {
   const response = await request(
     '/api/auth/revocations',
-    token
+    token,
+    { signal },
   )
 
   const payload = await response.json()
 
-  if (!Array.isArray(payload?.users)) {
+  if (!Array.isArray(payload?.users) || payload.users.some(
+    (user: Partial<RevokedUser> | null) => user?.target_type !== 'user' ||
+      typeof user.target_id !== 'string' ||
+      !user.target_id.trim(),
+  )) {
     throw new Error('Dữ liệu thu hồi quyền không hợp lệ.')
   }
 
@@ -91,7 +106,7 @@ export async function revokeUserAccess(
 export async function restoreUserAccess(
   token: string | null,
   email: string
-): Promise<void> {
+): Promise<boolean> {
   const response = await request(
     '/api/auth/revocations/restore',
     token,
@@ -106,9 +121,76 @@ export async function restoreUserAccess(
 
   const payload = await response.json()
 
-  if (payload?.restored !== true) {
-    throw new Error(
-      'Không tìm thấy tài khoản đang bị thu hồi quyền.'
-    )
+  if (typeof payload?.restored !== 'boolean') {
+    throw new Error('Phản hồi kích hoạt lại tài khoản không hợp lệ.')
   }
+
+  return payload.restored
+}
+
+export type ServerUserRole =
+  | 'support_agent'
+  | 'technical_approver'
+  | 'knowledge_steward'
+  | 'administrator'
+
+interface ServerUser {
+  id: string
+  email: string
+  full_name: string
+  role: UserRole
+}
+
+export interface CreateUserInput {
+  full_name: string
+  email: string
+  password: string
+  role: ServerUserRole
+}
+
+export async function getUsers(
+  token: string | null,
+  signal?: AbortSignal,
+): Promise<ServerUser[]> {
+  const response = await request(
+    '/api/auth/users',
+    token,
+    { signal },
+  )
+
+  const payload = await response.json()
+
+  if (!Array.isArray(payload)) {
+    throw new Error('Danh sách người dùng không hợp lệ.')
+  }
+
+  return payload.map(parseUser)
+}
+
+export async function createUser(
+  token: string | null,
+  input: CreateUserInput
+): Promise<ServerUser> {
+  const response = await request(
+    '/api/auth/users',
+    token,
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }
+  )
+
+  return parseUser(await response.json())
+}
+
+function parseUser(value: unknown): ServerUser {
+  if (typeof value === 'object' && value !== null) {
+    const { id, email, full_name, role } = value as Record<string, unknown>
+    const normalizedRole = normalizeRole(role)
+    if (typeof id === 'string' && typeof email === 'string' && typeof full_name === 'string' && normalizedRole) {
+      return { id, email, full_name, role: normalizedRole }
+    }
+  }
+
+  throw new Error('Dữ liệu tài khoản không hợp lệ.')
 }

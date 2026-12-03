@@ -5,8 +5,6 @@
   --auth-border: var(--songnhat-line);
   --primary: var(--songnhat-accent);
   --primary-dark: var(--songnhat-accent-hover);
-  --motion-fast: 160ms;
-  --motion-ease: var(--songnhat-ease);
   display: grid;
   grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
   min-height: 100svh;
@@ -106,9 +104,9 @@
 .auth-orbit-dot-start { top: 36%; left: 9%; }
 .auth-orbit-dot-end { bottom: 36%; right: 8%; }
 @media (prefers-reduced-motion: no-preference) {
-  .auth-ai-core { animation: auth-float 5.5s ease-in-out infinite; }
-  .auth-satellite-source { animation: auth-float 6.5s ease-in-out 1s infinite reverse; }
-  .auth-satellite-safety { animation: auth-float 6.5s ease-in-out 2s infinite; }
+  .auth-ai-core { animation: auth-float 5.5s ease-in-out 2; }
+  .auth-satellite-source { animation: auth-float 6.5s ease-in-out 1s 2 reverse; }
+  .auth-satellite-safety { animation: auth-float 6.5s ease-in-out 2s 2; }
 }
 @keyframes auth-float { 50% { transform: translateY(-5px); } }
 
@@ -217,7 +215,7 @@
   border-radius: 9px;
   font-size: 14px;
   font-weight: 680;
-  transition: background-color var(--motion-fast), transform var(--motion-fast);
+  transition: background-color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
 }
 .auth-card .auth-submit:disabled { cursor: wait; }
 .auth-card .auth-submit:active:not(:disabled) { transform: translateY(1px); }
@@ -258,7 +256,6 @@
   --auth-border: #dce2ed;
   --primary: #493ed0;
   --primary-dark: #3930ae;
-  --motion-ease: cubic-bezier(.2, .7, .3, 1);
   grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
   background: #f5f7fc;
 }
@@ -291,13 +288,6 @@
   border-radius: 16px;
   background: #fff;
   box-shadow: 0 1px 2px rgb(16 29 57 / 5%);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .auth-login .auth-card { animation: auth-form-in 240ms var(--motion-ease) both; }
-}
-@keyframes auth-form-in {
-  from { opacity: .75; transform: translateY(7px); }
-  to { opacity: 1; transform: translateY(0); }
 }
 .auth-login .auth-heading-icon { margin-bottom: 12px; background: #efedff; }
 .auth-login .auth-heading h1 { font-size: clamp(24px, 2.5vw, 32px); }

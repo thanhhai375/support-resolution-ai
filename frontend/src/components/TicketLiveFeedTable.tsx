@@ -5,6 +5,7 @@ import { isHazardStatus, isResolvedStatus } from '../types/ticket'
 import { ArrowDown, ArrowUpRight, ChevronLeft, ChevronRight, Search, RotateCcw, ShieldAlert, ShieldCheck } from 'lucide-react'
 
 import WorkspaceState from './WorkspaceState'
+import { useTickets } from '../context/TicketsProvider'
 
 const statusLabels: Record<TicketStatus, string> = {
   PENDING_REVIEW: 'Chờ duyệt',
@@ -29,6 +30,7 @@ function getStatusClass(status: TicketStatus) {
 }
 
 export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSelect }: { tickets: Ticket[]; loading: boolean; loadFailed: boolean; onSelect: (ticket: Ticket) => void }) {
+  const { demo, ticketOptions, optionsLoading, optionsError, reloadTicketOptions, getDeviceLabel } = useTickets()
   const [params, setParams] = useSearchParams()
   const keyword = params.get('search') ?? ''
   const [status, setStatus] = useState('ALL')
@@ -42,13 +44,15 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
     return text.includes(keyword.trim().toLocaleLowerCase('vi'))
       && matchesStatus
       && (priority === 'ALL' || ticket.priority === priority)
-      && (device === 'ALL' || ticket.device === device)
-  }), [tickets, keyword, status, priority, device])
+      && (device === 'ALL' || (demo ? ticket.device : ticket.productId) === device)
+  }), [tickets, keyword, status, priority, device, demo])
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const currentPage = Math.min(page, pageCount)
   const start = (currentPage - 1) * PAGE_SIZE
-  const devices = [...new Set(tickets.map(ticket => ticket.device).filter(Boolean))]
+  const devices = demo
+    ? [...new Set(tickets.map(ticket => ticket.device).filter(Boolean))].map(name => ({ id: name, name }))
+    : ticketOptions?.products ?? []
   const hasActiveFilters =
     keyword.trim() !== '' ||
     status !== 'ALL' ||
@@ -94,9 +98,9 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
         <option value="ALL">Tất cả mức ưu tiên</option>
         {Object.entries(priorityLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
-      <select aria-label="Lọc thiết bị" value={device} onChange={event => { setDevice(event.target.value); setPage(1) }}>
-        <option value="ALL">Tất cả thiết bị</option>
-        {devices.map(item => <option key={item} value={item}>{item}</option>)}
+      <select aria-label="Lọc thiết bị" value={device} disabled={!devices.length} onChange={event => { setDevice(event.target.value); setPage(1) }}>
+        <option value="ALL">{!demo && optionsLoading ? 'Đang tải thiết bị…' : 'Tất cả thiết bị'}</option>
+        {devices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
         {hasActiveFilters && (
           <button
@@ -110,6 +114,11 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
         )}
     </div>
 
+    {!demo && optionsError && !loadFailed && (
+      <WorkspaceState status="error" title="Không tải được danh sách thiết bị" compact>
+        <button type="button" className="secondary-button" onClick={reloadTicketOptions}>Thử lại</button>
+      </WorkspaceState>
+    )}
     {loading && <div className="sr-only" role="status">Đang tải danh sách ticket…</div>}
     {!loading && loadFailed && (
       <WorkspaceState status="error" title="Không tải được danh sách ticket" description="Tải lại trang để thử kết nối với API ticket." />
@@ -157,7 +166,7 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
                     </span>
                   </td>
 
-                  <td>{ticket.device || 'Chưa xác định'}</td>
+                  <td>{getDeviceLabel(ticket)}</td>
                   <td>{ticket.safetyLabel ? <span className="crm22-safety yes" title="Ticket có nhãn cảnh báo an toàn"><ShieldAlert size={14} aria-hidden="true" /> Có cảnh báo</span> : <span className="crm22-safety no" title="Ticket không có nhãn cảnh báo an toàn"><ShieldCheck size={14} aria-hidden="true" /> Không</span>}</td>
                   <td>
                     {ticket.assignee || 'Chưa phân công'}

@@ -1,8 +1,28 @@
-import { memo } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import type { Ticket } from '../types/ticket'
 
 import { CalendarDays, ChartNoAxesColumnIncreasing } from 'lucide-react'
 import WorkspaceState from './WorkspaceState'
 import { useTickets } from '../context/TicketsProvider'
+
+function getRecentDays(tickets: Ticket[], today: number) {
+  const days = Array.from({ length: 8 }, (_, index) => {
+    const date = new Date(today)
+    date.setDate(date.getDate() - (7 - index))
+    return {
+      id: date.getTime(),
+      label: date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' }),
+      count: 0,
+    }
+  })
+  const buckets = new Map(days.map(day => [day.id, day]))
+  for (const ticket of tickets) {
+    const date = new Date(ticket.createdAt)
+    const day = buckets.get(date.setHours(0, 0, 0, 0))
+    if (day) day.count += 1
+  }
+  return days
+}
 
 export default memo(function TicketTrend({
   title = 'Xu hướng ticket theo thời gian',
@@ -14,33 +34,26 @@ export default memo(function TicketTrend({
   unavailable?: boolean
 }) {
   const { tickets } = useTickets()
+  const today = new Date().setHours(0, 0, 0, 0)
+  const days = useMemo(() => getRecentDays(tickets, today), [tickets, today])
+  const [activeDay, setActiveDay] = useState<number | null>(null)
+  const figure = useRef<HTMLDivElement>(null)
 
-  const end = new Date()
-  end.setHours(0, 0, 0, 0)
-
-  const days = Array.from({ length: 8 }, (_, index) => {
-    const day = new Date(end)
-    day.setDate(day.getDate() - (7 - index))
-
-    const next = new Date(day)
-    next.setDate(next.getDate() + 1)
-
-    const count = tickets.filter(ticket => {
-      const date = new Date(ticket.createdAt).getTime()
-      return Number.isFinite(date)
-        && date >= day.getTime()
-        && date < next.getTime()
-    }).length
-
-    return {
-      label: day.toLocaleDateString('vi-VN', {
-        day: '2-digit',
-        month: '2-digit',
-      }),
-      count,
+  useEffect(() => {
+    if (activeDay === null) return
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !figure.current?.contains(event.target)) setActiveDay(null)
     }
-  })
-
+    function dismissOnEscape(event: KeyboardEvent) {
+      if (event.key === 'Escape') setActiveDay(null)
+    }
+    document.addEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissOnEscape)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissOnEscape)
+    }
+  }, [activeDay])
   const step = Math.max(1, Math.ceil(Math.max(...days.map(day => day.count)) / 4))
   const ticks = [4, 3, 2, 1, 0].map(level => level * step)
   const scale = 4 * step
@@ -72,26 +85,37 @@ export default memo(function TicketTrend({
         </div>
       )}
       {!loading && !unavailable && totalLast8Days > 0 && (
-        <div
-          className="ticket-trend-figure"
-          role="img"
-          aria-label={`Ticket theo ngày: ${days.map(day => `${day.label}: ${day.count}`).join(', ')}`}
-        >
+        <div ref={figure} className="ticket-trend-figure" role="group" aria-label="Số ticket trong 8 ngày gần nhất">
           <div className="ticket-trend-axis" aria-hidden="true">
             {ticks.map((tick, index) => <span key={tick} style={{ top: `${index * 25}%` }}>{tick.toLocaleString('vi-VN')}</span>)}
           </div>
-          <div className="ticket-trend-chart" aria-hidden="true">
-            {days.map(day => (
-              <div className="ticket-trend-column" key={day.label}>
-                <div className="ticket-trend-plot">
-                  {day.count > 0 && <div className="ticket-trend-bar" title={`${day.label}: ${day.count} ticket`}
-                    style={{ height: `${day.count / scale * 100}%` }}>
-                    <b>{day.count}</b>
-                  </div>}
-                </div>
-                <small>{day.label}</small>
-              </div>
-            ))}
+          <div className="ticket-trend-chart">
+            {days.map(day => {
+              const label = `${day.label} · ${day.count.toLocaleString('vi-VN')} ticket`
+              return (
+                <button
+                  type="button"
+                  className="ticket-trend-column"
+                  key={day.id}
+                  aria-label={label}
+                  onPointerEnter={event => { if (event.pointerType === 'mouse') setActiveDay(day.id) }}
+                  onPointerLeave={event => {
+                    if (event.pointerType === 'mouse' && !event.currentTarget.matches(':focus-visible')) setActiveDay(null)
+                  }}
+                  onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setActiveDay(day.id) }}
+                  onBlur={() => setActiveDay(null)}
+                  onClick={event => setActiveDay(current => event.detail && current === day.id ? null : day.id)}
+                >
+                  <span className="ticket-trend-plot" aria-hidden="true">
+                    {day.count > 0 && <span className="ticket-trend-bar" style={{ height: `${day.count / scale * 100}%` }}>
+                      <b>{day.count}</b>
+                    </span>}
+                  </span>
+                  <small aria-hidden="true">{day.label}</small>
+                  {activeDay === day.id && <span className="ticket-trend-tooltip" role="tooltip">{label}</span>}
+                </button>
+              )
+            })}
           </div>
         </div>
       )}

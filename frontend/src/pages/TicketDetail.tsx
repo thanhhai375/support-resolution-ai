@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTickets } from '../context/TicketsProvider'
-import type { TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
+import type { Ticket, TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
 import {
   getTicketDetail,
@@ -35,6 +35,47 @@ function statusClass(status: TicketStatus) {
 }
 const priorities: Record<TicketPriority, string> = { LOW: 'Thấp', MEDIUM: 'Trung bình', HIGH: 'Cao', URGENT: 'Khẩn cấp' }
 
+function TicketOverview({ ticket }: { ticket: Ticket }) {
+  return (
+    <>
+      <nav className="ticket-breadcrumb" aria-label="Vị trí hiện tại">
+        <Link to="/tickets"><ArrowLeft size={16} aria-hidden="true" /> Danh sách ticket</Link>
+        <span className="enterprise-breadcrumb-id" aria-current="page">{ticket.id}</span>
+      </nav>
+
+      <header className="ticket-detail-heading panel motion-content-ready">
+        <h1>{ticket.title}</h1>
+        <div className="ticket-meta">
+          <span className={`status status-${statusClass(ticket.status)}`}>
+            {statuses[normalizeStatus(ticket.status)]}
+          </span>
+          <span className={`priority priority-${ticket.priority.toLowerCase()}`}>
+            Ưu tiên {priorities[ticket.priority].toLocaleLowerCase('vi')}
+          </span>
+          <span>
+            Tạo bởi {ticket.customerName} · <time dateTime={ticket.createdAt}>{new Date(ticket.createdAt).toLocaleString('vi-VN')}</time>
+          </span>
+        </div>
+      </header>
+
+      {ticket.safetyLabel && (
+        <section className="safety-alert-panel" aria-labelledby="ticket-safety-title">
+          <ShieldAlert size={24} aria-hidden="true" />
+          <div>
+            <h2 id="ticket-safety-title">Cảnh báo an toàn khẩn cấp</h2>
+            <p>
+            {ticket.hazardReason?.trim() &&
+              ticket.hazardReason.trim().toLowerCase() !== 'sdsd'
+                ? ticket.hazardReason
+                : 'Chưa có mô tả nguy cơ đầy đủ. Cần xác minh tình trạng an toàn của thiết bị trước khi hướng dẫn khách hàng tiếp tục vận hành.'}
+            </p>
+          </div>
+        </section>
+      )}
+    </>
+  )
+}
+
 export default function TicketDetail() {
   const { ticketId } = useParams()
   return <TicketDetailContent key={ticketId} ticketId={ticketId} />
@@ -48,7 +89,8 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
     ticketLoadFailed,
     updateTicket,
     deleteTicket,
-    syncTicketDetail
+    syncTicketDetail,
+    getDeviceLabel
   } = useTickets()
   const navigate = useNavigate()
   const { role } = useAuth()
@@ -140,13 +182,13 @@ function toggleFact(fact: string) {
 }
   if (loading || detailLoading) {
     return (
-      <div className="enterprise-page enterprise-detail" aria-busy="true">
+      <div className="enterprise-page enterprise-detail">
         <p className="sr-only" role="status">Đang tải chi tiết ticket</p>
-        <div className="panel ticket-detail-heading detail-skeleton" aria-hidden="true">
+        {ticket ? <TicketOverview key="overview" ticket={ticket} /> : <div className="panel ticket-detail-heading detail-skeleton" aria-hidden="true">
           <span className="motion-skeleton skeleton-title" />
           <span className="motion-skeleton skeleton-short" />
-        </div>
-        <div className="ticket-detail-layout" aria-hidden="true">
+        </div>}
+        <div className="ticket-detail-layout ticket-detail-loading-panels" aria-hidden="true">
           {[0, 1].map(column => <div className="panel detail-skeleton" key={column}>
             <span className="motion-skeleton skeleton-short" />
             <span className="motion-skeleton skeleton-content" />
@@ -258,40 +300,7 @@ return <div className="enterprise-page enterprise-detail">
     <WorkspaceState status="error" title="Không thể đồng bộ chi tiết ticket" description={`${detailError} Đang hiển thị thông tin từ danh sách ticket.`} compact />
   )}
 
-  <nav className="ticket-breadcrumb" aria-label="Vị trí hiện tại">
-    <Link to="/tickets"><ArrowLeft size={16} aria-hidden="true" /> Danh sách ticket</Link>
-    <span className="enterprise-breadcrumb-id" aria-current="page">{ticket.id}</span>
-  </nav>
-
-  <header className="ticket-detail-heading panel">
-    <h1>{ticket.title}</h1>
-    <div className="ticket-meta">
-      <span className={`status status-${statusClass(ticket.status)}`}>
-        {statuses[normalizeStatus(ticket.status)]}
-      </span>
-      <span className={`priority priority-${ticket.priority.toLowerCase()}`}>
-        Ưu tiên {priorities[ticket.priority].toLocaleLowerCase('vi')}
-      </span>
-      <span>
-        Tạo bởi {ticket.customerName} · <time dateTime={ticket.createdAt}>{new Date(ticket.createdAt).toLocaleString('vi-VN')}</time>
-      </span>
-    </div>
-  </header>
-
-  {ticket.safetyLabel && (
-    <section className="safety-alert-panel" aria-labelledby="ticket-safety-title">
-      <ShieldAlert size={24} aria-hidden="true" />
-      <div>
-        <h2 id="ticket-safety-title">Cảnh báo an toàn khẩn cấp</h2>
-        <p>
-        {ticket.hazardReason?.trim() &&
-          ticket.hazardReason.trim().toLowerCase() !== 'sdsd'
-            ? ticket.hazardReason
-            : 'Chưa có mô tả nguy cơ đầy đủ. Cần xác minh tình trạng an toàn của thiết bị trước khi hướng dẫn khách hàng tiếp tục vận hành.'}
-        </p>
-      </div>
-    </section>
-  )}
+  <TicketOverview key="overview" ticket={ticket} />
 
   <div className="ticket-detail-layout">
     <section className="panel ticket-conversation">
@@ -299,7 +308,7 @@ return <div className="enterprise-page enterprise-detail">
         <h2 className="enterprise-icon-title"><MessageSquare size={18} aria-hidden="true" /> Lịch sử trao đổi</h2>
         <span className="enterprise-tag">{replies.length + 1} tin nhắn</span>
       </div>
-      <div className="conversation-history" aria-live="polite">
+      <div className="conversation-history motion-content-ready" aria-live="polite">
         <article className="message customer-message">
           <span className="message-avatar"><UserRound size={17} aria-hidden="true" /></span>
           <div className="message-content">
@@ -403,7 +412,7 @@ return <div className="enterprise-page enterprise-detail">
           <dd>{ticket.customerName}</dd>
 
           <dt>Nhóm thiết bị</dt>
-          <dd>{ticket.device}</dd>
+          <dd>{getDeviceLabel(ticket)}</dd>
 
           <dt>Model</dt>
           <dd>Chưa cung cấp</dd>

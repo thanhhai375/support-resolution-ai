@@ -1,0 +1,150 @@
+.analytics-page {
+  display: grid;
+  gap: 16px;
+}
+
+.analytics-page .analytics-overview {
+  align-items: center;
+  justify-content: flex-start;
+  flex-direction: row;
+  margin: 0;
+}
+
+.analytics-page .analytics-overview .enterprise-icon {
+  width: 48px;
+  height: 48px;
+  flex-basis: 48px;
+}
+
+.enterprise-dashboard.analytics-page .dashboard-stats,
+.analytics-page > .source-notice,
+.analytics-page > .workspace-state {
+  margin: 0;
+}
+
+.analytics-page .analytics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.analytics-page .analytics-grid > .panel { min-width: 0; }
+.analytics-page .analytics-grid > .panel > .enterprise-section-heading { margin-bottom: 14px; }
+.analytics-page .trend-panel .enterprise-section-heading { flex-wrap: wrap; }
+.crm-shell .enterprise-dashboard.analytics-page .trend-panel { --trend-plot-height: 156px; }
+
+.analytics-page .analytics-resolution-body {
+  display: grid;
+  grid-template-columns: minmax(88px, 145px) minmax(0, 1fr);
+  align-items: center;
+  gap: 16px;
+  margin-block: 14px;
+}
+
+.analytics-page .analytics-donut {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+}
+
+.analytics-page .analytics-donut svg { width: 100%; fill: none; stroke-width: 10; }
+.analytics-page .analytics-donut-track { stroke: #e7ebf3; }
+.analytics-page .analytics-donut-fill { stroke: #168265; }
+.analytics-page .analytics-donut strong {
+  position: absolute;
+  color: var(--ui-ink);
+  font-size: clamp(20px, 3vw, 30px);
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-page .analytics-resolution-legend,
+.analytics-page .analytics-detail-list { display: grid; gap: 10px; margin: 0; }
+.analytics-page .analytics-resolution-legend > div,
+.analytics-page .analytics-detail-list > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.analytics-page .analytics-resolution-legend dt,
+.analytics-page .analytics-detail-list dt {
+  color: var(--ui-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.analytics-page .analytics-resolution-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 3px;
+  border-radius: 50%;
+  background: #168265;
+}
+
+.analytics-page .analytics-resolution-legend > :last-child i { background: #aab5c8; }
+.analytics-page .analytics-resolution-legend dd,
+.analytics-page .analytics-detail-list dd {
+  margin: 0;
+  color: var(--ui-ink);
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.analytics-page .analytics-detail-list small {
+  display: block;
+  color: var(--ui-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.analytics-page .analytics-category-list { display: grid; gap: 13px; margin: 0; padding: 0; list-style: none; }
+.analytics-page .analytics-category-label {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 5px;
+  color: var(--ui-ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.analytics-page .analytics-category-label > :last-child { color: var(--ui-muted); font-variant-numeric: tabular-nums; }
+.analytics-page .analytics-category-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--ui-accent);
+}
+
+.analytics-page .analytics-category-fill {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  transform-origin: left center;
+}
+
+@media (forced-colors: active) {
+  .analytics-page .analytics-category-track { background: Canvas; outline: 1px solid CanvasText; }
+  .analytics-page .analytics-category-fill { background: Highlight; forced-color-adjust: none; }
+}
+
+.analytics-page .analytics-response { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.analytics-page .analytics-response > div { flex: 1 1 180px; }
+.analytics-page .analytics-response > strong { color: var(--ui-ink); font-size: 20px; }
+
+@media (max-width: 900px) {
+  .analytics-page .analytics-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 480px) {
+  .crm-shell .enterprise-dashboard.analytics-page .trend-panel { --trend-plot-height: 122px; }
+  .analytics-page .analytics-resolution-body { grid-template-columns: minmax(80px, 110px) minmax(0, 1fr); gap: 12px; }
+  .analytics-page .analytics-detail-list > div { flex-wrap: wrap; }
+}

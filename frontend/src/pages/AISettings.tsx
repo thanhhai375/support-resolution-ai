@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router-dom'
-import { AlertCircle, Bot, CheckCircle2, Gauge, Info, LockKeyhole, RotateCcw, Save, ShieldCheck, Sparkles, Tags } from 'lucide-react'
+import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, Bot, CheckCircle2, Gauge, Info, LockKeyhole, RotateCcw, Save, ShieldCheck, Sparkles, Tags } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
+import StatCard from '../components/StatCard'
+import WorkspaceState from '../components/WorkspaceState'
 import { isCopilotDemo } from '../services/copilotService'
 
 interface AIConfig {
@@ -65,14 +67,19 @@ function loadConfig(): AIConfig {
 
 export default function AISettings() {
   const { token } = useAuth()
-  return isCopilotDemo(token) ? <DemoAISettings /> : <ServerAISettings token={token} />
+  return isCopilotDemo(token) ? <DemoAISettings /> : <ServerAISettings key={token} token={token} />
 }
 
-type ServerPolicy = { model_version: string; max_input_tokens: number; max_output_tokens: number }
+type ServerPolicy = { model_version?: string; max_input_tokens?: number; max_output_tokens?: number }
+
+function formatTokenLimit(limit: number | undefined) {
+  return typeof limit === 'number' && Number.isFinite(limit) ? limit.toLocaleString('vi-VN') : '—'
+}
 
 function ServerAISettings({ token }: { token: string | null }) {
   const [policy, setPolicy] = useState<ServerPolicy | null>(null)
   const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     if (!token) return
     const controller = new AbortController()
@@ -83,25 +90,84 @@ function ServerAISettings({ token }: { token: string | null }) {
     }).then(async response => {
       if (!response.ok) throw new Error(`Không thể tải cấu hình (HTTP ${response.status}).`)
       const value: ServerPolicy = await response.json()
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error('Phản hồi cấu hình từ máy chủ không hợp lệ.')
+      }
       if (!controller.signal.aborted) setPolicy(value)
     }).catch((cause: unknown) => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không thể tải cấu hình.')
     })
     return () => controller.abort()
-  }, [token])
+  }, [token, attempt])
 
-  return <>
-    <div className="page-title-row"><h1>AI Settings</h1></div>
-    <section className="panel ai-config-panel">
-      <h2>Cấu hình Copilot đang áp dụng</h2>
-      {error && <p role="alert">{error}</p>}
-      {policy ? <dl>
-        <dt>Phiên bản model</dt><dd>{policy.model_version}</dd>
-        <dt>Giới hạn token đầu vào</dt><dd>{policy.max_input_tokens.toLocaleString('vi-VN')}</dd>
-        <dt>Giới hạn token đầu ra</dt><dd>{policy.max_output_tokens.toLocaleString('vi-VN')}</dd>
-      </dl> : !error && <p role="status">Đang tải cấu hình…</p>}
-    </section>
-  </>
+  const loading = Boolean(token) && !policy && !error
+  const loadError = token ? error : 'Vui lòng đăng nhập để xem cấu hình.'
+  const modelVersion = typeof policy?.model_version === 'string' ? policy.model_version.trim() : ''
+
+  return (
+    <div className="enterprise-page enterprise-settings">
+      <header className="page-title-row settings-overview">
+        <span className="enterprise-icon"><Sparkles size={25} aria-hidden="true" /></span>
+        <div>
+          <h1>Cài đặt AI</h1>
+          <p className="subtitle">Xem cấu hình Copilot trên máy chủ.</p>
+        </div>
+      </header>
+
+      <p className="enterprise-notice" role="note">
+        <LockKeyhole size={18} aria-hidden="true" />
+        Cấu hình chỉ đọc. Máy chủ chưa hỗ trợ cập nhật từ trang này.
+      </p>
+
+      {loading && <span className="sr-only" role="status">Đang tải cấu hình Copilot…</span>}
+      {loadError && (
+        <WorkspaceState status="error" title="Không tải được cấu hình Copilot" description={loadError} compact>
+          {token && <button type="button" className="secondary-button" onClick={() => {
+            setError('')
+            setAttempt(current => current + 1)
+          }}><RotateCcw size={16} aria-hidden="true" /> Thử lại</button>}
+        </WorkspaceState>
+      )}
+
+      <div className="stats-grid" style={{ marginBottom: 0, overflowWrap: 'anywhere' }}>
+        <StatCard label="Phiên bản model" value={modelVersion || '—'} loading={loading} helper="Mô hình Copilot đang áp dụng" icon={Bot} tone="purple" />
+        <StatCard label="Giới hạn token đầu vào" value={formatTokenLimit(policy?.max_input_tokens)} loading={loading} helper="Tối đa cho mỗi yêu cầu" icon={ArrowDownToLine} tone="blue" />
+        <StatCard label="Giới hạn token đầu ra" value={formatTokenLimit(policy?.max_output_tokens)} loading={loading} helper="Tối đa cho mỗi phản hồi" icon={ArrowUpFromLine} tone="green" />
+      </div>
+
+      <div className="enterprise-settings-grid">
+        <section className="panel enterprise-settings-card" aria-labelledby="server-ai-safety-title">
+          <div className="enterprise-settings-heading">
+            <span className="enterprise-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
+            <h2 id="server-ai-safety-title">Kiểm tra an toàn</h2>
+          </div>
+          <div className="enterprise-setting">
+            <h3>Trạng thái bộ kiểm tra an toàn</h3>
+            <p className="subtitle">Chưa có dữ liệu</p>
+          </div>
+          <div className="enterprise-setting">
+            <h3 className="enterprise-icon-title"><Tags size={17} aria-hidden="true" /> Từ khóa cảnh báo</h3>
+            <p className="subtitle">Chưa có dữ liệu</p>
+          </div>
+        </section>
+
+        <section className="panel enterprise-settings-card" aria-labelledby="server-ai-routing-title">
+          <div className="enterprise-settings-heading">
+            <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
+            <h2 id="server-ai-routing-title">Phân loại yêu cầu</h2>
+          </div>
+          <div className="enterprise-setting">
+            <h3>Mô hình phân loại</h3>
+            <p className="subtitle">Chưa có dữ liệu</p>
+          </div>
+          <div className="enterprise-setting">
+            <h3 className="enterprise-icon-title"><Gauge size={17} aria-hidden="true" /> Ngưỡng độ tin cậy</h3>
+            <p className="subtitle">Chưa có dữ liệu</p>
+          </div>
+        </section>
+      </div>
+    </div>
+  )
 }
 
 function DemoAISettings() {

@@ -1,9 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { createTicket as createTicketApi, deleteTicketApi, getTickets } from '../services/ticketService'
-import type { CreateTicketInput } from '../services/ticketService'
+import { useAuth } from '../auth/AuthProvider'
+import { isCopilotDemo } from '../services/copilotService'
+import { createTicket as createTicketApi, deleteTicketApi, getTicketOptions, getTickets } from '../services/ticketService'
+import type { CreateTicketInput, TicketOptions } from '../services/ticketService'
 import type { Ticket } from '../types/ticket'
-import { isHazardStatus, isResolvedStatus } from '../types/ticket'
+import { isHazardStatus, isResolvedStatus, UNKNOWN_TICKET_DEVICE } from '../types/ticket'
 
 function isTicket(value: unknown): value is Ticket {
   if (typeof value !== 'object' || value === null) return false
@@ -29,14 +31,53 @@ function isTicket(value: unknown): value is Ticket {
 
 
 function useTicketState() {
-  const dashboardCountPlayed = useRef(false)
-  const [tickets, setTickets] = useState<Ticket[]>([])
+  const { token } = useAuth()
+  const demo = isCopilotDemo(token)
+  const [ticketRecords, setTickets] = useState<Ticket[]>([])
   const [ticketsReady, setTicketsReady] = useState(false)
   const [loading, setLoading] = useState(true)
   const [ticketLoadFailed, setTicketLoadFailed] = useState(false)
   const [dataSource, setDataSource] = useState<'api' | 'mock'>('mock')
   const [errorMessage, setErrorMessage] = useState('')
   const [notice, setNotice] = useState('')
+  const [optionsAttempt, setOptionsAttempt] = useState(0)
+  const [optionsResult, setOptionsResult] = useState<{ token: string; options?: TicketOptions; error?: string } | null>(null)
+  const currentOptions = optionsResult?.token === token ? optionsResult : null
+  const ticketOptions = currentOptions?.options
+  const optionsError = currentOptions?.error
+  const shouldLoadOptions = Boolean(token) && (!demo || optionsAttempt > 0)
+  const optionsLoading = shouldLoadOptions && !currentOptions
+
+  useEffect(() => {
+    if (!token || !shouldLoadOptions) return
+    let active = true
+    getTicketOptions(token).then(options => {
+      if (active) setOptionsResult({ token, options })
+    }).catch(() => {
+      if (active) setOptionsResult({ token, error: 'Không tải được danh sách sản phẩm và danh mục.' })
+    })
+    return () => { active = false }
+  }, [token, shouldLoadOptions, optionsAttempt])
+
+  function reloadTicketOptions() {
+    setOptionsResult(null)
+    setOptionsAttempt(attempt => attempt + 1)
+  }
+
+  const tickets = useMemo(() => {
+    if (!ticketOptions?.products.length) return ticketRecords
+    const productNames = new Map(ticketOptions.products.map(product => [product.id, product.name]))
+    return ticketRecords.map(ticket => {
+      const device = ticket.productId ? productNames.get(ticket.productId) : undefined
+      return device && device !== ticket.device ? { ...ticket, device } : ticket
+    })
+  }, [ticketOptions, ticketRecords])
+
+  function getDeviceLabel(ticket: Ticket) {
+    if (ticket.device !== UNKNOWN_TICKET_DEVICE || !ticket.productId) return ticket.device
+    if (optionsLoading) return 'Đang tải tên thiết bị…'
+    return optionsError ? 'Chưa tải được tên thiết bị' : UNKNOWN_TICKET_DEVICE
+  }
 
   // Keep ticket state alive while navigating within the protected workspace.
   useEffect(() => {
@@ -56,7 +97,7 @@ function useTicketState() {
               const saved = localStorage.getItem('support-ai-demo-tickets-v3')
               if (saved) {
                 const parsed: unknown = JSON.parse(saved)
-                if (Array.isArray(parsed)) initialTickets = parsed.filter(isTicket).map(ticket => ({ ...ticket, device: ticket.device ?? 'Chưa xác định', safetyLabel: ticket.safetyLabel ?? false }))
+              if (Array.isArray(parsed)) initialTickets = parsed.filter(isTicket).map(ticket => ({ ...ticket, device: ticket.device ?? UNKNOWN_TICKET_DEVICE, safetyLabel: ticket.safetyLabel ?? false }))
               }
             } catch { /* Bỏ qua dữ liệu local bị lỗi định dạng */ }
           }
@@ -91,9 +132,9 @@ function useTicketState() {
 
   useEffect(() => {
     if (!ticketsReady || dataSource !== 'mock') return
-    try { localStorage.setItem('support-ai-demo-tickets-v3', JSON.stringify(tickets)) }
+    try { localStorage.setItem('support-ai-demo-tickets-v3', JSON.stringify(ticketRecords)) }
     catch { setNotice('Không thể lưu dữ liệu trên trình duyệt. Bộ nhớ có thể đã đầy.') }
-  }, [tickets, ticketsReady, dataSource])
+  }, [ticketRecords, ticketsReady, dataSource])
 
   async function createTicket(input: CreateTicketInput) {
   try {
@@ -127,7 +168,8 @@ function useTicketState() {
               ...item,
               ...detail,
               id: item.id,
-              device: detail.device === 'Chưa xác định'
+              productId: detail.productId ?? item.productId,
+              device: detail.device === UNKNOWN_TICKET_DEVICE && (!detail.productId || detail.productId === item.productId)
                 ? item.device
                 : detail.device,
               replies: item.replies,
@@ -155,10 +197,10 @@ function useTicketState() {
 
 
   const metrics = useMemo(() => {
-    const total = tickets.length
-    const pendingReview = tickets.filter(ticket => ticket.status === 'PENDING_REVIEW').length
-    const hazardEscalated = tickets.filter(ticket => isHazardStatus(ticket.status)).length
-    const resolved = tickets.filter(ticket => isResolvedStatus(ticket.status)).length
+    const total = ticketRecords.length
+    const pendingReview = ticketRecords.filter(ticket => ticket.status === 'PENDING_REVIEW').length
+    const hazardEscalated = ticketRecords.filter(ticket => isHazardStatus(ticket.status)).length
+    const resolved = ticketRecords.filter(ticket => isResolvedStatus(ticket.status)).length
 
     return {
       total,
@@ -166,15 +208,20 @@ function useTicketState() {
       hazardEscalated,
       resolved,
     }
-  }, [tickets])
+  }, [ticketRecords])
   return {
     tickets,
     loading,
     dataSource,
+    demo,
+    ticketOptions,
+    optionsLoading,
+    optionsError,
+    reloadTicketOptions,
+    getDeviceLabel,
     ticketLoadFailed,
     errorMessage,
     metrics,
-    dashboardCountPlayed,
     createTicket,
     updateTicket,
     deleteTicket,

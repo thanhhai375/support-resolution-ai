@@ -40,6 +40,8 @@ export interface TicketApiResponse {
   data?: unknown
 }
 
+export const UNKNOWN_TICKET_DEVICE = 'Chưa xác định'
+
 export function isResolvedStatus(status: TicketStatus): boolean {
   return status === 'RESOLVED'
     || status === 'AI_SOLVED'

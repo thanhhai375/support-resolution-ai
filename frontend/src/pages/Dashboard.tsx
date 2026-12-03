@@ -1,8 +1,9 @@
 import { ArrowRight, CalendarDays, CheckCircle2, Clock3, CornerUpRight, Database, Info, ShieldAlert, Sparkles, Ticket } from 'lucide-react'
-import { useLayoutEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import StatCard from '../components/StatCard'
+import CountUp from '../components/CountUp'
 import TicketTrend from '../components/TicketTrend'
 import TicketSourceNotice from '../components/TicketSourceNotice'
 import WorkspaceState from '../components/WorkspaceState'
@@ -16,46 +17,9 @@ export interface DashboardMetrics {
 }
 
 export default function Dashboard({ metrics, loading }: { metrics: DashboardMetrics; loading: boolean }) {
-  const { tickets, dataSource, ticketLoadFailed, dashboardCountPlayed } = useTickets()
+  const { tickets, dataSource, ticketLoadFailed } = useTickets()
   const unavailable = loading || ticketLoadFailed
-  const [countProgress, setCountProgress] = useState(1)
-  const animateCounts = !unavailable && dataSource === 'api' && metrics.total > 0
-
-  useLayoutEffect(() => {
-    if (!animateCounts || dashboardCountPlayed.current) {
-      setCountProgress(1)
-      return
-    }
-    const preference = matchMedia('(prefers-reduced-motion: reduce)')
-    if (preference.matches) {
-      dashboardCountPlayed.current = true
-      return
-    }
-
-    const started = performance.now()
-    let frame: number
-    setCountProgress(0)
-    function tick(now: number) {
-      dashboardCountPlayed.current = true
-      const elapsed = Math.min(1, (now - started) / 550)
-      setCountProgress(1 - (1 - elapsed) ** 3)
-      if (elapsed < 1) frame = requestAnimationFrame(tick)
-    }
-    function finish() {
-      dashboardCountPlayed.current = true
-      cancelAnimationFrame(frame)
-      setCountProgress(1)
-    }
-    frame = requestAnimationFrame(tick)
-    preference.addEventListener('change', finish)
-    return () => {
-      cancelAnimationFrame(frame)
-      preference.removeEventListener('change', finish)
-    }
-  }, [animateCounts, dashboardCountPlayed])
-
-  const counting = animateCounts && countProgress < 1
-  const count = (number: number) => Math.round(number * countProgress).toLocaleString('vi-VN')
+  const count = (number: number) => (progress: number) => Math.round(number * progress).toLocaleString('vi-VN')
   const value = (number: number) => unavailable ? '—' : number.toLocaleString('vi-VN')
   const getPercent = (count: number) =>
     metrics.total > 0 ? Math.round((count / metrics.total) * 100) : 0
@@ -75,7 +39,7 @@ export default function Dashboard({ metrics, loading }: { metrics: DashboardMetr
   ]
   const otherCount = Math.max(0, metrics.total - metrics.pendingReview - metrics.hazardEscalated - metrics.resolved)
 
-  return (
+  const content = (
     <div className="enterprise-page enterprise-dashboard" aria-busy={loading}>
       <header className="page-title-row dashboard-overview">
         <div>
@@ -94,10 +58,10 @@ export default function Dashboard({ metrics, loading }: { metrics: DashboardMetr
       )}
 
       <div className="stats-grid dashboard-stats">
-        <StatCard label="Tổng số ticket" value={value(metrics.total)} animatedValue={counting ? count(metrics.total) : undefined} loading={loading} helper="Tất cả yêu cầu đã ghi nhận" icon={Ticket} tone="blue" />
-        <StatCard label="Chờ duyệt" value={value(metrics.pendingReview)} animatedValue={counting ? count(metrics.pendingReview) : undefined} loading={loading} helper="Đang chờ nhân viên xác nhận" icon={Clock3} tone="orange" />
-        <StatCard label="Cảnh báo khẩn cấp" value={value(metrics.hazardEscalated)} animatedValue={counting ? count(metrics.hazardEscalated) : undefined} loading={loading} helper="Cần ưu tiên xử lý an toàn" icon={ShieldAlert} tone="red" />
-        <StatCard label="Đã giải quyết" value={value(metrics.resolved)} animatedValue={counting ? count(metrics.resolved) : undefined} loading={loading} helper="Đã hoàn tất xử lý" icon={CheckCircle2} tone="green" />
+        <StatCard label="Tổng số ticket" value={value(metrics.total)} count={count(metrics.total)} loading={loading} helper="Tất cả yêu cầu đã ghi nhận" icon={Ticket} tone="blue" />
+        <StatCard label="Chờ duyệt" value={value(metrics.pendingReview)} count={count(metrics.pendingReview)} loading={loading} helper="Đang chờ nhân viên xác nhận" icon={Clock3} tone="orange" />
+        <StatCard label="Cảnh báo khẩn cấp" value={value(metrics.hazardEscalated)} count={count(metrics.hazardEscalated)} loading={loading} helper="Cần ưu tiên xử lý an toàn" icon={ShieldAlert} tone="red" />
+        <StatCard label="Đã giải quyết" value={value(metrics.resolved)} count={count(metrics.resolved)} loading={loading} helper="Đã hoàn tất xử lý" icon={CheckCircle2} tone="green" />
       </div>
 
       <div className="dashboard-panels">
@@ -140,14 +104,16 @@ export default function Dashboard({ metrics, loading }: { metrics: DashboardMetr
           </span>
         </div>
         <div className="stats-grid rfp-kpi-grid">
-          <StatCard label="Ticket đã xử lý" value={value(metrics.resolved)} animatedValue={counting ? count(metrics.resolved) : undefined} loading={loading} helper="Ở trạng thái hoàn tất" icon={CheckCircle2} tone="blue" />
-          <StatCard label="Tỷ lệ hỗ trợ hữu ích" value="—" helper="Mục tiêu ≥ 80% · Chưa có đánh giá" icon={Sparkles} tone="purple" />
-          <StatCard label="Thời gian tiết kiệm" value={estimatedSavedTime} animatedValue={counting ? `${count(metrics.resolved * 3)}–${count(metrics.resolved * 4)} phút` : undefined} loading={loading} helper="Ước tính 3–4 phút mỗi ticket" icon={CalendarDays} tone="orange" />
-          <StatCard label="Tỷ lệ cảnh báo an toàn" value={safetyAlertRate} animatedValue={counting ? `${((safetyAlertCount / metrics.total) * 100 * countProgress).toFixed(1)}%` : undefined} loading={loading} helper={`${value(safetyAlertCount)}/${value(metrics.total)} ticket có cảnh báo`} icon={ShieldAlert} tone="red" />
-          <StatCard label="Tỷ lệ chuyển tuyến kỹ sư" value="—" helper="Chưa có dữ liệu thực tế" icon={CornerUpRight} tone="blue" />
+          <StatCard label="Ticket đã xử lý" value={value(metrics.resolved)} count={count(metrics.resolved)} loading={loading} helper="Ở trạng thái hoàn tất" icon={CheckCircle2} tone="blue" />
+          <StatCard label="Tỷ lệ hỗ trợ hữu ích" value="—" helper="Mục tiêu ≥ 80% · Chưa có dữ liệu đánh giá" icon={Sparkles} tone="purple" />
+          <StatCard label="Thời gian tiết kiệm" value={estimatedSavedTime} count={progress => `${count(metrics.resolved * 3)(progress)}–${count(metrics.resolved * 4)(progress)} phút`} loading={loading} helper="Ước tính 3–4 phút mỗi ticket" icon={CalendarDays} tone="orange" />
+          <StatCard label="Tỷ lệ cảnh báo an toàn" value={safetyAlertRate} count={progress => `${((safetyAlertCount / metrics.total) * 100 * progress).toFixed(1)}%`} loading={loading} helper={`${value(safetyAlertCount)}/${value(metrics.total)} ticket có cảnh báo`} icon={ShieldAlert} tone="red" />
+          <StatCard label="Tỷ lệ chuyển tuyến kỹ sư" value="—" helper="Chưa có dữ liệu chuyển tuyến thực tế" icon={CornerUpRight} tone="blue" />
         </div>
         <p className="rfp-kpi-note"><Info size={17} aria-hidden="true" /> Ước tính thời gian giả định mọi ticket hoàn tất đều có AI hỗ trợ. Hai chỉ số chưa có dữ liệu sẽ hiển thị dấu gạch ngang.</p>
       </section>
     </div>
   )
+
+  return <CountUp enabled={!unavailable && dataSource === 'api' && metrics.total > 0}>{content}</CountUp>
 }
