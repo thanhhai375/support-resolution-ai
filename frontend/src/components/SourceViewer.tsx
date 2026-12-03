@@ -51,7 +51,6 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
           {isOutdatedSource(excerpt) && (
             <p className="kb-source-warning">
               <strong>Tài liệu đã hết hiệu lực</strong>
-              {excerpt.supersessionRef && <span>Tài liệu thay thế: {excerpt.supersessionRef}</span>}
             </p>
           )}
           <div className="kb-tags">
@@ -62,6 +61,7 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
             <div><dt>Mã hiệu</dt><dd>{excerpt.documentCode ?? 'Chưa có thông tin'}</dd></div>
             <div><dt>Số trang</dt><dd>Trang {excerpt.page}</dd></div>
             <div><dt>Chương mục</dt><dd>{excerpt.section ?? 'Chưa có thông tin'}</dd></div>
+            {excerpt.supersessionRef && <div><dt>Tài liệu thay thế</dt><dd>{excerpt.supersessionRef}</dd></div>}
             {excerpt.revision && <div><dt>Phiên bản</dt><dd>{excerpt.revision}</dd></div>}
           </dl>
           <section ref={passage} tabIndex={focusExcerpt ? -1 : undefined} data-initial-focus={focusExcerpt || undefined} className="kb-source-page" aria-label="Đoạn trích nguồn">
