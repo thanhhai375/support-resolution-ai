@@ -231,6 +231,10 @@ def register_backend_components():
     from app.api.v1.deletion_ledger import router as deletion_ledger_router
     app.include_router(deletion_ledger_router)
 
+    # CRM-78: Admin Exit Export (OPS 08) & Dashboard KPIs (CRM-71)
+    from app.api.v1.admin import router as admin_router
+    app.include_router(admin_router)
+
     bearer = HTTPBearer(auto_error=False)
 
     @app.delete("/api/auth/revoke", status_code=204, tags=["auth"])
