@@ -17,6 +17,46 @@ async function mockTicketSession(page: Page, role: 'STAFF' | 'ENGINEER' | 'MANAG
   }))
 }
 
+test('KnowledgeBase renders citation metadata from the API without demo data', async ({ page }) => {
+  await mockTicketSession(page, 'STAFF')
+  await page.route('**/api/knowledge/passages?*', route => route.fulfill({
+    json: {
+      total: 1,
+      items: [{
+        id: 'passage-76',
+        product_code: 'MOTORS',
+        product_name: 'Motors',
+        passage_content: 'Đoạn trích từ kho tri thức.',
+        citation: {
+          document_title: 'Tài liệu kỹ thuật',
+          document_code: 'DOC-76',
+          section: '4.2 - Kiểm tra thiết bị',
+          page_number: 27,
+          version: 'REV 02',
+          status: null,
+          deep_link: null,
+          stable_ref: null,
+          supersession_ref: 'DOC-77',
+        },
+      }],
+    },
+  }))
+
+  const response = page.waitForResponse('**/api/knowledge/passages?*')
+  await page.goto('/knowledge-base?search=DOC-76&product=Motors')
+  const request = (await response).request()
+  const params = new URL(request.url()).searchParams
+  expect(Object.fromEntries(params)).toEqual({ page: '0', size: '12', q: 'DOC-76', product: 'Motors' })
+  expect(request.headers().authorization).toMatch(/^Bearer /)
+  await expect(page.getByRole('article')).toHaveCount(1)
+  await expect(page.getByText(/Bộ dữ liệu minh họa/)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Xem nguồn DOC-76' }).click()
+  const dialog = page.getByRole('dialog')
+  const metadata = dialog.locator('dd')
+  await expect(metadata).toHaveText(['DOC-76', 'Trang 27', '4.2 - Kiểm tra thiết bị', 'DOC-77', 'REV 02'])
+  await expect(dialog.getByText('Tài liệu đã hết hiệu lực')).toHaveCount(0)
+})
+
 test('TicketDetail opens the cited passage and routes to the original document', async ({ page }) => {
   await mockTicketSession(page, 'STAFF')
   const citation = {

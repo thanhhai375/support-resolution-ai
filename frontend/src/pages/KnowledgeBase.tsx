@@ -7,6 +7,51 @@ import { useAuth } from '../auth/AuthProvider'
 import { isCopilotDemo } from '../services/copilotService'
 import '../knowledge.css'
 const PAGE_SIZE = 12
+
+interface KnowledgePassageResponse {
+  total: number
+  items: {
+    id: string
+    product_code: string | null
+    product_name: string | null
+    passage_content: string
+    citation: {
+      document_title: string
+      document_code: string | null
+      section: string
+      page_number: number
+      version: string
+      status: string | null
+      deep_link: string | null
+      stable_ref: string | null
+      supersession_ref: string | null
+    }
+  }[]
+}
+
+function toExcerpt(passage: KnowledgePassageResponse['items'][number]): KnowledgeExcerpt {
+  const { id, product_code, product_name, passage_content, citation } = passage
+  const code = product_code?.toLowerCase()
+  const name = product_name?.toLowerCase()
+  const productLine = code === 'motors' || name?.includes('motor') ? 'Motors'
+    : code === 'drives' || name?.includes('drive') ? 'Drives' : 'Chưa xác định'
+  return {
+    id,
+    productLine,
+    title: citation.section || citation.document_title,
+    document: citation.document_title,
+    documentCode: citation.document_code ?? undefined,
+    section: citation.section,
+    page: citation.page_number,
+    revision: citation.version,
+    content: passage_content,
+    status: citation.status ?? undefined,
+    deepLink: citation.deep_link ?? undefined,
+    stableRef: citation.stable_ref ?? undefined,
+    supersessionRef: citation.supersession_ref ?? undefined,
+  }
+}
+
 export default function KnowledgeBase() {
   const { token } = useAuth()
   const demo = isCopilotDemo(token)
@@ -36,30 +81,18 @@ export default function KnowledgeBase() {
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
     }).then(async response => {
       if (!response.ok) throw new Error(`Không thể tải kho tri thức (HTTP ${response.status}).`)
-      const data = await response.json() as {
-        total: number
-        items: { id: string; product_code: string; passage_content: string; citation: {
-          document_title: string; document_code?: string; page_number: number; section?: string; version?: string;
-          status?: string; deep_link?: string; stable_ref?: string; supersession_ref?: string
-        } }[]
-      }
-      const items: KnowledgeExcerpt[] = data.items.map(({ id, citation, product_code, passage_content }) => ({
-        id, title: citation.section ?? citation.document_title, section: citation.section,
-        document: citation.document_title, documentCode: citation.document_code, page: citation.page_number,
-        revision: citation.version, content: passage_content, deepLink: citation.deep_link,
-        status: citation.status, stableRef: citation.stable_ref, supersessionRef: citation.supersession_ref,
-        productLine: product_code === 'MOTORS' ? 'Motors' : product_code === 'DRIVES' ? 'Drives' : 'Chưa xác định',
-      }))
-      if (!controller.signal.aborted) setRemote({ items, total: data.total })
+      const data = await response.json() as KnowledgePassageResponse
+      if (!controller.signal.aborted) setRemote({ items: data.items.map(toExcerpt), total: data.total })
     }).catch((cause: unknown) => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không thể tải kho tri thức.')
     })
     return () => controller.abort()
   }, [demo, token, page, query, product])
   const results = useMemo(() => {
+    if (!demo) return []
     const terms = normalizeSearch(query).trim().split(/\s+/).filter(Boolean)
     return knowledgeExcerpts.filter(item => (product === 'all' || item.productLine === product) && terms.every(term => normalizeSearch(`${item.id} ${item.title} ${item.document} ${item.content}`).includes(term)))
-  }, [query, product])
+  }, [demo, query, product])
   const total = demo ? results.length : remote?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const currentPage = Math.min(page, pages)
@@ -83,7 +116,7 @@ export default function KnowledgeBase() {
     {error && <p role="alert">{error}</p>}
     <p role="status" className="subtitle">{!demo && !remote && !error ? 'Đang tải kho tri thức…' : `${total} đoạn trích · ${total ? `${start + 1}–${Math.min(start + PAGE_SIZE, total)}` : '0'} / ${total}`}</p>
     {visibleItems.length ? <div className="kb-grid">{visibleItems.map(item => <article className="panel kb-card" key={item.id}>
-      <div className="kb-tags"><span>{item.productLine}</span><span>{demo ? 'Đã phê duyệt · mẫu' : 'Đã phê duyệt'}</span></div><small>{item.documentCode ?? item.id} · {item.revision}</small><h2>{item.title}</h2><p>{item.content}</p><div className="subtitle">{item.document} · Trang {item.page}</div><button className="secondary-button" onClick={() => setSelected(item)}>Xem nguồn {item.documentCode ?? item.id}</button>
+      <div className="kb-tags"><span>{item.productLine}</span><span>{demo ? 'Đã phê duyệt · mẫu' : 'Đã phê duyệt'}</span></div><small>{item.documentCode ?? item.id} · {item.revision}</small><h2>{item.title}</h2><p>{item.content}</p><div className="subtitle">{item.document} · Trang {item.page}</div><button className="secondary-button" onClick={() => setSelected(item)}>Xem nguồn {demo ? item.id : item.documentCode ?? item.id}</button>
     </article>)}</div> : (demo || remote?.total === 0) && <section className="panel kb-empty"><h2>Không tìm thấy đoạn trích</h2><p>Thử từ khóa khác hoặc xóa bộ lọc sản phẩm.</p></section>}
     {total > 0 && <nav className="kb-pagination" aria-label="Phân trang tri thức"><button className="secondary-button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>Trang trước</button><span>Trang {currentPage} / {pages}</span><button className="secondary-button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}>Trang sau</button></nav>}
     <SourceViewer excerpt={selected} onClose={() => setSelected(null)} illustrative={demo} />
