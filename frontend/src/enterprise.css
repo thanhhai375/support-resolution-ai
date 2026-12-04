@@ -229,7 +229,7 @@
   font-size: 12px;
 }
 .rfp-kpi-note svg { color: var(--primary); flex-shrink: 0; margin-top: 1px; }
-.crm-shell .trend-panel { min-height: 0; }
+.crm-shell .trend-panel { min-height: 0; --trend-plot-height: 146px; }
 .crm-shell .trend-panel .trend-total { margin: 16px 0 6px; padding: 0; background: none; color: var(--ui-muted); font-size: 12px; font-weight: 500; }
 .trend-total strong { color: var(--ui-ink); font-size: 23px; font-variant-numeric: tabular-nums; }
 .ticket-trend-chart { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); padding-top: 22px; }
@@ -553,8 +553,8 @@
 .enterprise-switch strong { font-size: 13px; }
 .enterprise-switch small { color: var(--ui-muted); font-size: 12px; margin-top: 4px; }
 .enterprise-switch input { position: absolute; right: 0; width: 42px; height: 24px; margin: 0; opacity: 0; cursor: inherit; }
-.enterprise-switch-track { pointer-events: none; width: 42px; height: 24px; padding: 3px; border-radius: 20px; background: #79869e; transition: background-color .16s; }
-.enterprise-switch-track::before { content: ''; display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .16s; }
+.enterprise-switch-track { pointer-events: none; width: 42px; height: 24px; padding: 3px; border-radius: 20px; background: #79869e; }
+.enterprise-switch-track::before { content: ''; display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff; }
 .enterprise-switch input:checked + .enterprise-switch-track { background: var(--primary); }
 .enterprise-switch input:checked + .enterprise-switch-track::before { transform: translateX(18px); }
 .enterprise-switch input:focus-visible + .enterprise-switch-track { outline: 2px solid var(--primary); outline-offset: 3px; }
@@ -723,7 +723,6 @@
   color: var(--ui-ink);
 }
 .crm-shell .main-content:has(.enterprise-dashboard) > .page-content { padding: 22px 32px 24px; }
-.enterprise-dashboard { --motion-ease: cubic-bezier(.2, .7, .3, 1); }
 .enterprise-dashboard .page-title-row { margin-bottom: 18px; }
 .enterprise-dashboard h1 { font-size: clamp(24px, 2.6vw, 34px); letter-spacing: -.038em; text-wrap: wrap; }
 .enterprise-dashboard h2 { font-size: 16px; }
@@ -791,7 +790,6 @@
 .crm-shell .trend-panel .trend-total { margin: 12px 0 10px; }
 .trend-total strong { margin-right: 4px; font-size: 26px; }
 .ticket-trend-figure {
-  --trend-plot-height: 146px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
@@ -835,7 +833,7 @@
 
 .crm-shell .enterprise-dashboard .trend-total { margin: 11px 0; }
 .enterprise-dashboard .trend-total strong { margin-right: 0; font-size: 23px; }
-.enterprise-dashboard .ticket-trend-figure { --trend-plot-height: 120px; }
+.crm-shell .enterprise-dashboard .trend-panel { --trend-plot-height: 120px; }
 .enterprise-dashboard .ticket-trend-axis { display: flex; flex-direction: column; justify-content: space-between; }
 .enterprise-dashboard .ticket-trend-axis span { position: static; transform: translateY(-.5em); }
 .enterprise-dashboard .ticket-trend-plot {
@@ -1014,8 +1012,9 @@
   .enterprise-dashboard .rfp-kpi-grid .stat-card { min-height: 0; padding: 10px 12px; }
   .enterprise-dashboard .rfp-kpi-grid .stat-value-row { min-height: 30px; }
   .enterprise-dashboard .dashboard-stats .stat-card { padding: 10px; }
-  .ticket-trend-figure { gap: 5px; --trend-plot-height: 122px; }
-  .enterprise-dashboard .ticket-trend-figure { --trend-plot-height: 105px; }
+  .ticket-trend-figure { gap: 5px; }
+  .crm-shell .trend-panel { --trend-plot-height: 122px; }
+  .crm-shell .enterprise-dashboard .trend-panel { --trend-plot-height: 105px; }
   .trend-empty { min-height: 122px; }
   .enterprise-table-card td { font-size: 13px; }
   .enterprise-table-card :is(th, td) { padding-inline: 12px; }

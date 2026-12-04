@@ -1,168 +1,207 @@
-
+import { useEffect, useState } from 'react'
+import { ChartNoAxesCombined, CheckCircle2, Clock3, ListFilter, ShieldAlert, Sparkles, Ticket } from 'lucide-react'
+import { useAuth } from '../auth/AuthProvider'
 import StatCard from '../components/StatCard'
+import CountUp from '../components/CountUp'
+import TicketSourceNotice from '../components/TicketSourceNotice'
 import TicketTrend from '../components/TicketTrend'
+import WorkspaceState from '../components/WorkspaceState'
 import { useTickets } from '../context/TicketsProvider'
+import { getTicketOptions } from '../services/ticketService'
+import './analytics.css'
 
-export default function Analytics() {
-  const { metrics, tickets, loading } = useTickets()
+const formatCount = (count: number) => count.toLocaleString('vi-VN')
 
-  const categories = [
-    { label: 'Tài khoản', match: /tài khoản|đăng nhập|mật khẩu/i },
-    { label: 'Thanh toán', match: /thanh toán|đơn hàng/i },
-    { label: 'Kỹ thuật', match: /lỗi|email/i },
-  ]
+type CategoryCount = { id: string; name: string; count: number }
+type CategoryReport = { categories: CategoryCount[] } | { error: true }
 
-  const counts = categories.map((category) => ({
-    label: category.label,
-    count: tickets.filter((ticket) =>
-      category.match.test(ticket.title)
-    ).length,
-  }))
+function CategoryRanking({ token, total }: { token: string; total: number }) {
+  const [report, setReport] = useState<CategoryReport | null>(null)
 
-  const responseTimes = tickets
-    .map((ticket) => ticket.responseTimeMinutes)
-    .filter(
-      (value): value is number =>
-        value !== null && Number.isFinite(value)
-    )
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
-  const averageResponse = responseTimes.length
-    ? Math.round(
-        responseTimes.reduce((sum, value) => sum + value, 0) /
-          responseTimes.length
-      )
-    : 0
+    async function loadCategories() {
+      try {
+        const { categories } = await getTicketOptions()
+        if (signal.aborted) return
 
-  const aiSolved = tickets.filter(
-    (ticket) => ticket.status === 'AI_SOLVED'
-  ).length
+        const counts = await Promise.all(categories.map(async category => {
+          const search = new URLSearchParams({ category_id: category.id, page: '0', size: '1' })
+          const response = await fetch(`${base}/api/tickets?${search}`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+          })
+          if (!response.ok) throw new Error('Không tải được số lượng ticket theo danh mục.')
+          const payload = await response.json()
+          if (!Number.isSafeInteger(payload?.total) || payload.total < 0) {
+            throw new Error('Số lượng ticket theo danh mục không hợp lệ.')
+          }
+          return { ...category, count: payload.total as number }
+        }))
 
-  const resolutionRate = metrics.total
-    ? Math.round((metrics.resolved / metrics.total) * 100)
-    : 0
+        if (signal.aborted) return
+        setReport({
+          categories: counts.filter(category => category.count > 0)
+            .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'vi'))
+            .slice(0, 5),
+        })
+      } catch {
+        if (signal.aborted) return
+        controller.abort()
+        setReport({ error: true })
+      }
+    }
 
-  const displayValue = (value: string) =>
-    loading ? '—' : value
+    void loadCategories()
+    return () => controller.abort()
+  }, [token])
+
+  if (!report) return <WorkspaceState status="loading" title="Đang tải danh mục…" compact />
+  if ('error' in report) return <WorkspaceState status="error" title="Không tải được dữ liệu danh mục" compact />
+  if (report.categories.length === 0) {
+    return <WorkspaceState title="Chưa có ticket theo danh mục" compact />
+  }
 
   return (
-    <>
-      <div className="page-title-row">
+    <ol className="analytics-category-list">
+      {report.categories.map(category => (
+        <li key={category.id}>
+          <div className="analytics-category-label">
+            <span>{category.name}</span>
+            <span><strong>{formatCount(category.count)}</strong> ticket · {Math.round(category.count / total * 100)}%</span>
+          </div>
+          <progress className="sr-only" max={total} value={category.count} aria-label={category.name} />
+          <div className="analytics-category-track" aria-hidden="true">
+            <span className="analytics-category-fill" style={{ width: `${Math.min(100, category.count / total * 100)}%` }} />
+          </div>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function ResolutionChart({ resolved, total, available }: { resolved: number; total: number; available: boolean }) {
+  const percent = total ? Math.round(resolved / total * 100) : 0
+  const hasRate = available && total > 0
+  const unresolved = total - resolved
+
+  return (
+    <section className="panel analytics-resolution" aria-labelledby="analytics-resolution-title">
+      <div className="enterprise-section-heading">
         <div>
-          <h1>Phân tích hiệu suất hỗ trợ</h1>
-          <p className="subtitle">
-            Đo lường chất lượng xử lý ticket và mức độ hỗ trợ của AI.
-          </p>
+          <h2 id="analytics-resolution-title">Tỷ lệ ticket đã giải quyết</h2>
+          <p className="subtitle">Tính trên tổng số ticket đã ghi nhận</p>
         </div>
-        <span className="date-filter">Dữ liệu hiện tại</span>
+        <span className="enterprise-icon is-success"><CheckCircle2 size={22} aria-hidden="true" /></span>
       </div>
-
-      <div className="stats-grid dashboard-stats">
-        <StatCard
-          label="Tổng ticket"
-          value={displayValue(metrics.total.toLocaleString('vi-VN'))}
-          helper="Tất cả yêu cầu đã ghi nhận"
-          icon=""
-          tone="blue"
-        />
-
-        <StatCard
-          label="Ticket chờ duyệt"
-          value={displayValue(String(metrics.pendingReview))}
-          helper="Đang chờ nhân viên xác nhận"
-          icon=""
-          tone="orange"
-        />
-
-        <StatCard
-          label="Ticket khẩn cấp"
-          value={displayValue(String(metrics.hazardEscalated))}
-          helper="Ticket được chuyển cấp cảnh báo"
-          icon=""
-          tone="purple"
-        />
-
-        <StatCard
-          label="Ticket đã giải quyết"
-          value={displayValue(String(metrics.resolved))}
-          helper="Đã hoàn tất xử lý"
-          icon=""
-          tone="green"
-        />
+      <div className="analytics-resolution-body">
+        <div className="analytics-donut">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle className="analytics-donut-track" cx="60" cy="60" r="50" />
+            {hasRate && percent > 0 && (
+              <circle className="analytics-donut-fill" cx="60" cy="60" r="50" pathLength="100"
+                strokeDasharray={`${percent} ${100 - percent}`} transform="rotate(-90 60 60)" />
+            )}
+          </svg>
+          <strong>{hasRate ? `${percent}%` : '—'}</strong>
+        </div>
+        <dl className="analytics-resolution-legend">
+          <div><dt><i aria-hidden="true" /> Đã giải quyết</dt><dd>{available ? formatCount(resolved) : '—'}</dd></div>
+          <div><dt><i aria-hidden="true" /> Chưa giải quyết</dt><dd>{available ? formatCount(unresolved) : '—'}</dd></div>
+        </dl>
       </div>
+      {available && !hasRate && <p className="subtitle">Chưa có ticket để tính tỷ lệ.</p>}
+    </section>
+  )
+}
 
-      <div className="analytics-panels">
-        <TicketTrend title="Số lượng ticket theo ngày" />
+export default function Analytics() {
+  const { token } = useAuth()
+  const { metrics, tickets, loading, dataSource, ticketLoadFailed } = useTickets()
+  const unavailable = loading || ticketLoadFailed
+  const displayValue = (value: number) => unavailable ? '—' : formatCount(value)
+  const count = (value: number) => (progress: number) => formatCount(Math.round(value * progress))
+  const responseTimes = tickets
+    .map(ticket => ticket.responseTimeMinutes)
+    .filter((value): value is number => value !== null && Number.isFinite(value))
+  const averageResponse = responseTimes.length
+    ? Math.round(responseTimes.reduce((sum, value) => sum + value, 0) / responseTimes.length)
+    : null
+  const aiSolved = tickets.filter(ticket => ticket.status === 'AI_SOLVED').length
 
-        <section className="panel ai-performance">
-          <h2>Hiệu quả hỗ trợ AI</h2>
-          <p>Tỷ lệ ticket đã giải quyết</p>
+  return (
+    <div className="enterprise-page enterprise-dashboard analytics-page" aria-busy={loading}>
+      <header className="page-title-row analytics-overview">
+        <span className="enterprise-icon"><ChartNoAxesCombined size={25} aria-hidden="true" /></span>
+        <div>
+          <h1>Báo cáo &amp; Thống kê</h1>
+          <p className="subtitle">Theo dõi ticket tiếp nhận, tiến độ giải quyết và kết quả hỗ trợ của AI.</p>
+        </div>
+      </header>
 
-          <strong>{loading ? '—' : `${resolutionRate}%`}</strong>
+      <TicketSourceNotice />
+      {ticketLoadFailed && <WorkspaceState status="error" title="Không tải được dữ liệu ticket" description="Tải lại trang để thử kết nối lại." compact />}
 
-          <progress
-            max={100}
-            value={loading ? 0 : resolutionRate}
-            aria-label="Tỷ lệ ticket đã giải quyết"
-          />
+      <CountUp enabled={!unavailable && dataSource === 'api' && metrics.total > 0}>
+        <div className="stats-grid dashboard-stats">
+          <StatCard label="Tổng số ticket" value={displayValue(metrics.total)} count={count(metrics.total)} loading={loading} helper="Tất cả yêu cầu đã ghi nhận" icon={Ticket} tone="blue" />
+          <StatCard label="Chờ duyệt" value={displayValue(metrics.pendingReview)} count={count(metrics.pendingReview)} loading={loading} helper="Đang chờ nhân viên xác nhận" icon={Clock3} tone="orange" />
+          <StatCard label="Cảnh báo khẩn cấp" value={displayValue(metrics.safetyAlerts)} count={count(metrics.safetyAlerts)} loading={loading} helper="Cần ưu tiên xử lý an toàn" icon={ShieldAlert} tone="red" />
+          <StatCard label="Đã giải quyết" value={displayValue(metrics.resolved)} count={count(metrics.resolved)} loading={loading} helper="Đã hoàn tất xử lý" icon={CheckCircle2} tone="green" />
+        </div>
+      </CountUp>
 
-          <p>Ticket được AI giải quyết</p>
-          <b>{loading ? '—' : `${aiSolved} / ${metrics.total}`}</b>
+      <div className="analytics-grid">
+        <TicketTrend title="Số lượng ticket theo ngày" loading={loading} unavailable={ticketLoadFailed} />
+        <ResolutionChart total={metrics.total} resolved={metrics.resolved} available={!unavailable} />
 
-          <p>Thời gian phản hồi trung bình</p>
-          <b>
-            {loading
-              ? '—'
-              : responseTimes.length
-                ? `${averageResponse} phút`
-                : 'Chưa có dữ liệu'}
-          </b>
-        </section>
-      </div>
-
-      <div className="analytics-bottom">
-        <section className="panel category-panel">
-          <h2>Top danh mục yêu cầu</h2>
-
-          {counts.map((category) => (
-            <div className="category-row" key={category.label}>
-              <span>{category.label}</span>
-
-              <progress
-                max={Math.max(1, metrics.total)}
-                value={category.count}
-                aria-label={category.label}
-              />
-
-              <b>
-                {metrics.total
-                  ? Math.round(
-                      (category.count / metrics.total) * 100
-                    )
-                  : 0}
-                %
-              </b>
+        <section className="panel analytics-categories" aria-labelledby="analytics-categories-title">
+          <div className="enterprise-section-heading">
+            <div>
+              <h2 id="analytics-categories-title">Top danh mục yêu cầu</h2>
+              <p className="subtitle">Xếp theo số ticket trong từng danh mục</p>
             </div>
-          ))}
-
-          <small>
-            Nhóm theo từ khóa tiêu đề, có thể trùng danh mục.
-          </small>
+            <span className="enterprise-icon"><ListFilter size={22} aria-hidden="true" /></span>
+          </div>
+          {loading ? <WorkspaceState status="loading" title="Đang tải dữ liệu ticket…" compact />
+            : !ticketLoadFailed && dataSource === 'api' && token && metrics.total > 0
+              ? <CategoryRanking key={`${token}:${metrics.total}`} token={token} total={metrics.total} />
+              : <WorkspaceState title="Chưa có dữ liệu danh mục" compact />}
         </section>
 
-        <section className="insight-panel metric-definitions">
-          <h2>Định nghĩa chỉ số</h2>
-
-          <p>
-            • Tổng ticket: tổng số yêu cầu đã ghi nhận.
-            <br />
-            • Ticket chờ duyệt: trạng thái Pending Review.
-            <br />
-            • Ticket khẩn cấp: trạng thái Hazard Escalated hoặc Escalated.
-            <br />
-            • Ticket đã giải quyết: trạng thái Resolved hoặc AI Solved.
-          </p>
+        <section className="panel analytics-assistance" aria-labelledby="analytics-assistance-title">
+          <div className="enterprise-section-heading">
+            <h2 id="analytics-assistance-title">Hiệu quả hỗ trợ AI</h2>
+            <span className="enterprise-icon"><Sparkles size={22} aria-hidden="true" /></span>
+          </div>
+          <dl className="analytics-detail-list">
+            <div>
+              <dt>Tỷ lệ hỗ trợ hữu ích</dt>
+              <dd><strong>—</strong><small>Chưa có dữ liệu đánh giá</small></dd>
+            </div>
+            <div>
+              <dt>Ticket ở trạng thái AI Solved</dt>
+              <dd>{!unavailable && dataSource === 'api' && aiSolved > 0
+                ? <strong>{formatCount(aiSolved)} / {formatCount(metrics.total)}</strong>
+                : <><strong>—</strong><small>{loading ? 'Đang tải' : 'Chưa có dữ liệu'}</small></>}</dd>
+            </div>
+          </dl>
         </section>
       </div>
-    </>
+
+      <section className="panel analytics-response" aria-labelledby="analytics-response-title">
+        <span className="enterprise-icon"><Clock3 size={20} aria-hidden="true" /></span>
+        <div>
+          <h2 id="analytics-response-title">Thời gian phản hồi trung bình</h2>
+          <p className="subtitle">{!unavailable && averageResponse !== null
+            ? 'Tính trên các ticket có thời gian phản hồi'
+            : loading ? 'Đang tải dữ liệu ticket' : 'Chưa có dữ liệu thời gian phản hồi'}</p>
+        </div>
+        <strong>{!unavailable && averageResponse !== null ? `${formatCount(averageResponse)} phút` : '—'}</strong>
+      </section>
+    </div>
   )
 }

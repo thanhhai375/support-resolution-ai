@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
+import { motionTime } from './motionTime'
 
 interface WorkspaceDialogProps {
   open: boolean
@@ -7,10 +8,11 @@ interface WorkspaceDialogProps {
   variant?: 'workspace' | 'source'
   className?: string
   onClose: () => void
+  fallbackFocus?: RefObject<HTMLElement>
   children: ReactNode
 }
 
-export default function WorkspaceDialog({ open, labelledBy, variant = 'workspace', className = '', onClose, children }: WorkspaceDialogProps) {
+export default function WorkspaceDialog({ open, labelledBy, variant = 'workspace', className = '', onClose, fallbackFocus, children }: WorkspaceDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const lastContent = useRef<ReactNode>(null)
   const [retainContent, setRetainContent] = useState(open)
@@ -41,13 +43,15 @@ export default function WorkspaceDialog({ open, labelledBy, variant = 'workspace
       }
       document.body.style.overflow = previousOverflow
       previousFocus?.focus({ preventScroll: true })
+      if (document.activeElement !== previousFocus) fallbackFocus?.current?.focus({ preventScroll: true })
       element?.setAttribute('aria-hidden', 'true')
     }
-  }, [open])
+  }, [open, fallbackFocus])
 
   useEffect(() => {
     if (open || !retainContent) return
-    const delay = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 200
+    const duration = dialog.current ? motionTime(getComputedStyle(dialog.current).transitionDuration) : 0
+    const delay = duration ? duration + 20 : 0
     const timer = window.setTimeout(() => {
       lastContent.current = null
       setRetainContent(false)

@@ -1,4 +1,5 @@
 import type { Ticket, TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
+import { UNKNOWN_TICKET_DEVICE } from '../types/ticket'
 import { getStoredToken } from '../auth/token'
 import { isCopilotDemo } from './copilotService'
 
@@ -56,6 +57,9 @@ function normalizePriority(value: unknown): TicketPriority {
 function normalizeTicket(raw: unknown, index: number): Ticket {
   if (!isRecord(raw)) throw new Error(`Ticket tại vị trí ${index} không hợp lệ`)
   const responseTime = raw.responseTimeMinutes
+  const safetyLabel = raw.is_hazard_escalated ?? raw.safetyLabel ?? raw.safety_label
+  const device = [raw.product_name, raw.productName, raw.device, raw.equipment]
+    .find((value): value is string => typeof value === 'string' && Boolean(value.trim()))
   return {
     id: String(raw.ticket_number ?? raw.id ?? raw.ticketId ?? raw.caseId ?? `TK-${index + 1}`),
     backendId: typeof raw.id === 'string' ? raw.id : undefined,
@@ -79,12 +83,9 @@ function normalizeTicket(raw: unknown, index: number): Ticket {
   ?? new Date().toISOString()
 ),
     responseTimeMinutes: typeof responseTime === 'number' && Number.isFinite(responseTime) && responseTime >= 0 ? responseTime : null,
-    device: String(raw.device ?? raw.equipment ?? raw.product_name ?? raw.productName ?? raw.category ?? 'Chưa xác định'),
+    device: device?.trim() ?? UNKNOWN_TICKET_DEVICE,
 
-      safetyLabel: raw.safetyLabel === true
-        || raw.safety_label === true
-        || raw.is_hazard_escalated === true
-        || raw.safetyLabel === 'true',
+      safetyLabel: safetyLabel === true || safetyLabel === 'true',
 
       serialNumber: String(raw.serial_number ?? raw.serialNumber ?? ''),
 
@@ -201,9 +202,20 @@ export interface TicketOptions {
   categories: TicketOption[]
 }
 
-export async function getTicketOptions(): Promise<TicketOptions> {
-  const token = getStoredToken()
+let ticketOptionsRequest: { token: string | null; result: Promise<TicketOptions> } | undefined
 
+export function getTicketOptions(token = getStoredToken()): Promise<TicketOptions> {
+  if (ticketOptionsRequest?.token === token) return ticketOptionsRequest.result
+
+  const result = fetchTicketOptions(token)
+  ticketOptionsRequest = { token, result }
+  void result.catch(() => {
+    if (ticketOptionsRequest?.result === result) ticketOptionsRequest = undefined
+  })
+  return result
+}
+
+async function fetchTicketOptions(token: string | null): Promise<TicketOptions> {
   const response = await fetch(`${API_BASE_URL}/api/tickets/options`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     signal: AbortSignal.timeout(15000),

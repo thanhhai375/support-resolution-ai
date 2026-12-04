@@ -1,4 +1,4 @@
-import { ArrowUpRight, BookOpen, Check, ClipboardList, Download, FileText, Info, ShieldAlert, Sparkles } from 'lucide-react'
+import { ArrowUpRight, BookOpen, Check, ClipboardList, Download, FileText, Info, LoaderCircle, ShieldAlert, Sparkles } from 'lucide-react'
 import { createDemoToken, DEMO_EMAIL, DEMO_PASSWORD } from '../auth/demo'
 import type { UserRole } from '../auth/token'
 import { useEffect, useRef, useState } from 'react'
@@ -25,6 +25,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
   const [data, setData] = useState<CopilotDraft | null>(null)
   const [draft, setDraft] = useState('')
   const [loading, setLoading] = useState(true)
+  const [generating, setGenerating] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -32,10 +33,11 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
   const [selected, setSelected] = useState<KnowledgeExcerpt | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const rejectButton = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const version = useRef(0)
   useEffect(() => {
     const request = ++version.current
-    setLoading(true); setBusy(false); setData(null); setError(''); setSelected(null); setReason('')
+    setLoading(true); setGenerating(false); setBusy(false); setData(null); setError(''); setSelected(null); setReason('')
     dialog.current?.close()
     getCopilot(ticket, token).then(value => {
       if (request === version.current) { setData(value); setDraft(value?.draft ?? '') }
@@ -47,14 +49,14 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
 
   async function generate() {
     const request = version.current
-    setLoading(true); setError('')
+    setLoading(true); setGenerating(true); setError('')
     try {
       const value = await getCopilot(ticket, token, true)
       if (request === version.current) { setData(value); setDraft(value?.draft ?? '') }
     } catch (cause) {
       if (request === version.current) setError(cause instanceof Error ? cause.message : 'Không thể tạo bản nháp.')
     } finally {
-      if (request === version.current) setLoading(false)
+      if (request === version.current) { setLoading(false); setGenerating(false) }
     }
   }
 
@@ -81,11 +83,11 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
     finally { setBusy(false) }
   }
   const dirty = data !== null && draft !== data.draft
-  return <section className="panel crm30-review" aria-labelledby="copilot-title" aria-busy={loading || busy}>
+  return <section className="panel crm30-review" aria-labelledby="copilot-title" aria-busy={(loading && !generating) || busy}>
     <div className="crm30-header">
       <div className="copilot-identity">
         <span className="enterprise-icon"><Sparkles size={19} aria-hidden="true" /></span>
-        <div><span>SongNhat Copilot</span><h2 id="copilot-title">Bản nháp Copilot AI</h2></div>
+        <div><span>SongNhat Copilot</span><h2 ref={heading} tabIndex={-1} id="copilot-title">Bản nháp Copilot AI</h2></div>
       </div>
       {data && <span role="status" className={`crm30-status crm30-status-${data.approval_status.toLowerCase()}`}>{data.status === 'HOLD' ? 'Tạm giữ xử lý' : data.approval_status === 'PENDING' ? (ticketFinal ? 'Ticket đã xử lý' : 'Chờ duyệt') : data.approval_status === 'APPROVED' ? 'Đã duyệt' : 'Đã từ chối'}</span>}
     </div>
@@ -100,8 +102,10 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
         <option value="MANAGER">MANAGER — chỉnh sửa và duyệt</option>
       </select>
     </label>}
-    {loading && <div className="detail-skeleton">
-      <p className="sr-only" role="status">Đang tải bản nháp…</p>
+    {loading && <div className={`detail-skeleton${generating ? ' copilot-generating' : ''}`}>
+      {generating
+        ? <p className="enterprise-inline subtitle" role="status"><LoaderCircle className="motion-busy-icon" size={16} aria-hidden="true" /> Đang tạo bản nháp…</p>
+        : <p className="sr-only" role="status">Đang tải bản nháp…</p>}
       <span className="motion-skeleton skeleton-short" aria-hidden="true" />
       <span className="motion-skeleton skeleton-content" aria-hidden="true" />
     </div>}
@@ -118,7 +122,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
       {data.status === 'HOLD' && <p role="alert" className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> {data.hold_reason || 'Cần kỹ thuật viên kiểm tra trước khi tiếp tục.'}</p>}
       {isCopilotDemo(token) && <p className="crm30-helper">Dữ liệu demo. Phê duyệt được giữ trong phiên chạy; xuất PDF mở hộp thoại in, chọn Lưu dưới dạng PDF.</p>}
       <label className="crm30-label" htmlFor="copilot-draft">Nội dung phản hồi khách hàng</label>
-      <textarea id="copilot-draft" className="crm30-editor" rows={8} value={draft} readOnly={!canReview || busy || ticketFinal || data.status === 'HOLD' || data.approval_status !== 'PENDING'} onChange={event => setDraft(event.target.value)} />
+      <textarea id="copilot-draft" className="crm30-editor motion-content-ready" rows={8} value={draft} readOnly={!canReview || busy || ticketFinal || data.status === 'HOLD' || data.approval_status !== 'PENDING'} onChange={event => setDraft(event.target.value)} />
       {dirty && <p className="crm30-helper">Có chỉnh sửa chưa lưu. Nội dung sẽ được gửi kèm khi phê duyệt hoặc từ chối.</p>}
       <section className="copilot-citations" aria-labelledby="copilot-evidence-title">
         <div className="enterprise-section-heading">
@@ -151,7 +155,10 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
       {data.approval_status === 'REJECTED' && <p className="crm30-reason"><strong>Lý do từ chối:</strong> {data.rejection_reason || 'Chưa có lý do.'}</p>}
       {canReview && !ticketFinal && data.status !== 'HOLD' && data.approval_status === 'PENDING' && <div className="crm30-actions">
         <button ref={rejectButton} className="crm30-neutral" disabled={busy || !draft.trim()} onClick={() => { setReason(''); setError(''); dialog.current?.removeAttribute('aria-hidden'); dialog.current?.showModal() }}>Từ chối</button>
-        <button className="crm30-approve" disabled={busy || !draft.trim()} onClick={() => void review('approve')}><Check size={16} aria-hidden="true" /> {busy ? 'Đang xử lý…' : 'Phê duyệt'}</button>
+        <button className="crm30-approve" disabled={busy || !draft.trim()} onClick={() => void review('approve')}>
+          {busy ? <LoaderCircle className="motion-busy-icon" size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}
+          {busy ? 'Đang xử lý…' : 'Phê duyệt'}
+        </button>
       </div>}
       {data.approval_status === 'APPROVED' && canExport && <button className="primary-button" disabled={busy} onClick={() => void exportPdf()}><Download size={16} aria-hidden="true" /> Xuất PDF</button>}
       {!canReview && <p className="enterprise-notice"><Info size={17} aria-hidden="true" /> Tài khoản của bạn có quyền xem. Kỹ sư và quản lý có quyền phê duyệt.</p>}
@@ -159,6 +166,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
     <dialog ref={dialog} className="copilot-reject-dialog" aria-labelledby="reject-title" onCancel={event => { if (busy) event.preventDefault() }} onClose={() => {
       if (dialog.current?.open) return
       rejectButton.current?.focus()
+      if (document.activeElement !== rejectButton.current) heading.current?.focus({ preventScroll: true })
       dialog.current?.setAttribute('aria-hidden', 'true')
     }}>
       <form onSubmit={event => { event.preventDefault(); void review('reject') }}>
@@ -167,7 +175,10 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
         <textarea id="copilot-reason" autoFocus required maxLength={2000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
         {error && <p role="alert">{error}</p>}
         <div className="crm30-actions"><button type="button" className="crm30-neutral" disabled={busy} onClick={() => dialog.current?.close()}>Hủy</button>
-          <button className="crm30-reject-confirm" disabled={busy || !reason.trim()}>{busy ? 'Đang xử lý…' : 'Xác nhận từ chối'}</button></div>
+          <button className="crm30-reject-confirm" disabled={busy || !reason.trim()}>
+            {busy && <LoaderCircle className="motion-busy-icon" size={16} aria-hidden="true" />}
+            {busy ? 'Đang xử lý…' : 'Xác nhận từ chối'}
+          </button></div>
       </form>
     </dialog>
     <SourceViewer excerpt={selected} onClose={() => setSelected(null)} illustrative={isCopilotDemo(token)} focusExcerpt />

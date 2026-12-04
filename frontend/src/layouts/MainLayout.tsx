@@ -5,6 +5,8 @@ import { useAuth } from '../auth/AuthProvider'
 import { readClaims } from '../auth/token'
 import { useTickets } from '../context/TicketsProvider'
 import WorkspaceDialog from '../components/WorkspaceDialog'
+import MotionPresence from '../components/MotionPresence'
+import { animateEntrance } from '../components/motionEntrance'
 import songNhatLogo from '../assets/songnhat-logo.png'
 
 
@@ -64,23 +66,22 @@ const navigationSections = [
   { label: 'Quản trị', items: navigation.slice(3) },
 ]
 
-function animateRouteEntrance(content: HTMLElement, isTicketDetail: boolean) {
-  if (content.querySelector('.enterprise-dashboard')) {
-    return [content.animate(
-      [{ opacity: .88, transform: 'translateY(5px)' }, { opacity: 1, transform: 'translateY(0)' }],
-      { duration: 200, easing: 'cubic-bezier(.2,.7,.3,1)' },
-    )]
-  }
-
-  const selector = isTicketDetail
-    ? '.ticket-breadcrumb, .ticket-detail-heading, .ticket-conversation'
-    : '.enterprise-page > :is(header, section, .workspace-state), :is(.dashboard-stats, .dashboard-panels, .user-stats-grid, .enterprise-settings-grid) > *'
-  const sections = Array.from(content.querySelectorAll(selector))
-  return (sections.length ? sections : Array.from(content.children)).map((section, index) => section.animate(
-    [{ opacity: .2, transform: 'translateY(18px)' }, { opacity: 1, transform: 'translateY(0)' }],
-    { duration: 320, delay: Math.min(index, 5) * 35, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' },
-  ))
-}
+const routeMotionGroups = [
+  '.enterprise-page > .page-title-row',
+  ':is(.dashboard-stats, .kb-stats, .user-stats-grid) > *',
+  '.enterprise-settings > .stats-grid > *',
+  '.enterprise-settings-grid > .panel',
+  ':is(.dashboard-panels, .analytics-grid) > section > .enterprise-section-heading',
+  '.rfp-kpi-section > .enterprise-section-heading',
+  '.rfp-kpi-grid > .stat-card',
+  '.analytics-response',
+  '.ticket-feed > :is(.enterprise-section-heading, .table-toolbar, .table-scroll)',
+  '.user-table-panel > :is(.enterprise-section-heading, .user-table-toolbar)',
+  '.kb-toolbar',
+  '.kb-results > .enterprise-section-heading',
+  '.ticket-breadcrumb',
+  '.enterprise-detail > .ticket-detail-heading.detail-skeleton',
+].join(', ')
 
 export default function MainLayout() {
   const { token, role, signOut } = useAuth()
@@ -99,9 +100,12 @@ export default function MainLayout() {
   const [showHelp, setShowHelp] = useState(false)
   const sidebarRef = useRef<HTMLElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const searchWrap = useRef<HTMLDivElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
   const headingRef = useRef<HTMLDivElement>(null)
   const previousPath = useRef(location.pathname)
-  const results = search.trim() ? tickets.filter(ticket =>
+  const searchOpen = Boolean(search.trim())
+  const results = searchOpen ? tickets.filter(ticket =>
     `${ticket.id} ${ticket.title} ${ticket.customerName}`.toLocaleLowerCase('vi')
       .includes(search.trim().toLocaleLowerCase('vi'))).slice(0, 6) : []
 
@@ -112,18 +116,23 @@ export default function MainLayout() {
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
   }, [])
 
+  useEffect(() => {
+    if (!searchOpen) return
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !searchWrap.current?.contains(event.target)) setSearch('')
+    }
+    document.addEventListener('pointerdown', dismissOutside)
+    return () => document.removeEventListener('pointerdown', dismissOutside)
+  }, [searchOpen])
+
+  function closeSearch() {
+    setSearch('')
+    searchInput.current?.focus({ preventScroll: true })
+  }
+
   useLayoutEffect(() => {
     const content = headingRef.current
-    const preference = matchMedia('(prefers-reduced-motion: reduce)')
-    if (!content || !content.animate || preference.matches) return
-
-    const animations = animateRouteEntrance(content, location.pathname.toLowerCase().startsWith('/tickets/'))
-    function cancel() { animations.forEach(animation => animation.cancel()) }
-    preference.addEventListener('change', cancel)
-    return () => {
-      preference.removeEventListener('change', cancel)
-      cancel()
-    }
+    if (content) return animateEntrance(content.querySelectorAll(routeMotionGroups), content)
   }, [location.pathname])
 
   useEffect(() => {
@@ -196,14 +205,14 @@ export default function MainLayout() {
       <button ref={menuButtonRef} className="mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label="Mở menu điều hướng" aria-controls="main-sidebar" aria-expanded={menuOpen}><Menu size={21} aria-hidden="true" /></button>
       <Link className="brand" to="/dashboard" aria-label="SongNhat · Tổng quan"><span className="songnhat-mark"><img src={songNhatLogo} alt="" width={28} height={24} /></span> SongNhat</Link>
       <div className="workspace-location"><span>Không gian làm việc</span><ChevronRight size={14} aria-hidden="true" /><strong>{workspaceLocation}</strong></div>
-      <div className="top-search-wrap">
-        <div className="top-search"><Search size={17} aria-hidden="true" /><input value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setSearch('') }} placeholder="Tìm mã ticket, tiêu đề, khách hàng…" aria-label="Tìm kiếm ticket toàn hệ thống" />{search && <button className="search-clear" onClick={() => setSearch('')} aria-label="Xóa tìm kiếm"><X size={16} /></button>}</div>
-        {search.trim() && <div className="global-search-results">
+      <div ref={searchWrap} className="top-search-wrap" onKeyDown={event => { if (event.key === 'Escape' && search) closeSearch() }}>
+        <div className="top-search"><Search size={17} aria-hidden="true" /><input ref={searchInput} value={search} onChange={event => setSearch(event.target.value)} placeholder="Tìm mã ticket, tiêu đề, khách hàng…" aria-label="Tìm kiếm ticket toàn hệ thống" />{search && <button className="search-clear" onClick={closeSearch} aria-label="Xóa tìm kiếm"><X size={16} /></button>}</div>
+        <MotionPresence open={searchOpen} className="global-search-results">
           <div className="dropdown-eyebrow">Kết quả tìm kiếm ticket</div>
           {results.length ? results.map(ticket => <button key={ticket.id} className="global-search-result" onClick={() => { navigate(`/tickets?search=${encodeURIComponent(ticket.id)}`); setSearch('') }}>
             <TicketIcon size={18} aria-hidden="true" /><span className="result-copy"><strong>{ticket.title}</strong><small>{ticket.id} · {ticket.customerName}</small></span>
           </button>) : <p className="search-empty">{loading ? 'Đang tải danh sách ticket…' : ticketLoadFailed ? 'Chưa tải được danh sách ticket.' : 'Không tìm thấy ticket phù hợp.'}</p>}
-        </div>}
+        </MotionPresence>
       </div>
       <div className="top-actions">
         <button className="header-link" type="button" title="Trợ giúp" aria-label="Trợ giúp" onClick={() => setShowHelp(true)}><CircleHelp size={18} aria-hidden="true" /></button>
@@ -240,7 +249,9 @@ export default function MainLayout() {
 
       <div className="sidebar-staff"><span className="staff-avatar" aria-hidden="true">{avatar}</span><div><strong>{userName}</strong><small>{role ? roleLabels[role] : 'Chưa xác định vai trò'}</small></div></div>
     </aside>
-    {notice && <div className="toast-notice" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Đóng thông báo"><X size={16} aria-hidden="true" /></button></div>}
+    <MotionPresence open={Boolean(notice)} className="toast-notice" role="status">
+      {notice}<button onClick={() => setNotice('')} aria-label="Đóng thông báo"><X size={16} aria-hidden="true" /></button>
+    </MotionPresence>
     <WorkspaceDialog open={showHelp} labelledBy="help-title" onClose={() => setShowHelp(false)}>
         <div className="enterprise-dialog-heading">
           <span className="enterprise-icon"><CircleHelp size={21} aria-hidden="true" /></span>

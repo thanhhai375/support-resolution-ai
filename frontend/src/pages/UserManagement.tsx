@@ -1,4 +1,8 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  createUser, getUsers, getRevokedUsers, restoreUserAccess, revokeUserAccess,
+  type ServerUserRole,
+} from '../services/userManagementService'
 import { useAuth } from '../auth/AuthProvider'
 import { isCopilotDemo } from '../services/copilotService'
 import {
@@ -9,13 +13,14 @@ import {
   Pencil,
   ArrowRight,
   Info,
+  Plus,
   RotateCcw,
   ShieldCheck,
   X,
 } from 'lucide-react'
 import WorkspaceState from '../components/WorkspaceState'
 import WorkspaceDialog from '../components/WorkspaceDialog'
-import type { UserRole } from '../auth/token'
+import { readClaims, type UserRole } from '../auth/token'
 
 interface ManagedUser {
   id: string
@@ -32,8 +37,13 @@ const roleLabels: Record<UserRole, string> = {
   ADMIN: 'Quản trị viên',
 }
 
-// CRM-64: Dữ liệu minh họa giao diện.
-// Chưa kết nối API danh sách tài khoản.
+const accountRoles: Record<ServerUserRole, UserRole> = {
+  support_agent: 'STAFF',
+  technical_approver: 'ENGINEER',
+  knowledge_steward: 'MANAGER',
+  administrator: 'ADMIN',
+}
+
 const demoUsers: ManagedUser[] = [
   {
     id: '1',
@@ -79,116 +89,204 @@ function AccountStatus({ active }: { active: boolean }) {
   return <span className={`user-status-badge ${active ? 'active' : 'inactive'}`}>{active ? 'Đang hoạt động' : 'Đã vô hiệu hóa'}</span>
 }
 
-function DemoUserManagement() {
+type AccountList = { users: ManagedUser[] } | { error: string }
+
+function normalizeEmail(email: string) {
+  return email.trim().toLowerCase()
+}
+
+function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string | null }) {
+  const currentEmail = normalizeEmail(readClaims(token)?.sub ?? '')
   const [search, setSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState('ALL')
   const [statusFilter, setStatusFilter] = useState('ALL')
-  const [users, setUsers] = useState<ManagedUser[]>(demoUsers)
+  const [list, setList] = useState<AccountList | null>(() => demo ? { users: demoUsers } : null)
+  const [revision, setRevision] = useState(0)
+  const [editingUser, setEditingUser] = useState<ManagedUser | null>(null)
+  const [newRole, setNewRole] = useState<UserRole>('STAFF')
+  const [statusUser, setStatusUser] = useState<ManagedUser | null>(null)
+  const [createOpen, setCreateOpen] = useState(false)
+  const createForm = useRef<HTMLFormElement>(null)
+  const pageHeading = useRef<HTMLHeadingElement>(null)
+  const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState('')
+  const [message, setMessage] = useState('')
 
-  const [editingUser, setEditingUser] =
-  useState<ManagedUser | null>(null)
+  useEffect(() => {
+    if (demo) return
+    const controller = new AbortController()
+    const { signal } = controller
 
-  const [newRole, setNewRole] =
-  useState<UserRole>('STAFF')
-  const [statusUser, setStatusUser] =
-  useState<ManagedUser | null>(null)
+    async function loadAccounts() {
+      try {
+        const [accounts, revocations] = await Promise.all([getUsers(token, signal), getRevokedUsers(token, signal)])
+        if (signal.aborted) return
+        const revokedEmails = new Set(revocations.map(record => normalizeEmail(record.target_id)))
+        setList({
+          users: accounts.map(account => ({
+            id: account.id,
+            fullName: account.full_name,
+            email: account.email,
+            role: account.role,
+            isActive: !revokedEmails.has(normalizeEmail(account.email)),
+          })),
+        })
+      } catch (cause) {
+        if (signal.aborted) return
+        controller.abort()
+        setList({ error: cause instanceof Error ? cause.message : 'Không thể tải tài khoản.' })
+      }
+    }
 
-  const totalUsers = users.length
-  const activeUsers = users.filter(
-  user => user.isActive
-  ).length
+    void loadAccounts()
+    return () => controller.abort()
+  }, [demo, token, revision])
 
+  const users = list && 'users' in list ? list.users : null
+  const totalUsers = users?.length ?? 0
+  const activeUsers = users?.filter(user => user.isActive).length ?? 0
   const inactiveUsers = totalUsers - activeUsers
-
-  const filteredUsers = useMemo(() => {
-    const query = search.trim().toLowerCase()
-
-    return users.filter(user => {
-      const matchesSearch =
-        user.fullName.toLowerCase().includes(query) ||
-        user.email.toLowerCase().includes(query)
-
-      const matchesRole =
-        roleFilter === 'ALL' ||
-        user.role === roleFilter
-
-      const matchesStatus =
-        statusFilter === 'ALL' ||
-        (statusFilter === 'ACTIVE' && user.isActive) ||
-        (statusFilter === 'INACTIVE' && !user.isActive)
-
-      return (
-        matchesSearch &&
-        matchesRole &&
-        matchesStatus
-      )
-    })
-  }, [users, search, roleFilter, statusFilter])
-
-
-function openRoleModal(user: ManagedUser) {
-  if (user.id === '1') return
-
-  setEditingUser(user)
-  setNewRole(user.role)
-}
-
-function saveRole() {
-  if (!editingUser || editingUser.id === '1') return
-
-  setUsers(current =>
-    current.map(user =>
-      user.id === editingUser.id
-        ? { ...user, role: newRole }
-        : user
-    )
+  const query = search.trim().toLowerCase()
+  const filteredUsers = (users ?? []).filter(user =>
+    (user.fullName.toLowerCase().includes(query) || user.email.toLowerCase().includes(query)) &&
+    (roleFilter === 'ALL' || user.role === roleFilter) &&
+    (statusFilter === 'ALL' || user.isActive === (statusFilter === 'ACTIVE')),
   )
 
-  setEditingUser(null)
-}
+  function isProtected(user: ManagedUser) {
+    return demo ? user.id === '1' : normalizeEmail(user.email) === currentEmail
+  }
+
+  function openRoleModal(user: ManagedUser) {
+    if (!demo || isProtected(user)) return
+    setEditingUser(user)
+    setNewRole(user.role)
+  }
+
+  function saveRole() {
+    if (!demo || !editingUser || isProtected(editingUser) || !users) return
+    setList({ users: users.map(user => user.id === editingUser.id ? { ...user, role: newRole } : user) })
+    setEditingUser(null)
+  }
 
   function resetFilters() {
     setSearch('')
     setRoleFilter('ALL')
     setStatusFilter('ALL')
   }
+
+  function refreshAccounts() {
+    setList(null)
+    setRevision(current => current + 1)
+  }
+
+  async function saveAccountChange(operation: () => Promise<string>) {
+    if (busy || !token || demo) return
+    setBusy(true)
+    setActionError('')
+    setMessage('')
+    try {
+      setMessage(await operation())
+      setCreateOpen(false)
+      setStatusUser(null)
+      refreshAccounts()
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : 'Không thể lưu thay đổi.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function toggleUserStatus() {
-  if (!statusUser || statusUser.id === '1') return
+    const user = statusUser
+    if (!user || isProtected(user) || !users) return
 
-  setUsers(current =>
-    current.map(user =>
-      user.id === statusUser.id
-        ? { ...user, isActive: !user.isActive }
-        : user
-    )
-  )
+    if (demo) {
+      setList({ users: users.map(account => account.id === user.id ? { ...account, isActive: !user.isActive } : account) })
+      setStatusUser(null)
+      return
+    }
 
-  setStatusUser(null)
-}
+    void saveAccountChange(async () => {
+      if (user.isActive) {
+        await revokeUserAccess(token, user.email, 'Vô hiệu hóa từ trang Quản lý người dùng')
+        return `Đã vô hiệu hóa tài khoản ${user.email}.`
+      }
+      const restored = await restoreUserAccess(token, user.email)
+      return restored
+        ? `Đã kích hoạt lại tài khoản ${user.email}.`
+        : `Tài khoản ${user.email} đã ở trạng thái hoạt động.`
+    })
+  }
+
+  function createAccount(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const fullName = String(data.get('full_name')).trim()
+    const password = String(data.get('password'))
+    if (!fullName) {
+      setActionError('Vui lòng nhập họ và tên.')
+      return
+    }
+    if (new TextEncoder().encode(password).length > 72) {
+      setActionError('Mật khẩu không được vượt quá 72 byte.')
+      return
+    }
+
+    void saveAccountChange(async () => {
+      const account = await createUser(token, {
+        full_name: fullName,
+        email: normalizeEmail(String(data.get('email'))),
+        password,
+        role: data.get('role') as ServerUserRole,
+      })
+      createForm.current?.reset()
+      return `Đã tạo tài khoản ${account.email}.`
+    })
+  }
+
+  function closeAccountDialog() {
+    if (busy) return
+    createForm.current?.reset()
+    setCreateOpen(false)
+    setStatusUser(null)
+    setActionError('')
+  }
+
 
   return (
     <div className="enterprise-page user-management-page">
       <header className="page-title-row">
         <div>
-          <h1>Quản lý người dùng</h1>
+          <h1 ref={pageHeading} tabIndex={-1}>Quản lý người dùng</h1>
           <p className="subtitle">Theo dõi tài khoản, vai trò và trạng thái truy cập.</p>
         </div>
+        {!demo && (
+          <button type="button" className="primary-button enterprise-button" onClick={() => setCreateOpen(true)} disabled={!token || busy}>
+            <Plus size={17} aria-hidden="true" /> Tạo tài khoản
+          </button>
+        )}
       </header>
 
-      <p className="enterprise-notice" role="note"><Info size={18} aria-hidden="true" /> Dữ liệu minh họa. Thay đổi trên màn hình chỉ áp dụng trong phiên hiện tại.</p>
-
+      <p className="enterprise-notice" role="note">
+        <Info size={18} aria-hidden="true" />
+        {demo
+          ? 'Dữ liệu minh họa. Thay đổi chỉ áp dụng trong phiên hiện tại.'
+          : 'Chức năng đổi vai trò đang tạm khóa vì máy chủ chưa hỗ trợ.'}
+      </p>
+      {message && <p className="enterprise-notice is-success motion-content-ready" role="status"><ShieldCheck size={18} aria-hidden="true" /> {message}</p>}
       <div className="user-stats-grid">
         <section className="panel user-stat-card">
           <span className="user-stat-icon total"><Users size={21} aria-hidden="true" /></span>
-          <div><p>Tổng tài khoản</p><strong>{totalUsers}</strong></div>
+          <div><p>Tổng tài khoản</p><strong>{users ? totalUsers : '—'}</strong></div>
         </section>
         <section className="panel user-stat-card">
           <span className="user-stat-icon active"><UserCheck size={21} aria-hidden="true" /></span>
-          <div><p>Đang hoạt động</p><strong>{activeUsers}</strong></div>
+          <div><p>Đang hoạt động</p><strong>{users ? activeUsers : '—'}</strong></div>
         </section>
         <section className="panel user-stat-card">
           <span className="user-stat-icon inactive"><UserX size={21} aria-hidden="true" /></span>
-          <div><p>Đã vô hiệu hóa</p><strong>{inactiveUsers}</strong></div>
+          <div><p>Đã vô hiệu hóa</p><strong>{users ? inactiveUsers : '—'}</strong></div>
         </section>
       </div>
 
@@ -212,13 +310,21 @@ function saveRole() {
           </select>
           <button type="button" className="secondary-button" onClick={resetFilters}><RotateCcw size={16} aria-hidden="true" /> Xóa bộ lọc</button>
         </div>
-        {filteredUsers.length === 0 ? (
-          <WorkspaceState title="Không tìm thấy tài khoản phù hợp" description="Thử đổi từ khóa hoặc xóa bộ lọc.">
-            <button className="secondary-button" onClick={resetFilters}>Hiện tất cả tài khoản</button>
+        {list === null && <WorkspaceState status="loading" title="Đang tải tài khoản…" />}
+        {list && 'error' in list && (
+          <WorkspaceState status="error" title="Không tải được danh sách tài khoản" description={list.error}>
+            <button type="button" className="secondary-button" onClick={refreshAccounts} disabled={busy}>Thử lại</button>
           </WorkspaceState>
-        ) : <>
+        )}
+        {users && users.length === 0 && <WorkspaceState title="Chưa có tài khoản" description="Tạo tài khoản để bắt đầu quản lý quyền truy cập." />}
+        {users && users.length > 0 && filteredUsers.length === 0 && (
+          <WorkspaceState title="Không tìm thấy tài khoản phù hợp" description="Thử đổi từ khóa hoặc xóa bộ lọc.">
+            <button type="button" className="secondary-button" onClick={resetFilters}>Hiện tất cả tài khoản</button>
+          </WorkspaceState>
+        )}
+        {filteredUsers.length > 0 && <>
           <p className="enterprise-table-hint">Cuộn ngang để xem trạng thái và thao tác.</p>
-          <div className="user-table-wrapper" role="region" aria-label="Bảng tài khoản" tabIndex={0}>
+          <div className="user-table-wrapper motion-content-ready" role="region" aria-label="Bảng tài khoản" tabIndex={0}>
             <table className="user-management-table">
               <thead><tr>
                 <th scope="col">Người dùng</th><th scope="col">Vai trò</th><th scope="col">Trạng thái</th><th scope="col">Thao tác</th>
@@ -232,12 +338,12 @@ function saveRole() {
                       <td><span className={`user-role-badge ${user.role.toLowerCase()}`}>{roleLabels[user.role]}</span></td>
                       <td><AccountStatus active={user.isActive} /></td>
                       <td>
-                        {user.id === '1' ? (
+                        {isProtected(user) ? (
                           <span className="user-protected-label enterprise-inline"><ShieldCheck size={16} aria-hidden="true" /> Được bảo vệ</span>
                         ) : (
                           <div className="user-row-actions">
-                            <button type="button" className="user-action-button edit" title="Thay đổi vai trò" aria-label={`Thay đổi vai trò của ${user.fullName}`} onClick={() => openRoleModal(user)}><Pencil size={16} aria-hidden="true" /></button>
-                            <button type="button" className={`user-action-button ${user.isActive ? 'disable' : 'enable'}`} title={statusAction} aria-label={`${statusAction} ${user.fullName}`} onClick={() => setStatusUser(user)}>
+                            <button type="button" disabled={!demo} className="user-action-button edit" title={demo ? 'Thay đổi vai trò' : 'Máy chủ chưa hỗ trợ đổi vai trò'} aria-label={`Thay đổi vai trò của ${user.fullName}`} onClick={() => openRoleModal(user)}><Pencil size={16} aria-hidden="true" /></button>
+                            <button type="button" className={`user-action-button ${user.isActive ? 'disable' : 'enable'}`} title={statusAction} aria-label={`${statusAction} ${user.fullName}`} onClick={() => setStatusUser(user)} disabled={busy}>
                               {user.isActive ? <UserX size={17} aria-hidden="true" /> : <UserCheck size={17} aria-hidden="true" />}
                             </button>
                           </div>
@@ -250,8 +356,41 @@ function saveRole() {
             </table>
           </div>
         </>}
-        <div className="user-table-footer" role="status">Hiển thị {filteredUsers.length}/{totalUsers} tài khoản</div>
+        {users && <div className="user-table-footer" role="status">Hiển thị {filteredUsers.length}/{totalUsers} tài khoản</div>}
       </section>
+
+      <WorkspaceDialog open={createOpen} labelledBy="user-create-modal-title" className="user-dialog" onClose={closeAccountDialog}>
+        {createOpen && (
+          <form ref={createForm} onSubmit={createAccount} aria-busy={busy}>
+            <div className="enterprise-dialog-heading">
+              <span className="enterprise-icon"><Plus size={21} aria-hidden="true" /></span>
+              <h2 id="user-create-modal-title">Tạo tài khoản</h2>
+              <button type="button" className="enterprise-icon-button" aria-label="Đóng" onClick={closeAccountDialog} disabled={busy}><X size={19} aria-hidden="true" /></button>
+            </div>
+            <div className="enterprise-dialog-content">
+              <label className="field-label">Họ và tên
+                <input data-initial-focus name="full_name" maxLength={100} autoComplete="off" required disabled={busy} />
+              </label>
+              <label className="field-label">Email
+                <input name="email" type="email" autoComplete="off" required disabled={busy} />
+              </label>
+              <label className="field-label">Mật khẩu
+                <input name="password" type="password" minLength={8} maxLength={72} autoComplete="new-password" required disabled={busy} />
+              </label>
+              <label className="field-label">Vai trò
+                <select name="role" disabled={busy}>
+                  {Object.entries(accountRoles).map(([role, label]) => <option key={role} value={role}>{roleLabels[label]}</option>)}
+                </select>
+              </label>
+              {actionError && <p className="enterprise-notice is-error" role="alert">{actionError}</p>}
+            </div>
+            <div className="form-actions enterprise-dialog-actions">
+              <button type="button" className="secondary-button" onClick={closeAccountDialog} disabled={busy}>Hủy</button>
+              <button type="submit" className="primary-button" disabled={busy}>{busy ? 'Đang tạo…' : 'Tạo tài khoản'}</button>
+            </div>
+          </form>
+        )}
+      </WorkspaceDialog>
 
       <WorkspaceDialog open={editingUser !== null} labelledBy="user-role-modal-title" className="user-dialog" onClose={() => setEditingUser(null)}>
         {editingUser && <>
@@ -279,23 +418,26 @@ function saveRole() {
         </>}
       </WorkspaceDialog>
 
-      <WorkspaceDialog open={statusUser !== null} labelledBy="user-status-modal-title" className="user-dialog" onClose={() => setStatusUser(null)}>
+      <WorkspaceDialog open={statusUser !== null} labelledBy="user-status-modal-title" className="user-dialog" onClose={closeAccountDialog} fallbackFocus={pageHeading}>
         {statusUser && <>
           <div className="enterprise-dialog-heading">
             <span className={`enterprise-icon ${statusUser.isActive ? 'is-error' : 'is-success'}`}>
               {statusUser.isActive ? <UserX size={21} aria-hidden="true" /> : <UserCheck size={21} aria-hidden="true" />}
             </span>
             <h2 id="user-status-modal-title">{statusUser.isActive ? 'Vô hiệu hóa tài khoản?' : 'Kích hoạt lại tài khoản?'}</h2>
-            <button type="button" className="enterprise-icon-button" aria-label="Đóng" onClick={() => setStatusUser(null)}><X size={19} aria-hidden="true" /></button>
+            <button type="button" className="enterprise-icon-button" aria-label="Đóng" onClick={closeAccountDialog} disabled={busy}><X size={19} aria-hidden="true" /></button>
           </div>
           <div className="enterprise-dialog-content">
             <div className="user-dialog-identity"><UserIdentity user={statusUser} /></div>
             <div className="user-status-preview"><AccountStatus active={statusUser.isActive} /><ArrowRight size={17} aria-hidden="true" /><AccountStatus active={!statusUser.isActive} /></div>
-            <p className="enterprise-notice"><Info size={16} aria-hidden="true" /> Thao tác chỉ áp dụng trên dữ liệu minh họa.</p>
+            {demo && <p className="enterprise-notice"><Info size={16} aria-hidden="true" /> Thao tác chỉ áp dụng trên dữ liệu minh họa.</p>}
+            {actionError && <p className="enterprise-notice is-error" role="alert">{actionError}</p>}
           </div>
           <div className="form-actions enterprise-dialog-actions">
-            <button type="button" className="secondary-button" data-initial-focus onClick={() => setStatusUser(null)}>Hủy</button>
-            <button type="button" className={statusUser.isActive ? 'user-confirm-button danger' : 'primary-button'} onClick={toggleUserStatus}>{statusUser.isActive ? 'Vô hiệu hóa' : 'Kích hoạt lại'}</button>
+            <button type="button" className="secondary-button" data-initial-focus onClick={closeAccountDialog} disabled={busy}>Hủy</button>
+            <button type="button" className={statusUser.isActive ? 'user-confirm-button danger' : 'primary-button'} onClick={toggleUserStatus} disabled={busy}>
+              {busy ? 'Đang xử lý…' : statusUser.isActive ? 'Vô hiệu hóa' : 'Kích hoạt lại'}
+            </button>
           </div>
         </>}
       </WorkspaceDialog>
@@ -305,92 +447,5 @@ function saveRole() {
 
 export default function UserManagement() {
   const { token } = useAuth()
-  return isCopilotDemo(token) ? <DemoUserManagement /> : <ServerUserManagement />
-}
-
-const roles = {
-  support_agent: 'STAFF',
-  technical_approver: 'ENGINEER',
-  knowledge_steward: 'MANAGER',
-  administrator: 'ADMIN',
-}
-type Account = { id: string; email: string; full_name: string; role: keyof typeof roles }
-const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
-
-function ServerUserManagement() {
-  const { token } = useAuth()
-  const demo = isCopilotDemo(token)
-  const [users, setUsers] = useState<Account[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
-
-  useEffect(() => {
-    if (!token || demo) return
-    const controller = new AbortController()
-    fetch(`${base}/api/auth/users`, {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
-    }).then(async response => {
-      if (!response.ok) throw new Error(`Không thể tải tài khoản (HTTP ${response.status}).`)
-      const data: Account[] = await response.json()
-      if (!controller.signal.aborted) setUsers(data)
-    }).catch((cause: unknown) => {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không thể tải tài khoản.')
-    })
-    return () => controller.abort()
-  }, [token, demo])
-
-  async function createAccount(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (busy || !token || demo) return
-    const form = event.currentTarget
-    const data = Object.fromEntries(new FormData(form))
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
-      const response = await fetch(`${base}/api/auth/users`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-        signal: AbortSignal.timeout(15000),
-      })
-      if (response.status === 409) throw new Error('Email này đã được đăng ký.')
-      if (!response.ok) throw new Error(`Không thể tạo tài khoản (HTTP ${response.status}).`)
-      const account: Account = await response.json()
-      setUsers(current => [...(current ?? []), account])
-      form.reset()
-      setMessage(`Đã tạo tài khoản ${account.email}.`)
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Không thể tạo tài khoản.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return <>
-    <div className="page-title-row"><h1>Quản lý người dùng</h1></div>
-    {demo ? <p>Đăng nhập bằng tài khoản quản trị để quản lý tài khoản trên máy chủ.</p> : <>
-      {error && <p role="alert">{error}</p>}
-      {message && <p role="status">{message}</p>}
-      <section className="panel settings-panel">
-        <h2>Tài khoản</h2>
-        {users ? <ul>{users.map(user => <li key={user.id}>{user.full_name} · {user.email} · {roles[user.role]}</li>)}</ul> :
-          !error && <p role="status">Đang tải tài khoản…</p>}
-      </section>
-      <section className="panel settings-panel">
-        <h2>Tạo tài khoản</h2>
-        <form onSubmit={createAccount}>
-          <fieldset disabled={busy}>
-            <label className="field-label">Họ và tên<input name="full_name" maxLength={100} required /></label>
-            <label className="field-label">Email<input name="email" type="email" autoComplete="off" required /></label>
-            <label className="field-label">Mật khẩu<input name="password" type="password" minLength={8} maxLength={72} autoComplete="new-password" required /></label>
-            <label className="field-label">Vai trò<select name="role">{Object.entries(roles).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-            <button className="primary-button">Tạo tài khoản</button>
-          </fieldset>
-        </form>
-      </section>
-    </>}
-  </>
+  return <UserManagementWorkspace key={token} token={token} demo={isCopilotDemo(token)} />
 }
