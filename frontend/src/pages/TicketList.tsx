@@ -1,6 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
-import { getTicketOptions } from '../services/ticketService'
-import type { TicketOption } from '../services/ticketService'
+import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import WorkspaceDialog from '../components/WorkspaceDialog'
@@ -18,7 +16,7 @@ interface TicketListProps {
 }
 
 export default function TicketList({ tickets, loading, onCreate }: TicketListProps) {
-  const { ticketLoadFailed } = useTickets()
+  const { ticketLoadFailed, demo, ticketOptions, optionsLoading, optionsError, reloadTicketOptions } = useTickets()
   const [creating, setCreating] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const navigate = useNavigate()
@@ -29,41 +27,15 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
   const [isHazardEscalated, setIsHazardEscalated] = useState(false)
   const [hazardReason, setHazardReason] = useState('')
   const [formError, setFormError] = useState('')
-  const [optionsError, setOptionsError] = useState('')
-  const [products, setProducts] = useState<TicketOption[]>([])
-  const [categories, setCategories] = useState<TicketOption[]>([])
   const [productId, setProductId] = useState('')
   const [categoryId, setCategoryId] = useState('')
-  const [optionsLoading, setOptionsLoading] = useState(false)
-  useEffect(() => {
-    let active = true
+  const products = ticketOptions?.products ?? []
+  const categories = ticketOptions?.categories ?? []
 
-    async function loadOptions() {
-      setOptionsLoading(true)
-
-      try {
-        const result = await getTicketOptions()
-
-        if (active) {
-          setProducts(result.products)
-          setCategories(result.categories)
-        }
-      } catch (error) {
-        console.error('Không tải được sản phẩm và danh mục:', error)
-        if (active) {
-          setOptionsError('API chưa cung cấp được sản phẩm và danh mục cần để tạo ticket.')
-        }
-      } finally {
-        if (active) setOptionsLoading(false)
-      }
-    }
-
-    void loadOptions()
-
-    return () => {
-      active = false
-    }
-  }, [])
+  function openCreateModal() {
+    if (demo && !ticketOptions && !optionsLoading && !optionsError) reloadTicketOptions()
+    setCreating(true)
+  }
 
   const sortedTickets = useMemo(() => [...tickets].sort((a, b) => b.createdAt.localeCompare(a.createdAt)), [tickets])
   const hasDraft =
@@ -157,7 +129,7 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
           <h1>Danh sách ticket</h1>
           <p className="subtitle">Quản lý, phân loại và theo dõi các yêu cầu hỗ trợ kỹ thuật.</p>
         </div>
-        <button type="button" className="primary-button" onClick={() => setCreating(true)}><Plus size={18} aria-hidden="true" /> Tạo ticket</button>
+        <button type="button" className="primary-button" onClick={openCreateModal}><Plus size={18} aria-hidden="true" /> Tạo ticket</button>
       </header>
 
       <TicketSourceNotice />
@@ -192,14 +164,14 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
               </label>
               <label className="field-label">
                 Sản phẩm
-                <select value={productId} onChange={e => setProductId(e.target.value)} required disabled={optionsLoading}>
+                <select value={productId} onChange={e => setProductId(e.target.value)} required disabled={!ticketOptions}>
                   <option value="">{optionsLoading ? 'Đang tải…' : 'Chọn sản phẩm'}</option>
                   {products.map(product => <option key={product.id} value={product.id}>{product.name}</option>)}
                 </select>
               </label>
               <label className="field-label">
                 Danh mục yêu cầu
-                <select value={categoryId} onChange={e => setCategoryId(e.target.value)} required disabled={optionsLoading}>
+                <select value={categoryId} onChange={e => setCategoryId(e.target.value)} required disabled={!ticketOptions}>
                   <option value="">{optionsLoading ? 'Đang tải…' : 'Chọn danh mục'}</option>
                   {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
                 </select>
@@ -230,12 +202,18 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
                   </label>
                 )}
               </div>
-              {(formError || optionsError) && <p className="enterprise-notice is-error ticket-field-full" role="alert"><AlertCircle size={18} aria-hidden="true" /> {formError || optionsError}</p>}
+              {formError && <p className="enterprise-notice is-error ticket-field-full" role="alert"><AlertCircle size={18} aria-hidden="true" /> {formError}</p>}
+              {optionsError && (
+                <div className="enterprise-notice is-error ticket-field-full" role="alert">
+                  <AlertCircle size={18} aria-hidden="true" /> {optionsError}
+                  <button type="button" className="secondary-button" onClick={reloadTicketOptions}>Thử lại</button>
+                </div>
+              )}
             </div>
 
             <div className="form-actions enterprise-dialog-actions">
               <button type="button" className="secondary-button" onClick={closeCreateModal} disabled={submitting}>Hủy</button>
-              <button type="submit" className="primary-button" disabled={optionsLoading || submitting || Boolean(optionsError)}><Plus size={17} aria-hidden="true" /> {submitting ? 'Đang tạo…' : 'Tạo ticket'}</button>
+              <button type="submit" className="primary-button" disabled={!products.length || !categories.length || submitting}><Plus size={17} aria-hidden="true" /> {submitting ? 'Đang tạo…' : 'Tạo ticket'}</button>
             </div>
           </form>
       </WorkspaceDialog>

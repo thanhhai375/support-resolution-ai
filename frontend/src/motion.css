@@ -1,31 +1,27 @@
-/* Motion for the protected workspace. Visual states stay readable at rest. */
-.crm-shell,
-.enterprise-dialog,
-.kb-dialog {
-  --motion-fast: 160ms;
+/* Shared motion tokens. Resting styles remain visible without animation. */
+:root {
+  --songnhat-ease: cubic-bezier(.22, 1, .36, 1);
+  --motion-fast: 150ms;
+  --motion-hover: 180ms;
   --motion-standard: 200ms;
+  --motion-modal: 200ms;
+  --motion-enter: 400ms;
+  --motion-count: 550ms;
+  --motion-chart: 500ms;
+  --motion-progress: 500ms;
+  --motion-donut: 650ms;
+  --motion-stagger: 55ms;
+  --motion-travel: 18px;
   --motion-ease: var(--songnhat-ease);
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .auth-registration .auth-card > :is(.auth-heading, .auth-form, .auth-switch) {
-    animation: auth-section-in 320ms var(--songnhat-ease) backwards;
-  }
-  .auth-registration .auth-card > .auth-form { animation-delay: 40ms; }
-  .auth-registration .auth-card > .auth-switch { animation-delay: 80ms; }
-}
-@keyframes auth-section-in {
-  from { opacity: .2; transform: translateY(18px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 .crm-shell .nav-item {
-  transition: background-color var(--motion-fast), color var(--motion-fast), box-shadow var(--motion-standard);
+  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
 }
 .crm-shell .nav-item svg {
   transition: color var(--motion-fast), transform var(--motion-standard) var(--motion-ease);
 }
-.crm-shell .nav-item.active svg { transform: translateX(1px); }
+
 
 .crm-shell :is(.primary-button, .secondary-button, .danger-button, .danger-ghost, .header-link, .logout-button, .pagination button),
 .enterprise-dialog :is(button, .enterprise-icon-button),
@@ -49,12 +45,12 @@
 
 .enterprise-dashboard :is(.dashboard-stats, .rfp-kpi-grid) .stat-card,
 .enterprise-page.user-management-page .user-stat-card {
-  transition: transform var(--motion-standard) var(--motion-ease), box-shadow var(--motion-standard);
+  transition: transform var(--motion-hover) var(--motion-ease);
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   .enterprise-dashboard :is(.dashboard-stats, .rfp-kpi-grid) .stat-card:hover,
   .enterprise-page.user-management-page .user-stat-card:hover {
-    transform: translateY(-3px);
+    transform: translateY(-2px);
     box-shadow: 0 6px 16px rgb(20 32 57 / 8%);
   }
 }
@@ -71,14 +67,38 @@
   width: 100%;
   transform-origin: left center;
   transform: scaleX(var(--status-progress, 0));
-  transition: transform 420ms var(--motion-ease);
-  animation: workspace-progress-in 420ms var(--motion-ease);
+  transition: transform var(--motion-progress) var(--motion-ease);
+  animation: workspace-progress-in var(--motion-progress) var(--motion-ease);
 }
 @keyframes workspace-progress-in {
   from { transform: scaleX(0); }
 }
 .ticket-trend-figure .ticket-trend-bar,
 .ticket-trend-figure .ticket-trend-bar:hover { background: transparent; }
+.ticket-trend-chart .ticket-trend-column {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.ticket-trend-tooltip {
+  position: absolute;
+  z-index: 2;
+  inset: auto auto 100% 50%;
+  transform: translateX(-50%);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--ui-ink);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.ticket-trend-column:is(:nth-child(-n+2)) .ticket-trend-tooltip { left: 0; transform: none; }
+.ticket-trend-column:is(:nth-last-child(-n+2)) .ticket-trend-tooltip { left: auto; right: 0; transform: none; }
 .ticket-trend-figure .ticket-trend-bar::before {
   position: absolute;
   inset: 0;
@@ -86,14 +106,14 @@
   background: #8872d6;
   transform-origin: center bottom;
   transition: background-color var(--motion-fast);
-  animation: workspace-chart-grow 460ms var(--motion-ease) both;
+  animation: workspace-chart-grow var(--motion-chart) var(--motion-ease) both;
   content: '';
 }
 .ticket-trend-column:last-child .ticket-trend-bar::before { background: var(--primary); }
 .ticket-trend-figure .ticket-trend-bar:hover::before { background: var(--primary-dark); }
 .enterprise-dashboard .ticket-trend-figure .ticket-trend-bar::before { background: #5c4bd8; }
-.enterprise-dashboard .ticket-trend-figure .ticket-trend-bar:hover::before { background: #372da5; }
-.ticket-trend-figure .ticket-trend-bar b { animation: workspace-label-in 230ms ease-out both; }
+.enterprise-dashboard .ticket-trend-figure .ticket-trend-column:is(:hover, :focus-visible) .ticket-trend-bar::before { background: #372da5; }
+.ticket-trend-figure .ticket-trend-bar b { animation: workspace-label-in var(--motion-standard) var(--motion-ease) both; }
 @keyframes workspace-chart-grow {
   from { transform: scaleY(0); }
   to { transform: scaleY(1); }
@@ -107,9 +127,9 @@
 :is(dialog.enterprise-dialog, dialog.kb-dialog, dialog.copilot-reject-dialog) {
   opacity: 0;
   transform: translateY(4px) scale(.985);
-  transition: opacity 180ms ease-out, transform 180ms var(--motion-ease);
-  transition: opacity 180ms ease-out, transform 180ms var(--motion-ease),
-    display 180ms allow-discrete, overlay 180ms allow-discrete;
+  transition: opacity var(--motion-modal) var(--motion-ease), transform var(--motion-modal) var(--motion-ease);
+  transition: opacity var(--motion-modal) var(--motion-ease), transform var(--motion-modal) var(--motion-ease),
+    display var(--motion-modal) allow-discrete, overlay var(--motion-modal) allow-discrete;
 }
 :is(dialog.enterprise-dialog, dialog.kb-dialog, dialog.copilot-reject-dialog)[open] {
   opacity: 1;
@@ -121,8 +141,8 @@
 }
 :is(dialog.enterprise-dialog, dialog.kb-dialog, dialog.copilot-reject-dialog)::backdrop {
   opacity: 0;
-  transition: opacity 180ms ease-out;
-  transition: opacity 180ms ease-out, display 180ms allow-discrete, overlay 180ms allow-discrete;
+  transition: opacity var(--motion-modal) var(--motion-ease);
+  transition: opacity var(--motion-modal) var(--motion-ease), display var(--motion-modal) allow-discrete, overlay var(--motion-modal) allow-discrete;
 }
 :is(dialog.enterprise-dialog, dialog.kb-dialog, dialog.copilot-reject-dialog)[open]::backdrop { opacity: 1; }
 @starting-style {
@@ -166,8 +186,8 @@
 .missing-fact-item input:checked + .checklist-mark svg { opacity: 1; transform: scale(1); }
 .missing-fact-item input:focus-visible + .checklist-mark { outline: 2px solid var(--primary); outline-offset: 3px; }
 
-.enterprise-switch-track { transition: background-color 190ms ease-out; }
-.enterprise-switch-track::before { transition: transform 190ms var(--motion-ease); }
+.enterprise-switch-track { transition: background-color var(--motion-fast) var(--motion-ease); }
+.enterprise-switch-track::before { transition: transform var(--motion-fast) var(--motion-ease); }
 
 .confidence-slider { position: relative; }
 .confidence-slider::before,
@@ -182,7 +202,7 @@
 .confidence-slider-fill {
   background: var(--primary);
   transform-origin: left center;
-  transition: transform 160ms var(--motion-ease);
+  transition: transform var(--motion-fast) var(--motion-ease);
 }
 .confidence-slider input[type="range"] {
   position: relative;
@@ -220,7 +240,7 @@
   display: block;
   border-radius: 5px;
   background: #e9edf6;
-  animation: workspace-skeleton-in 210ms ease-out;
+  animation: workspace-skeleton-in var(--motion-standard) var(--motion-ease);
 }
 .stat-value--loading { position: relative; min-width: 3ch; }
 .stat-value--loading > span { visibility: hidden; }
@@ -231,20 +251,94 @@
   content: '';
 }
 .detail-skeleton { display: grid; gap: 12px; }
+.ticket-detail-loading-panels { min-block-size: max(360px, 52vh); }
+.copilot-generating { min-block-size: 20rem; align-content: start; }
 .skeleton-title { width: min(28ch, 75%); height: 27px; }
 .skeleton-short { width: min(17ch, 60%); height: 13px; }
 .skeleton-content { height: 62px; }
-.trend-skeleton { min-height: 116px; }
+.trend-skeleton { min-height: calc(var(--trend-plot-height, 120px) + 33px); }
 .trend-skeleton .motion-skeleton { min-height: inherit; border: 1px dashed #d5dcee; background: #f1f4fa; }
 @keyframes workspace-skeleton-in {
-  from { opacity: .45; }
+  from { opacity: .78; }
   to { opacity: 1; }
+}
+
+.crm-shell .nav-item { position: relative; }
+.crm-shell .nav-item.active { box-shadow: none; }
+.crm-shell .nav-item::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 2px;
+  border-radius: 2px;
+  background: #b9a8ff;
+  transform: scaleY(0);
+  transition: transform var(--motion-hover) var(--motion-ease);
+  content: '';
+}
+.crm-shell .nav-item.active::before { transform: scaleY(1); }
+
+.motion-presence {
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity var(--presence-time, var(--motion-fast)) var(--motion-ease),
+    translate var(--presence-time, var(--motion-fast)) var(--motion-ease);
+}
+.toast-notice.motion-presence { --presence-time: var(--motion-standard); }
+.motion-presence[data-closing] {
+  opacity: 0;
+  translate: 0 -4px;
+  pointer-events: none;
+}
+.crm-shell .sidebar { transition-timing-function: var(--motion-ease); }
+.motion-busy-icon { flex: none; animation: workspace-loading 1s linear infinite; }
+.crm30-actions :is(.crm30-approve, .crm30-neutral, .crm30-reject-confirm) {
+  transition: background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease);
+}
+.crm30-actions :is(.crm30-approve, .crm30-neutral, .crm30-reject-confirm):active:not(:disabled) {
+  transform: translateY(1px);
+}
+.crm30-actions .motion-busy-icon { display: inline-block; vertical-align: middle; }
+@starting-style {
+  .motion-presence:not([data-closing]) { opacity: 0; translate: 0 -4px; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .auth-workspace .auth-card > :is(.auth-heading, .auth-form, .auth-switch) {
+    animation: motion-route-in var(--motion-enter) var(--motion-ease) backwards;
+  }
+  .auth-workspace .auth-card > .auth-form { animation-delay: var(--motion-stagger); }
+  .auth-workspace .auth-card > .auth-switch { animation-delay: calc(2 * var(--motion-stagger)); }
+  .motion-content-ready { animation: workspace-label-in var(--motion-standard) var(--motion-ease) both; }
+  .analytics-donut-fill { animation: motion-donut-draw var(--motion-donut) var(--motion-ease); }
+  .analytics-category-fill { animation: workspace-progress-in var(--motion-progress) var(--motion-ease); }
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :is(.knowledge-page, .enterprise-settings) .stat-card,
+  .knowledge-page .kb-card,
+  .analytics-grid > .panel,
+  .analytics-response { transition: translate var(--motion-hover) var(--motion-ease); }
+  :is(.knowledge-page, .enterprise-settings) .stat-card:hover,
+  .knowledge-page .kb-card:hover,
+  .analytics-grid > .panel:hover,
+  .analytics-response:hover { translate: 0 -2px; }
+  :is(.knowledge-page, .enterprise-settings) .stat-card:hover { transform: none; }
+}
+
+@keyframes motion-route-in {
+  from { opacity: .45; transform: translateY(var(--motion-travel)); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes motion-donut-draw {
+  from { stroke-dasharray: 0 100; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .crm-shell *,
   .crm-shell *::before,
   .crm-shell *::after,
+  .login-page *,
   :is(.enterprise-dialog, .kb-dialog, .copilot-reject-dialog),
   :is(.enterprise-dialog, .kb-dialog, .copilot-reject-dialog)::backdrop {
     animation: none !important;
@@ -252,4 +346,12 @@
   }
   .confidence-slider input::-webkit-slider-thumb { transition: none; }
   .confidence-slider input::-moz-range-thumb { transition: none; }
+  .motion-presence[data-closing] { display: none; }
+  .crm-shell :is(.stat-card, .user-stat-card, button, .primary-button):is(:hover, :active),
+  .login-page .primary-button:is(:hover, :active),
+  .kb-dialog .primary-button:is(:hover, :active),
+  .enterprise-table-card :is(tr:hover, tr:focus-within) .ticket-open-link svg {
+    transform: none;
+    translate: none;
+  }
 }

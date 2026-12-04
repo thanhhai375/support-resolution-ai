@@ -22,7 +22,6 @@
   --songnhat-line: #e0e5ed;
   --songnhat-canvas: #f4f6f9;
   --songnhat-radius: 12px;
-  --songnhat-ease: cubic-bezier(.22, 1, .36, 1);
 }
 
 .songnhat-mark {
@@ -99,7 +98,7 @@ h1 { margin: 0; color: #1b2944; font-size: clamp(22px,2vw,27px); font-weight: 75
 .legend i { display: inline-block; width: 8px; height: 8px; margin-right: 7px; border-radius: 50%; background: #6482ef; }
 .chart-area { display: flex; align-items: flex-end; justify-content: space-around; height: 190px; margin-top: 15px; padding: 12px 8px 0; border-bottom: 1px solid #edf0f6; background: repeating-linear-gradient(to bottom,transparent 0,transparent 43px,#eff2f7 44px); }
 .chart-column { display: flex; height: 100%; flex: 1; flex-direction: column; align-items: center; justify-content: flex-end; gap: 10px; }
-.chart-column span { display: block; width: min(25px,55%); min-height: 5px; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg,#88a0ff,#5474eb); transition: height .3s ease; }
+.chart-column span { display: block; width: min(25px,55%); min-height: 5px; border-radius: 6px 6px 2px 2px; background: linear-gradient(180deg,#88a0ff,#5474eb); }
 .chart-column:nth-child(3n) span { background: linear-gradient(180deg,#a4b4ff,#7b91ef); }
 .chart-column small { color: #9aa5b7; font-size: 9px; white-space: nowrap; }
 .trend-heading {
@@ -167,8 +166,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .priority-low { color: #687791; background: #f0f3f8; }.priority-medium { color: #59718f; background: #edf2f8; }.priority-high { color: #b66b16; background: #fff1df; }.priority-urgent { color: #c43c43; background: #ffebec; }
 .table-footer { padding: 14px 2px 0; color: #9aa5b6; text-align: right; font-size: 10px; }
 .empty-state { padding: 32px; color: #8995a8; text-align: center; }
-.skeleton { display: block; width: 70%; min-width: 55px; height: 12px; border-radius: 5px; background: linear-gradient(90deg,#edf1f6 25%,#f8f9fc 50%,#edf1f6 75%); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
-@keyframes shimmer { to { background-position: -200% 0; } }
+.skeleton { display: block; width: 70%; min-width: 55px; height: 12px; border-radius: 5px; background: #e9edf6; }
 .notice { margin-bottom: 18px; padding: 12px 15px; border: 1px solid #f4e1b5; border-radius: 10px; background: #fff9ec; color: #88651e; font-size: 11px; line-height: 1.6; }
 .analytics-copy { color: #77849a; font-size: 12px; line-height: 1.7; }
 .page-footer { display: flex; justify-content: space-between; gap: 10px; padding: 22px 2px 0; color: #a4adbc; font-size: 10px; }
@@ -274,8 +272,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .admin-dropdown > button { width: 100%; padding: 11px 10px; border: 0; border-radius: 8px; background: transparent; color: #66748d; text-align: left; font-size: 11px; cursor: pointer; }
 .admin-dropdown > button:hover { background: #f5f7ff; color: var(--primary); }
 .modal-backdrop { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 20px; background: rgba(17,27,48,.38); backdrop-filter: blur(4px); }
-.dialog-card { width: min(520px,100%); padding: 25px; border: 1px solid rgba(255,255,255,.7); border-radius: 18px; background: #fff; box-shadow: 0 24px 70px rgba(15,29,59,.22); animation: dialog-in .18s ease-out; }
-@keyframes dialog-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+.dialog-card { width: min(520px,100%); padding: 25px; border: 1px solid rgba(255,255,255,.7); border-radius: 18px; background: #fff; box-shadow: 0 24px 70px rgba(15,29,59,.22); }
 .dialog-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 15px; margin-bottom: 22px; }
 .dialog-kicker { color: #8091b3; font-size: 9px; font-weight: 800; letter-spacing: 1px; }
 .dialog-heading h2 { margin: 8px 0 0; color: #24324d; font-size: 19px; line-height: 1.4; }
@@ -441,7 +438,7 @@ tbody tr:last-child td { border-bottom: 0; }
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
 }
 
 .evidence-source-button:hover {
@@ -1495,7 +1492,6 @@ tbody tr:last-child td { border-bottom: 0; }
   height: 100%;
   border-radius: inherit;
   background: var(--progress-color);
-  transition: width 0.35s ease;
 }
 
 .status-progress-note {
