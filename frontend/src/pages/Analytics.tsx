@@ -6,6 +6,7 @@ import CountUp from '../components/CountUp'
 import TicketSourceNotice from '../components/TicketSourceNotice'
 import TicketTrend from '../components/TicketTrend'
 import WorkspaceState from '../components/WorkspaceState'
+import { formatKpiRate, useDashboardKpis } from '../context/DashboardKpisProvider'
 import { useTickets } from '../context/TicketsProvider'
 import { getTicketOptions } from '../services/ticketService'
 import './analytics.css'
@@ -121,6 +122,7 @@ function ResolutionChart({ resolved, total, available }: { resolved: number; tot
 export default function Analytics() {
   const { token } = useAuth()
   const { metrics, tickets, loading, dataSource, ticketLoadFailed } = useTickets()
+  const kpis = useDashboardKpis()
   const unavailable = loading || ticketLoadFailed
   const displayValue = (value: number) => unavailable ? '—' : formatCount(value)
   const count = (value: number) => (progress: number) => formatCount(Math.round(value * progress))
@@ -180,7 +182,12 @@ export default function Analytics() {
           <dl className="analytics-detail-list">
             <div>
               <dt>Tỷ lệ hỗ trợ hữu ích</dt>
-              <dd><strong>—</strong><small>Chưa có dữ liệu đánh giá</small></dd>
+              <dd aria-busy={kpis.loading}>
+                <strong className={kpis.loading ? 'analytics-kpi-loading stat-value--loading' : undefined}>
+                  <span>{kpis.usefulRate === null ? '—' : formatKpiRate(kpis.usefulRate)}</span>
+                </strong>
+                <small>{kpis.usefulHelper}</small>
+              </dd>
             </div>
             <div>
               <dt>Ticket ở trạng thái AI Solved</dt>

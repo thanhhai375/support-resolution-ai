@@ -6,6 +6,7 @@ import CountUp from '../components/CountUp'
 import TicketTrend from '../components/TicketTrend'
 import TicketSourceNotice from '../components/TicketSourceNotice'
 import WorkspaceState from '../components/WorkspaceState'
+import { formatKpiRate, useDashboardKpis } from '../context/DashboardKpisProvider'
 import { useTickets } from '../context/TicketsProvider'
 
 export interface DashboardMetrics {
@@ -18,8 +19,11 @@ export interface DashboardMetrics {
 
 export default function Dashboard({ metrics, loading }: { metrics: DashboardMetrics; loading: boolean }) {
   const { dataSource, ticketLoadFailed } = useTickets()
+  const kpis = useDashboardKpis()
   const unavailable = loading || ticketLoadFailed
   const count = (number: number) => (progress: number) => Math.round(number * progress).toLocaleString('vi-VN')
+  const rateValue = (rate: number | null) => rate === null ? '—' : formatKpiRate(rate)
+  const countRate = (rate: number | null) => rate === null ? undefined : (progress: number) => formatKpiRate(rate * progress)
   const value = (number: number) => unavailable ? '—' : number.toLocaleString('vi-VN')
   const getPercent = (count: number) =>
     metrics.total > 0 ? Math.round((count / metrics.total) * 100) : 0
@@ -93,7 +97,7 @@ export default function Dashboard({ metrics, loading }: { metrics: DashboardMetr
         </section>
       </div>
 
-      <section className="rfp-kpi-section" aria-labelledby="rfp-heading">
+      <section className="rfp-kpi-section" aria-labelledby="rfp-heading" aria-busy={kpis.loading}>
         <div className="enterprise-section-heading">
           <div>
             <h2 id="rfp-heading">Hiệu quả hỗ trợ kỹ thuật</h2>
@@ -105,12 +109,16 @@ export default function Dashboard({ metrics, loading }: { metrics: DashboardMetr
         </div>
         <div className="stats-grid rfp-kpi-grid">
           <StatCard label="Ticket đã xử lý" value={value(metrics.resolved)} count={count(metrics.resolved)} loading={loading} helper="Ở trạng thái hoàn tất" icon={CheckCircle2} tone="blue" />
-          <StatCard label="Tỷ lệ hỗ trợ hữu ích" value="—" helper="Mục tiêu ≥ 80% · Chưa có dữ liệu đánh giá" icon={Sparkles} tone="purple" />
+          <CountUp enabled={kpis.usefulRate !== null}>
+            <StatCard label="Tỷ lệ hỗ trợ hữu ích" value={rateValue(kpis.usefulRate)} count={countRate(kpis.usefulRate)} loading={kpis.loading} helper={`Mục tiêu ≥ 80% · ${kpis.usefulHelper}`} icon={Sparkles} tone="purple" />
+          </CountUp>
           <StatCard label="Thời gian tiết kiệm" value={estimatedSavedTime} count={progress => `${count(metrics.resolved * 3)(progress)}–${count(metrics.resolved * 4)(progress)} phút`} loading={loading} helper="Ước tính 3–4 phút mỗi ticket" icon={CalendarDays} tone="orange" />
           <StatCard label="Tỷ lệ cảnh báo an toàn" value={safetyAlertRate} count={progress => `${((safetyAlertCount / metrics.total) * 100 * progress).toFixed(1)}%`} loading={loading} helper={`${value(safetyAlertCount)}/${value(metrics.total)} ticket có cảnh báo`} icon={ShieldAlert} tone="red" />
-          <StatCard label="Tỷ lệ chuyển tuyến kỹ sư" value="—" helper="Chưa có dữ liệu chuyển tuyến thực tế" icon={CornerUpRight} tone="blue" />
+          <CountUp enabled={kpis.escalationRate !== null}>
+            <StatCard label="Tỷ lệ chuyển tuyến kỹ sư" value={rateValue(kpis.escalationRate)} count={countRate(kpis.escalationRate)} loading={kpis.loading} helper={kpis.escalationHelper} icon={CornerUpRight} tone="blue" />
+          </CountUp>
         </div>
-        <p className="rfp-kpi-note"><Info size={17} aria-hidden="true" /> Ước tính thời gian giả định mọi ticket hoàn tất đều có AI hỗ trợ. Hai chỉ số chưa có dữ liệu sẽ hiển thị dấu gạch ngang.</p>
+        <p className="rfp-kpi-note"><Info size={17} aria-hidden="true" /> Ước tính thời gian giả định mọi ticket hoàn tất đều có AI hỗ trợ.</p>
       </section>
     </div>
   )

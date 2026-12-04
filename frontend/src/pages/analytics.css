@@ -103,6 +103,8 @@
   font-weight: 500;
 }
 
+.analytics-page .analytics-kpi-loading { display: inline-block; }
+
 .analytics-page .analytics-category-list { display: grid; gap: 13px; margin: 0; padding: 0; list-style: none; }
 .analytics-page .analytics-category-label {
   display: flex;

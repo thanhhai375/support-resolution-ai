@@ -17,6 +17,7 @@ export interface CopilotDraft {
   rejection_reason: string | null
 }
 export const isCopilotDemo = (token: string | null) => DEMO_AUTH_ENABLED && readClaims(token)?.demo === true
+export const copilotPackageChanges = new EventTarget()
 const fixtures = new Map<string, CopilotDraft>()
 const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
@@ -91,7 +92,11 @@ export async function getCopilot(ticket: Ticket, token: string | null, generate 
   const key = JSON.stringify([token, body])
   const existing = pending.get(key)
   if (existing) return existing
-  const task = request(`${path}/generate`, token, { method: 'POST', body }).then(r => r.json()).then(parsePackage).finally(() => pending.delete(key))
+  const task = request(`${path}/generate`, token, { method: 'POST', body }).then(async response => {
+    const draft = parsePackage(await response.json())
+    copilotPackageChanges.dispatchEvent(new Event('change'))
+    return draft
+  }).finally(() => pending.delete(key))
   pending.set(key, task)
   return task
 }
@@ -113,11 +118,13 @@ export async function reviewCopilot(ticket: Ticket, token: string | null, curren
     if (result.persisted !== true || result.approval_status !== 'REJECTED') {
       throw new Error('Backend chưa xác nhận lưu trạng thái từ chối. Vui lòng liên hệ đội Backend.')
     }
+    copilotPackageChanges.dispatchEvent(new Event('change'))
     return { ...current, draft, approval_status: 'REJECTED', rejection_reason: reason.trim() }
   }
   const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/approve`, token, { method: 'PATCH', body: JSON.stringify({ draft }) })
   const result = await response.json()
   if (result.persisted !== true || result.approval_status !== 'APPROVED') throw new Error('Backend chưa xác nhận đã lưu bản duyệt.')
+  copilotPackageChanges.dispatchEvent(new Event('change'))
   return { ...current, draft, approval_status: 'APPROVED', rejection_reason: null }
 }
 export async function exportCopilotPdf(ticket: Ticket, token: string | null, data: CopilotDraft): Promise<void> {

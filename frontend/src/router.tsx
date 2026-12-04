@@ -2,6 +2,7 @@ import { createBrowserRouter, Link, Navigate, Outlet } from 'react-router-dom'
 import type { RouteObject } from 'react-router-dom'
 import ProtectedRoute from './components/ProtectedRoute'
 import RequireRole from './components/RequireRole'
+import { DashboardKpisProvider } from './context/DashboardKpisProvider'
 import { TicketsProvider, useTickets } from './context/TicketsProvider'
 import MainLayout from './layouts/MainLayout'
 import Dashboard from './pages/Dashboard'
@@ -43,7 +44,20 @@ export const routes: RouteObject[] = [
         element: <MainLayout />,
         children: [
           { index: true, element: <Navigate to="/dashboard" replace /> },
-          { path: 'dashboard', element: <DashboardRoute /> },
+          {
+            element: <DashboardKpisProvider><Outlet /></DashboardKpisProvider>,
+            children: [
+              { path: 'dashboard', element: <DashboardRoute /> },
+              {
+                path: 'analytics',
+                element: (
+                  <RequireRole allowedRoles={['MANAGER', 'ADMIN']}>
+                    <Analytics />
+                  </RequireRole>
+                ),
+              },
+            ],
+          },
           { path: 'tickets', element: <TicketFeedRoute /> },
           { path: 'tickets/:ticketId', element: <TicketDetail /> },
           {
@@ -59,14 +73,6 @@ export const routes: RouteObject[] = [
             element: (
               <RequireRole allowedRoles={['MANAGER', 'ADMIN']}>
                 <AISettings />
-              </RequireRole>
-            ),
-          },
-          {
-            path: 'analytics',
-            element: (
-              <RequireRole allowedRoles={['MANAGER', 'ADMIN']}>
-                <Analytics />
               </RequireRole>
             ),
           },
