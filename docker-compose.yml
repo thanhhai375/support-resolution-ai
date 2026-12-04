@@ -1,45 +1,32 @@
 # ==============================================================
+# SONGNHAT COPILOT — Production stack
 #
-#  SONGNHAT COPILOT — Full-Stack Docker Compose (CRM-63 / WP-06)
+# Run from the repository root:
+#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
 #
-#  Services                 Container              Port
-#  ───────────────────────  ─────────────────────  ──────────
-#  1. PostgreSQL DB         songnhat-db            5432
-#  2. DB Schema Init        songnhat-db-init       (one-shot)
-#  3. Camunda BPMN Engine   songnhat-camunda        8088
-#  4. FastAPI Backend       songnhat-backend       8000
-#  5. React Frontend        songnhat-frontend      80
+# Stop without deleting persistent data:
+#   docker compose --env-file .env.production -f docker-compose.prod.yml down
 #
-#  Usage:
-#    docker compose up -d          # start everything
-#    docker compose down -v        # stop + remove volumes
-#    docker compose logs -f        # stream all logs
-#
+# Remove persistent data (DESTRUCTIVE):
+#   docker compose --env-file .env.production -f docker-compose.prod.yml down -v
 # ==============================================================
 
-name: songnhat-copilot
+name: songnhat-copilot-production
 
 networks:
   songnhat-net:
     driver: bridge
 
 services:
-
-  # ============================================================
-  # 1. PostgreSQL Database
-  # ============================================================
   db:
     image: postgres:16-alpine
-    container_name: songnhat-db
     restart: unless-stopped
     networks:
       - songnhat-net
     environment:
-      POSTGRES_USER:     ${POSTGRES_USER:-songnhat}
+      POSTGRES_USER: ${POSTGRES_USER:-songnhat}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-songnhat_dev}
-      POSTGRES_DB:       ${POSTGRES_DB:-songnhat_copilot}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      POSTGRES_DB: ${POSTGRES_DB:-songnhat_copilot}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./backups:/backups
@@ -47,14 +34,15 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 15
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
 
-  # ============================================================
-  # 2. Database Schema Initialisation (one-shot)
-  # ============================================================
+  # Runs schema.sql once after PostgreSQL is healthy.
+  # schema.sql uses CREATE TABLE IF NOT EXISTS / ON CONFLICT and is re-runnable.
   db-init:
     image: postgres:16-alpine
-    container_name: songnhat-db-init
     restart: "no"
     networks:
       - songnhat-net
@@ -77,14 +65,12 @@ services:
       - ON_ERROR_STOP=1
       - -f
       - /schema.sql
+    security_opt:
+      - no-new-privileges:true
 
-  # ============================================================
-  # 3. Camunda BPMN Engine (Operaton — Camunda 7-compatible)
-  # CRM-63: gộp từ camunda/docker-compose.camunda.yml
-  # ============================================================
+  # Operaton is Camunda 7 REST/BPMN compatible.
   camunda:
-    image: operaton/operaton:latest
-    container_name: songnhat-camunda
+    image: ${OPERATON_IMAGE:-operaton/operaton:latest}
     restart: unless-stopped
     networks:
       - songnhat-net
@@ -93,7 +79,7 @@ services:
     volumes:
       - ./camunda/ticket-triage.bpmn:/operaton/configuration/resources/ticket-triage.bpmn:ro
       - camunda_data:/operaton/operaton-h2-default
-    # Đảm bảo quyền ghi vào volume H2 mặc định của operaton (uid=1000) khi khởi tạo mới
+    # Preserve the ownership workaround already used by the development compose.
     user: "0:0"
     entrypoint:
       - /sbin/tini
@@ -102,71 +88,61 @@ services:
       - -c
       - chown -R operaton:operaton /operaton/operaton-h2-default && exec su -s /bin/sh operaton -c "./operaton.sh"
     healthcheck:
-      test:
-        - CMD-SHELL
-        - wget -qO- http://localhost:8080/engine-rest/engine || curl -fsS http://localhost:8080/engine-rest/engine || exit 1
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/engine-rest/engine >/dev/null 2>&1 || curl -fsS http://localhost:8080/engine-rest/engine >/dev/null 2>&1 || exit 1"]
       interval: 10s
       timeout: 5s
-      retries: 12
-      start_period: 30s
+      retries: 18
+      start_period: 60s
+    security_opt:
+      - no-new-privileges:true
 
-  # ============================================================
-  # 4. FastAPI Backend
-  # ============================================================
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: songnhat-backend
     restart: unless-stopped
     networks:
       - songnhat-net
     depends_on:
-      db:
-        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       camunda:
         condition: service_healthy
     environment:
-      # Overide defaults from config.py for Docker networking
-      HOST:     0.0.0.0
-      PORT:     8000
-      # Database URL — used if/when SQLAlchemy is wired up
-      DATABASE_URL: postgresql://${POSTGRES_USER:-songnhat}:${POSTGRES_PASSWORD:-songnhat_dev}@db:5432/${POSTGRES_DB:-songnhat_copilot}
-      # Pass through the remaining settings
-      POSTGRES_USER:     ${POSTGRES_USER:-songnhat}
+      HOST: 0.0.0.0
+      PORT: 8000
+      POSTGRES_USER: ${POSTGRES_USER:-songnhat}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-songnhat_dev}
-      POSTGRES_DB:       ${POSTGRES_DB:-songnhat_copilot}
-      JWT_SECRET_KEY:               ${JWT_SECRET_KEY:-dev-only-secret-change-me}
-      JWT_ALGORITHM:                ${JWT_ALGORITHM:-HS256}
-      ACCESS_TOKEN_EXPIRE_MINUTES:  ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
-      SEED_ADMIN_EMAIL:             ${SEED_ADMIN_EMAIL:-admin@example.com}
-      SEED_ADMIN_PASSWORD:          ${SEED_ADMIN_PASSWORD:-Admin@123}
-      # Camunda URL — backend gọi thẳng qua Docker internal network
+      POSTGRES_DB: ${POSTGRES_DB:-songnhat_copilot}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-songnhat}:${POSTGRES_PASSWORD:-songnhat_dev}@db:5432/${POSTGRES_DB:-songnhat_copilot}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-secret-change-me}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-60}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@example.com}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Admin@123}
       CAMUNDA_URL: http://camunda:8080
-      CORS_ORIGINS: >-
-        ["http://localhost", "http://localhost:80", "http://127.0.0.1"]
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost"]}
+    # Production command: deliberately no --reload.
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
     ports:
-      - "8000:8000"
+      - "${BACKEND_PORT:-8000}:8000"
     volumes:
-      # Hot-reload: mount source so code changes reflect without rebuild
-      - ./backend:/app
-      # Persistent runtime data for backend (uploads, quarantine, etc.)
       - backend_data:/app/runtime_data
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/docs')\" || exit 1"]
-      interval: 10s
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/docs', timeout=3)\" || exit 1"]
+      interval: 15s
       timeout: 5s
-      retries: 6
-      start_period: 20s
+      retries: 8
+      start_period: 45s
+    security_opt:
+      - no-new-privileges:true
 
-  # ============================================================
-  # 5. React Frontend (Vite build → Nginx)
-  # ============================================================
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: songnhat-frontend
     restart: unless-stopped
     networks:
       - songnhat-net
@@ -174,17 +150,16 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "80:80"
+      - "${FRONTEND_PORT:-80}:80"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:80/ || curl -fsS http://localhost:80/ || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://localhost:80/ >/dev/null 2>&1 || curl -fsS http://localhost:80/ >/dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 5s
-      retries: 5
-      start_period: 10s
+      retries: 8
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
 
-# ==============================================================
-# Volumes — độc lập, không mất dữ liệu khi recreate container
-# ==============================================================
 volumes:
   pgdata:
     driver: local
