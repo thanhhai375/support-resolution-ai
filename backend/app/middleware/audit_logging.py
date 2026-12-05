@@ -1,6 +1,6 @@
 """Audit logging middleware for security-sensitive CRM operations (CRM-60)."""
 from __future__ import annotations
-import logging, re
+import asyncio, logging, re
 from typing import Callable
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -24,9 +24,15 @@ class AuditLoggingMiddleware(BaseHTTPMiddleware):
         match = re.search(r"/api/v1/copilot/([^/]+)/(approve|reject)$", path)
         if match and method == "PATCH":
             return ("TICKET_APPROVE" if match.group(2) == "approve" else "TICKET_REJECT", "ticket", match.group(1))
-        match = re.search(r"/api/v1/copilot/([^/]+)/export$", path)
+        match = re.search(r"/api/tickets/([^/]+)(?:/copilot)?/(approve|reject)$", path)
+        if match and method == "PATCH":
+            return ("TICKET_APPROVE" if match.group(2) == "approve" else "TICKET_REJECT", "ticket", match.group(1))
+        match = re.search(r"(?:/api/v1/copilot/([^/]+)/export|/api/tickets/([^/]+)/copilot/export)$", path)
         if match and method == "GET":
-            return "PDF_EXPORT", "ticket", match.group(1)
+            return "PDF_EXPORT", "ticket", match.group(1) or match.group(2)
+        if path.startswith("/api/auth/users") and method == "PATCH":
+            target_part = path[len("/api/auth/users"):].strip("/") or None
+            return "USER_ACCESS_UPDATE", "user", target_part
         return None
 
     async def dispatch(self, request: Request, call_next) -> Response:
@@ -62,16 +68,20 @@ class AuditLoggingMiddleware(BaseHTTPMiddleware):
             else:
                 session_factory = self.session_factory
             from models import AuditLog
-            async with session_factory() as db:
-                db.add(AuditLog(
-                    action=action, resource_type=resource_type, resource_id=resource_id,
-                    actor_email=actor_email, actor_role=actor_role,
-                    ip_address=request.client.host if request.client else None,
-                    user_agent=request.headers.get("user-agent", "")[:500] or None,
-                    status_code=response.status_code,
-                    details={"method": request.method, "path": request.url.path},
-                ))
-                await db.commit()
+
+            async def _persist_audit() -> None:
+                async with session_factory() as db:
+                    db.add(AuditLog(
+                        action=action, resource_type=resource_type, resource_id=resource_id,
+                        actor_email=actor_email, actor_role=actor_role,
+                        ip_address=request.client.host if request.client else None,
+                        user_agent=request.headers.get("user-agent", "")[:500] or None,
+                        status_code=response.status_code,
+                        details={"method": request.method, "path": request.url.path},
+                    ))
+                    await db.commit()
+
+            await asyncio.wait_for(_persist_audit(), timeout=1.5)
         except Exception:
-            logger.exception("Failed to persist CRM audit event: %s", action)
+            logger.debug("Audit event persistence skipped or failed: %s", action, exc_info=True)
         return response

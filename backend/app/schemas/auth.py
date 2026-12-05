@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field
 
 
 class LoginRequest(BaseModel):
@@ -24,6 +24,33 @@ class UserResponse(BaseModel):
     email: EmailStr
     role: str
     full_name: str
+
+
+class ManagedUserResponse(BaseModel):
+    id: str
+    email: EmailStr
+    full_name: str
+    fullName: str
+    role: Literal["STAFF", "ENGINEER", "MANAGER", "ADMIN"]
+    legacy_role: str
+    is_active: bool
+    isActive: bool
+    is_protected: bool = False
+
+
+class UpdateManagedUserRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    user_id: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("user_id", "userId", "id", "email"),
+    )
+    role: str | None = None
+    is_active: bool | None = Field(
+        default=None,
+        validation_alias=AliasChoices("is_active", "isActive", "active"),
+    )
+    reason: str | None = None
 
 
 class RevokeTargetRequest(BaseModel):

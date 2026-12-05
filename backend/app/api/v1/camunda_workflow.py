@@ -1,7 +1,8 @@
-"""FastAPI router for Camunda 7 BPMN Ticket Triage, Approval APIs & PDF Export (CRM-44, CRM-58, CRM-59, CRM-69).
+"""FastAPI router for Camunda 7 BPMN Ticket Triage, Approval APIs, PDF Export & KPI Stats (CRM-44, CRM-58, CRM-59, CRM-69, CRM-77).
 
 Exposes:
   - `POST  /api/copilot/analyze`
+  - `GET   /api/copilot/kpi` (alias: `/api/copilot/stats`, `/api/v1/copilot/kpi`)
   - `GET   /api/copilot/process/{ticket_id}/status`
   - `GET   /api/v1/copilot/{ticket_id}/approval`
   - `PATCH /api/v1/copilot/{ticket_id}/approve`
@@ -30,7 +31,8 @@ approval_router = APIRouter(prefix="/api/v1/copilot", tags=["Copilot Approval"])
 
 from app.api.deps import get_current_user, require_role, require_role as _require_role  # noqa: E402
 from app.main import get_db  # noqa: E402  (imported after routers exist to prevent circular ImportError)
-from app.repositories import user_repository  # noqa: E402
+from app.repositories import revocation_repository, user_repository  # noqa: E402
+from app.services import auth_service  # noqa: E402
 
 from app.camunda.worker import (  # noqa: E402
     ProcessAlreadyReviewedError,
@@ -125,6 +127,173 @@ async def get_copilot_process_status(ticket_id: str) -> dict[str, Any]:
             detail=f"No Camunda BPMN process instance found for ticket '{ticket_id}'",
         )
     return record
+
+
+async def compute_copilot_kpi_stats(db: Optional[AsyncSession] = None) -> dict[str, Any]:
+    """Aggregate Copilot KPIs (Useful Assistance Rate & Engineer Escalation Rate) from DB (CRM-77)."""
+    from models import Category, CopilotPackage, Ticket
+
+    async def _query(session: AsyncSession) -> tuple[list[tuple[Any, Any]], list[Any]]:
+        ticket_stmt = select(Ticket, Category.code).outerjoin(Category, Ticket.category_id == Category.id)
+        ticket_rows = list((await session.execute(ticket_stmt)).all())
+        pkg_stmt = select(CopilotPackage).order_by(
+            CopilotPackage.updated_at.desc(),
+            CopilotPackage.created_at.desc(),
+        )
+        pkg_rows = list((await session.execute(pkg_stmt)).scalars().all())
+        return ticket_rows, pkg_rows
+
+    if db is not None and hasattr(db, "execute"):
+        ticket_rows, pkg_rows = await _query(db)
+    else:
+        import app.main as app_main
+
+        await app_main.ensure_db_initialized()
+        async with app_main.AsyncSessionLocal() as session:
+            if not hasattr(session, "execute"):
+                ticket_rows, pkg_rows = [], []
+            else:
+                ticket_rows, pkg_rows = await _query(session)
+
+    latest_pkg_by_ticket: dict[Any, Any] = {}
+    for pkg in pkg_rows:
+        if pkg.ticket_id not in latest_pkg_by_ticket:
+            latest_pkg_by_ticket[pkg.ticket_id] = pkg
+
+    latest_packages = list(latest_pkg_by_ticket.values())
+    total_packages = len(latest_packages)
+    approved_packages = sum(
+        1 for p in latest_packages if _normalize_approval_status(p.approval_status) == "APPROVED"
+    )
+    rejected_packages = sum(
+        1 for p in latest_packages if _normalize_approval_status(p.approval_status) == "REJECTED"
+    )
+    pending_packages = sum(
+        1 for p in latest_packages if _normalize_approval_status(p.approval_status) == "PENDING"
+    )
+    reviewed_packages = approved_packages + rejected_packages
+    hold_packages = sum(
+        1 for p in latest_packages if str(getattr(p, "package_status", "") or "").strip().upper() == "HOLD"
+    )
+    useful_packages = sum(
+        1
+        for p in latest_packages
+        if str(getattr(p, "package_status", "COMPLETED") or "COMPLETED").strip().upper() != "HOLD"
+        and _normalize_approval_status(p.approval_status) != "REJECTED"
+    )
+
+    useful_assistance_rate = (
+        round((approved_packages / reviewed_packages) * 100.0, 1) if reviewed_packages > 0 else 0.0
+    )
+
+    grounding_vals = [
+        float(p.grounding_score) for p in latest_packages if getattr(p, "grounding_score", None) is not None
+    ]
+    average_grounding_score = (
+        round((sum(grounding_vals) / len(grounding_vals)) * 100.0, 1) if grounding_vals else 0.0
+    )
+    latency_vals = [float(p.latency_ms) for p in latest_packages if getattr(p, "latency_ms", None) is not None]
+    average_latency_ms = round(sum(latency_vals) / len(latency_vals), 2) if latency_vals else 0.0
+
+    total_tickets = len(ticket_rows)
+    resolved_tickets = sum(
+        1 for t, _ in ticket_rows if str(getattr(t, "status", "") or "").strip().upper() in {"RESOLVED", "CLOSED"}
+    )
+    hazard_escalated_tickets = sum(1 for t, _ in ticket_rows if bool(getattr(t, "is_hazard_escalated", False)))
+
+    escalated_tickets = 0
+    for ticket, category_code in ticket_rows:
+        pkg = latest_pkg_by_ticket.get(ticket.id)
+        is_hazard = bool(getattr(ticket, "is_hazard_escalated", False))
+        if pkg is not None:
+            pkg_intent = str(getattr(pkg, "intent", "") or "").strip().upper()
+            pkg_status = str(getattr(pkg, "package_status", "") or "").strip().upper()
+            pkg_approval = _normalize_approval_status(pkg.approval_status)
+            if (
+                is_hazard
+                or pkg_intent == "TECHNICAL_ESCALATION"
+                or pkg_status == "HOLD"
+                or pkg_approval == "REJECTED"
+            ):
+                escalated_tickets += 1
+        else:
+            if is_hazard or str(category_code or "").strip().upper() == "TECHNICAL_ESCALATION":
+                escalated_tickets += 1
+
+    escalated_packages = sum(
+        1
+        for p in latest_packages
+        if str(getattr(p, "intent", "") or "").strip().upper() == "TECHNICAL_ESCALATION"
+        or str(getattr(p, "package_status", "") or "").strip().upper() == "HOLD"
+        or _normalize_approval_status(p.approval_status) == "REJECTED"
+    )
+
+    if total_tickets > 0:
+        escalation_denominator = total_tickets
+        escalated_count = escalated_tickets
+        safety_alert_rate = round((hazard_escalated_tickets / total_tickets) * 100.0, 1)
+    elif total_packages > 0:
+        escalation_denominator = total_packages
+        escalated_count = escalated_packages
+        safety_alert_rate = 0.0
+    else:
+        escalation_denominator = 0
+        escalated_count = 0
+        safety_alert_rate = 0.0
+
+    engineer_escalation_rate = (
+        round((escalated_count / escalation_denominator) * 100.0, 1) if escalation_denominator > 0 else 0.0
+    )
+
+    has_review_data = reviewed_packages > 0
+    has_escalation_data = escalation_denominator > 0
+
+    return {
+        "useful_assistance_rate": useful_assistance_rate,
+        "usefulAssistanceRate": useful_assistance_rate,
+        "useful_assistance_target": 80.0,
+        "engineer_escalation_rate": engineer_escalation_rate,
+        "engineerEscalationRate": engineer_escalation_rate,
+        "escalation_rate": engineer_escalation_rate,
+        "safety_alert_rate": safety_alert_rate,
+        "safetyAlertRate": safety_alert_rate,
+        "total_tickets": total_tickets,
+        "totalTickets": total_tickets,
+        "resolved_tickets": resolved_tickets,
+        "resolvedTickets": resolved_tickets,
+        "hazard_escalated_tickets": hazard_escalated_tickets,
+        "escalated_tickets": escalated_count,
+        "escalatedTickets": escalated_count,
+        "escalation_denominator": escalation_denominator,
+        "total_packages": total_packages,
+        "totalPackages": total_packages,
+        "useful_packages": useful_packages,
+        "escalated_packages": escalated_packages,
+        "reviewed_packages": reviewed_packages,
+        "reviewedPackages": reviewed_packages,
+        "approved_packages": approved_packages,
+        "approvedPackages": approved_packages,
+        "rejected_packages": rejected_packages,
+        "rejectedPackages": rejected_packages,
+        "pending_packages": pending_packages,
+        "pendingPackages": pending_packages,
+        "hold_packages": hold_packages,
+        "average_grounding_score": average_grounding_score,
+        "average_latency_ms": average_latency_ms,
+        "has_review_data": has_review_data,
+        "hasReviewData": has_review_data,
+        "has_escalation_data": has_escalation_data,
+        "hasEscalationData": has_escalation_data,
+    }
+
+
+@router.get("/kpi")
+@router.get("/stats")
+async def get_copilot_kpi_statistics(
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Return Copilot KPI statistics from DB for Dashboard RFP Annex E cards (CRM-77)."""
+    return await compute_copilot_kpi_stats(db=db)
 
 
 # --- Approval API (CRM-41 / CRM-44 / CRM-58 / CRM-69) --------------------------------------
@@ -454,6 +623,15 @@ async def _review(
     return body
 
 
+@approval_router.get("/kpi")
+async def get_copilot_kpi_v1_alias(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_viewer_role),
+) -> dict[str, Any]:
+    """v1 alias returning Copilot KPI statistics from DB (CRM-77)."""
+    return await compute_copilot_kpi_stats(db=db)
+
+
 @approval_router.get("/{ticket_id}/approval")
 async def get_copilot_approval(
     ticket_id: str,
@@ -653,14 +831,46 @@ def _build_customer_pdf(ticket: Any, package: Any, engineer_name: str) -> bytes:
     return buffer.getvalue()
 
 
+def _extract_package_source_ids_and_validate_statuses(package: Any) -> list[str]:
+    """Extract cited knowledge source identifiers and reject non-exportable citation statuses."""
+    cited_source_ids: list[str] = []
+    raw_citations = getattr(package, "citations", None)
+    if not isinstance(raw_citations, list):
+        return cited_source_ids
+
+    forbidden_statuses = {"withdrawn", "revoked", "superseded", "draft", "unapproved", "restricted"}
+    for cit in raw_citations:
+        if not isinstance(cit, dict):
+            continue
+        cit_status = str(cit.get("status") or "current").strip().lower()
+        if cit_status in forbidden_statuses:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Knowledge source status '{cit_status}' is not permitted for export",
+            )
+        for key in ("passage_id", "source_id", "id", "document_code"):
+            val = cit.get(key)
+            if val is not None and str(val).strip():
+                val_str = str(val).strip()
+                if val_str not in cited_source_ids:
+                    cited_source_ids.append(val_str)
+    return cited_source_ids
+
+
 @approval_router.get("/{ticket_id}/export")
 async def export_approved_response(
     ticket_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(_export_user),
 ) -> StreamingResponse:
-    """Export the approved customer-facing response as a sanitized PDF (CRM-59 / CRM-60)."""
-    from models import CopilotPackage, Ticket
+    """Export the approved customer-facing response as a sanitized PDF (CRM-59 / CRM-60 / CRM-77)."""
+    from models import CopilotPackage, KnowledgePassage, Ticket
+
+    if not revocation_repository.is_authoritative_check_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authoritative authorization service unavailable; failing closed",
+        )
 
     try:
         parsed_id = uuid.UUID(ticket_id)
@@ -668,7 +878,13 @@ async def export_approved_response(
         parsed_id = _to_uuid(ticket_id)
 
     ticket = (await db.execute(select(Ticket).where(Ticket.id == parsed_id))).scalars().first()
-    package = (await db.execute(select(CopilotPackage).where(CopilotPackage.ticket_id == parsed_id))).scalars().first()
+    package = (
+        await db.execute(
+            select(CopilotPackage)
+            .where(CopilotPackage.ticket_id == parsed_id)
+            .order_by(CopilotPackage.updated_at.desc(), CopilotPackage.created_at.desc())
+        )
+    ).scalars().first()
     if ticket is None or package is None:
         raise HTTPException(status_code=404, detail="Ticket or Copilot response not found")
     if str(package.approval_status).upper() != "APPROVED":
@@ -676,10 +892,95 @@ async def export_approved_response(
     if not package.reviewed_by:
         raise HTTPException(status_code=409, detail="Approval reviewer is missing")
 
+    cited_source_ids = _extract_package_source_ids_and_validate_statuses(package)
+
+    # Also verify live PostgreSQL knowledge_passages approval/withdrawal status when cited by UUID.
+    if isinstance(db, AsyncSession) and cited_source_ids:
+        passage_uuids: list[uuid.UUID] = []
+        for sid in cited_source_ids:
+            try:
+                passage_uuids.append(uuid.UUID(sid))
+            except ValueError:
+                pass
+        if passage_uuids:
+            kp_rows = (
+                await db.execute(
+                    select(KnowledgePassage).where(KnowledgePassage.id.in_(passage_uuids))
+                )
+            ).scalars().all()
+            for kp in kp_rows:
+                if not kp.is_approved:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"Knowledge passage '{kp.id}' is no longer approved for export",
+                    )
+                meta = kp.passage_metadata if isinstance(kp.passage_metadata, dict) else {}
+                kp_status = str(meta.get("status") or "current").strip().lower()
+                if kp_status in {"withdrawn", "revoked", "superseded", "draft", "unapproved", "restricted"}:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"Knowledge passage '{kp.id}' has status '{kp_status}' and cannot be exported",
+                    )
+                if kp.document_code and kp.document_code not in cited_source_ids:
+                    cited_source_ids.append(kp.document_code)
+
     reviewer = user_repository.get_user_by_email(package.reviewed_by)
-    reviewer_role = (reviewer or {}).get("role", "")
-    if reviewer_role not in {"technical_approver", "ENGINEER", "engineer"}:
-        raise HTTPException(status_code=403, detail="Response must be approved by an ENGINEER")
+    raw_reviewer_role = (reviewer or {}).get("role", "")
+    normalized_reviewer_role = (
+        _CRM40_ROLE_TO_LEGACY.get(str(raw_reviewer_role).strip().upper(), str(raw_reviewer_role).strip().lower())
+        if raw_reviewer_role
+        else None
+    )
+
+    normalized_caller = _normalize_user_for_legacy_guard(current_user)
+    candidate_case_ids = [
+        cid
+        for cid in dict.fromkeys(
+            [
+                str(ticket_id),
+                str(getattr(ticket, "id", "") or ""),
+                str(getattr(ticket, "ticket_number", "") or ""),
+            ]
+        )
+        if cid
+    ]
+    revoked_case_id = next(
+        (cid for cid in candidate_case_ids if revocation_repository.is_case_revoked(cid)),
+        None,
+    )
+    allowed_cases = normalized_caller.get("allowed_cases")
+    if revoked_case_id is not None:
+        effective_case_id = revoked_case_id
+    elif allowed_cases is not None:
+        effective_case_id = next(
+            (cid for cid in candidate_case_ids if cid in allowed_cases),
+            candidate_case_ids[0],
+        )
+    else:
+        effective_case_id = str(getattr(ticket, "ticket_number", None) or getattr(ticket, "id", None) or ticket_id)
+
+    effective_account_id = getattr(ticket, "account_id", None) or getattr(ticket, "account_key", None)
+
+    try:
+        auth_service.verify_export_access(
+            normalized_caller,
+            case_id=effective_case_id,
+            account_id=effective_account_id,
+            source_ids=cited_source_ids,
+            approved_by_role=normalized_reviewer_role,
+            requires_technical_approval=True,
+        )
+    except auth_service.PolicyServiceUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except (auth_service.AccessRevokedError, auth_service.InsufficientScopeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
     engineer_name = (reviewer or {}).get("full_name") or "Kỹ sư phê duyệt"
     pdf_bytes = _build_customer_pdf(ticket, package, engineer_name)
     filename = f"SongNhat_Response_{_public_text(ticket.ticket_number or str(ticket.id))}.pdf"
