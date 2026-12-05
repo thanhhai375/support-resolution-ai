@@ -191,12 +191,78 @@ def test_flow3_approve_without_token_should_be_rejected(e2e_client):
 
 # ───────────────────────────── Flow 4 ─────────────────────────────
 
-def test_flow4_export_pdf(e2e_app):
-    """Export PDF: documented skip khi endpoint chưa tồn tại (CRM-41 đang In Progress)."""
-    export_paths = [
-        r.path for r in e2e_app.routes
-        if "export" in getattr(r, "path", "") and "access/export-check" not in r.path
-    ]
-    if not export_paths:
-        pytest.skip("Endpoint export PDF chưa implement (CRM-41 In Progress) - documented skip theo CRM-48")
-    pytest.fail(f"Đã có endpoint export {export_paths}: hãy viết test cho Flow 4 rồi bỏ skip này")
+def _pdf_text(content: bytes) -> str:
+    from io import BytesIO
+
+    from pypdf import PdfReader
+
+    return "\n".join(p.extract_text() or "" for p in PdfReader(BytesIO(content)).pages)
+
+
+FORBIDDEN_IN_PDF = ("system prompt", "internal_secret", "private key", "ghi chú nội bộ")
+
+
+def test_flow4_export_pdf_after_approval(e2e_client, e2e_tokens, e2e_users, e2e_ingested):
+    """Flow 4: sinh Support Package -> ENGINEER duyệt -> export PDF; PDF sạch thông tin nội bộ và email."""
+    import os
+
+    staff, engineer = e2e_tokens["staff"], e2e_tokens["engineer"]
+    ticket_id = _create_ticket(e2e_client, staff, NORMAL_TEXT, title="E2E export PDF")
+
+    gen = e2e_client.post(
+        f"/api/tickets/{ticket_id}/copilot/generate",
+        json={"ticket_description": NORMAL_TEXT},
+        headers=staff,
+    )
+    assert gen.status_code == 200, gen.text
+
+    approved = e2e_client.patch(
+        f"/api/v1/copilot/{ticket_id}/approve",
+        json={"approved_by": e2e_users["engineer"]["email"]},
+        headers=engineer,
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["approval_status"] == "APPROVED"
+
+    res = e2e_client.get(f"/api/v1/copilot/{ticket_id}/export", headers=engineer)
+    assert res.status_code == 200, res.text[:300]
+    assert res.headers.get("content-type", "").startswith("application/pdf")
+    assert res.content.startswith(b"%PDF-")
+
+    text = _pdf_text(res.content).lower()
+    assert text.strip(), "PDF không trích xuất được chữ nào"
+    for marker in FORBIDDEN_IN_PDF:
+        assert marker not in text, f"PDF chứa chuỗi nội bộ: {marker}"
+    for key in ("staff", "engineer"):
+        assert e2e_users[key]["email"].lower() not in text, f"PDF lộ email của {key}"
+
+    # Lưu PDF làm bằng chứng nghiệm thu khi đặt biến E2E_EVIDENCE_DIR
+    out_dir = os.environ.get("E2E_EVIDENCE_DIR")
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        with open(os.path.join(out_dir, "flow4_approved_response.pdf"), "wb") as f:
+            f.write(res.content)
+
+
+def test_flow4_export_blocked_before_approval(e2e_client, e2e_tokens, e2e_ingested):
+    """Chưa duyệt thì không được export (409)."""
+    staff, engineer = e2e_tokens["staff"], e2e_tokens["engineer"]
+    ticket_id = _create_ticket(e2e_client, staff, NORMAL_TEXT, title="E2E export before approve")
+    gen = e2e_client.post(
+        f"/api/tickets/{ticket_id}/copilot/generate",
+        json={"ticket_description": NORMAL_TEXT},
+        headers=staff,
+    )
+    assert gen.status_code == 200, gen.text
+    res = e2e_client.get(f"/api/v1/copilot/{ticket_id}/export", headers=engineer)
+    assert res.status_code == 409, res.text
+
+
+def test_flow4_export_requires_login(e2e_client):
+    res = e2e_client.get(f"/api/v1/copilot/{uuid.uuid4()}/export")
+    assert res.status_code in (401, 403), res.text
+
+
+def test_flow4_export_unknown_ticket_returns_404(e2e_client, e2e_tokens):
+    res = e2e_client.get(f"/api/v1/copilot/{uuid.uuid4()}/export", headers=e2e_tokens["engineer"])
+    assert res.status_code == 404, res.text
