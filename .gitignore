@@ -11,6 +11,8 @@ __pycache__/
 backups/*.dump
 backups/*.sql.gz
 backups/*.sha256
+backups/*.ledger.csv
+backups/*.ledger.json
 
 # Editor / OS
 .vscode/

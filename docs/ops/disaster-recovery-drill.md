@@ -1,8 +1,8 @@
 # Hướng dẫn Vận hành & Kịch bản Diễn tập Phục hồi Thảm họa
 
 > **Dự án:** SongNhat Copilot  
-> **Phiên bản:** CRM-63 / WP-06 & Infra  
-> **Cập nhật:** 2026-11-29  
+> **Phiên bản:** CRM-63 / CRM-80 (WP-06 & Infra)  
+> **Cập nhật:** 2026-12-05  
 > **Phụ trách:** Tấn Triều (WP-06 & Infra)
 
 ---
@@ -95,9 +95,9 @@ docker compose down -v
 
 | Chỉ số | Mục tiêu | Phương pháp |
 |--------|----------|-------------|
-| **RPO** (Recovery Point Objective) | < 24 giờ | Cron backup hàng ngày lúc 02:00 UTC |
-| **RTO** (Recovery Time Objective) | < 4 giờ | Script `restore_db.sh` tự động |
-| **SLA Invalidation** | ≤ 5 phút | `deletion_ledgers` + revocation ngay lập tức |
+| **RPO** (Recovery Point Objective) | < 24 giờ | Cron backup hàng ngày lúc 02:00 UTC (`backup_db.sh` / `backup_db.ps1`) |
+| **RTO** (Recovery Time Objective) | < 4 giờ | Script `restore_db.sh` / `restore_db.ps1` tự động + Deletion Ledger Replay |
+| **SLA Invalidation** | ≤ 5 phút | `deletion_ledgers` + revocation ngay lập tức + tự động replay sau restore |
 
 ### 2.2 Thiết lập Cronjob hàng ngày (RPO < 24h)
 
@@ -114,12 +114,22 @@ crontab -e
 
 ### 2.3 Quy trình backup thủ công
 
+**Linux / macOS / Git Bash:**
+
 ```bash
-# Backup ngay lập tức
+# Backup ngay lập tức (kèm snapshot ledger)
 ./scripts/backup_db.sh
 
 # Kết quả: backups/songnhat_copilot_YYYYMMDD_HHMMSS.dump
 #          backups/songnhat_copilot_YYYYMMDD_HHMMSS.dump.sha256
+#          backups/songnhat_copilot_YYYYMMDD_HHMMSS.ledger.csv
+```
+
+**Windows PowerShell:**
+
+```powershell
+# Backup an toàn binary qua docker exec + docker cp
+.\scripts\backup_db.ps1
 ```
 
 **Cấu hình có thể ghi đè qua biến môi trường:**
@@ -133,14 +143,26 @@ RETENTION_DAYS=7 \
 ./scripts/backup_db.sh
 ```
 
-### 2.4 Quy trình phục hồi
+### 2.4 Quy trình phục hồi & Deletion Ledger Replay
+
+Cả `scripts/restore_db.sh` và `scripts/restore_db.ps1` đều tự động:
+1. Xác minh checksum `SHA256` và cấu trúc archive bằng `pg_restore --list`.
+2. Trước khi ngắt kết nối và chạy `pg_restore`, xuất các bản ghi từ `deletion_ledgers` hiện hành (hoặc dùng file dự phòng `--ledger-file` / `-LedgerFile` nếu DB gốc bị mất trắng).
+3. Chạy `pg_restore --clean --if-exists --no-owner --no-privileges`.
+4. Phát lại toàn bộ `deletion_ledgers` (`scripts/replay_deletion_ledger.sql`) lên DB vừa khôi phục để đảm bảo dữ liệu đã thu hồi/xóa không bị "sống lại".
+5. Đo thời gian RTO, kiểm tra `pg_isready` và chạy health check bảng chính.
 
 ```bash
-# Phục hồi từ file cụ thể (có xác nhận tương tác)
-./scripts/restore_db.sh backups/songnhat_copilot_20261129_020000.dump
-
-# Phục hồi từ bản backup mới nhất (không tương tác — dùng cho automation)
+# Linux / macOS / Git Bash
+./scripts/restore_db.sh backups/songnhat_copilot_20261205_170653.dump
 ./scripts/restore_db.sh --latest --yes
+./scripts/restore_db.sh --latest --yes --ledger-file backups/external_ledger.csv
+```
+
+```powershell
+# Windows PowerShell
+.\scripts\restore_db.ps1 -Latest -Yes
+.\scripts\restore_db.ps1 -Latest -Yes -LedgerFile .\backups\external_ledger.csv
 ```
 
 ---
@@ -267,6 +289,8 @@ curl -sf http://localhost:8000/docs > /dev/null && echo "Backend OK ✅" || echo
 
 ### Bảng kết quả đo thời gian thực tế
 
+#### Đợt 1 — 01/12/2026 (CRM-63)
+
 - **Ngày diễn tập:** `01/12/2026`
 - **Môi trường:** Docker Compose 4 container chính (`postgres:16-alpine`, `operaton/operaton:latest`, FastAPI, React Nginx)
 
@@ -277,8 +301,65 @@ curl -sf http://localhost:8000/docs > /dev/null && echo "Backend OK ✅" || echo
 | **RTO tổng cộng** | **< 4 giờ (`14,400s`)** | **`2s`** | **PASS** ✅ |
 | Toàn vẹn dữ liệu | 100% bảng & bản ghi | 13 bảng khôi phục nguyên vẹn (`pg_restore` exit 0) | **PASS** ✅ |
 
+#### Đợt 2 — 05/12/2026 (CRM-80: PowerShell + Bash + Deletion Ledger Replay)
+
+- **Ngày diễn tập:** `05/12/2026` (`17:06–17:07 UTC` / `06/12/2026 00:06–00:07 UTC+7`)
+- **Môi trường:** Docker Desktop (`songnhat-db` `postgres:16-alpine` healthy, stack 5 container CRM-81)
+- **Kịch bản kiểm chứng:**
+  1. **PowerShell (`backup_db.ps1` + `restore_db.ps1 -Latest -Yes`):** Tạo dữ liệu trước backup (`DR-KP-KEEP-002`, `DR-KP-REVOKE-001`, `DR-TK-DELETE-001`) → Backup → Sau backup thêm `DR-KP-POST-003` và 3 bản ghi `deletion_ledgers` (`WITHDRAW` cho `DR-KP-REVOKE-001`, `DELETE_REQUEST` cho `DR-TK-DELETE-001` và `DR-KP-POST-003`) → Giả lập sự cố `DROP TABLE knowledge_passages CASCADE` → Restore bằng `.\scripts\restore_db.ps1 -Latest -Yes`.
+  2. **Git Bash (`backup_db.sh` + `restore_db.sh --latest --yes`):** Tạo dữ liệu trước backup (`DR-SH-KP-KEEP-002`, `DR-SH-KP-DEL-001`, `DR-SH-KP-WD-003`) → Backup → Sau backup thêm `DR-SH-KP-POST-004` và 3 bản ghi `deletion_ledgers` (`DELETE_REQUEST`, `WITHDRAW`, `TOMBSTONE`) → `DROP TABLE knowledge_passages CASCADE` → Restore bằng `./scripts/restore_db.sh --latest --yes`.
+  3. **Mất trắng DB gốc (`-LedgerFile` fallback):** `DROP TABLE deletion_ledgers, knowledge_passages, tickets CASCADE` → Restore bằng `.\scripts\restore_db.ps1 -Latest -Yes -LedgerFile ...`.
+
+| Chỉ số | Mục tiêu | Kết quả thực tế | Pass/Fail |
+|--------|----------|-----------------|-----------|
+| Backup PowerShell (`backup_db.ps1`) | < 24h (RPO) | `0s` (`48,346 bytes`, SHA256 + `pg_restore --list` + `.ledger.csv` OK) | **PASS** ✅ |
+| Restore PowerShell (`restore_db.ps1 -Latest -Yes`) | RTO < 4h (`14,400s`) | `1s` (`SYNCED=3 \| REPLAYED=3 \| AFFECTED_TARGETS=2`, 14 bảng healthy) | **PASS** ✅ |
+| Backup Bash (`backup_db.sh`) | < 24h (RPO) | `2s` (`48,191 bytes`, SHA256 + `pg_restore --list` + `.ledger.csv` OK) | **PASS** ✅ |
+| Restore Bash (`restore_db.sh --latest --yes`) | RTO < 4h (`14,400s`) | `3s` (`SYNCED=3 \| REPLAYED=3 \| AFFECTED_TARGETS=2`, 14 bảng healthy) | **PASS** ✅ |
+| Khôi phục khi DB gốc mất trắng (`-LedgerFile`) | RTO < 4h (`14,400s`) | `0s` (`SYNCED=3 \| REPLAYED=3 \| AFFECTED_TARGETS=2`, 14 bảng healthy) | **PASS** ✅ |
+| Chống "sống lại" bản ghi đã thu hồi/xóa | 0 bản ghi rò rỉ | `DR-KP-REVOKE-001` & `DR-SH-KP-WD-003` (`is_approved=f, status=withdrawn`); `DR-TK-DELETE-001` & `DR-SH-KP-DEL-001` (`COUNT=0`); bản ghi hợp lệ `KEEP-002` còn nguyên (`is_approved=t`) | **PASS** ✅ |
+
+**Log thực tế — Windows PowerShell (`restore_db.ps1 -Latest -Yes`):**
+
+```text
+[2026-12-05T17:06:38Z] SongNhat Copilot — PostgreSQL Restore (PowerShell)
+[2026-12-05T17:06:38Z] DB: songnhat_copilot
+[2026-12-05T17:06:38Z] File: C:\Project\support-resolution-ai\backups\songnhat_copilot_20261205_170637.dump (48346 bytes)
+[2026-12-05T17:06:38Z] ✅ Checksum OK (afa3d4116af69d5b601c4da6183703015e0c50dad1cf48583bb371246dcb0faa)
+[2026-12-05T17:06:39Z] ✅ pg_restore --list OK
+[2026-12-05T17:06:39Z] ✅ Đã xuất 3 bản ghi từ deletion_ledgers hiện hành ra file tạm.
+[2026-12-05T17:06:39Z] Chế độ: docker exec + docker cp → container 'songnhat-db'
+[2026-12-05T17:06:40Z] ✅ Deletion Ledger Replay hoàn tất: SYNCED=3 | REPLAYED=3 | AFFECTED_TARGETS=2 (knowledge=1, tickets=1, customer_links=0, case_events=0)
+[2026-12-05T17:06:40Z] ✅ Restore HOÀN TẤT | Thời gian phục hồi: 1s | RTO target: < 4 giờ (14400s) ✓
+[2026-12-05T17:06:40Z] tables=14 | users=0 | knowledge_passages=2 | tickets=0 | deletion_ledgers=3
+```
+
+**Log thực tế — Git Bash (`restore_db.sh --latest --yes`):**
+
+```text
+[2026-12-05T17:06:56Z] SongNhat Copilot — PostgreSQL Restore
+[2026-12-05T17:06:56Z] DB: songnhat_copilot
+[2026-12-05T17:06:56Z] File: ./backups/songnhat_copilot_20261205_170653.dump (48191 bytes)
+[2026-12-05T17:06:56Z] ✅ Checksum OK (d414a0613d83cbd0f68f54758e61bcbc36651c5f78313eb95aea08956b45c336)
+[2026-12-05T17:06:56Z] ✅ pg_restore --list OK
+[2026-12-05T17:06:57Z] ✅ Đã xuất 3 bản ghi từ deletion_ledgers hiện hành ra file tạm.
+[2026-12-05T17:06:57Z] Chế độ: docker exec → container 'songnhat-db'
+[2026-12-05T17:06:59Z] ✅ Deletion Ledger Replay hoàn tất: SYNCED=3 | REPLAYED=3 | AFFECTED_TARGETS=2 (knowledge=2, tickets=0, customer_links=0, case_events=0)
+[2026-12-05T17:07:00Z] ✅ Restore HOÀN TẤT | Thời gian phục hồi: 3s | RTO target: < 4 giờ (14400s) ✓
+[2026-12-05T17:07:00Z] tables=14 | users=0 | knowledge_passages=2 | tickets=0 | deletion_ledgers=3
+```
+
+**Log thực tế — Mất trắng DB gốc (`restore_db.ps1 -Latest -Yes -LedgerFile`):**
+
+```text
+[2026-12-05T17:07:12Z] ⚠️  Bảng deletion_ledgers chưa tồn tại trên DB hiện hành (DB trống hoặc mất trắng) — dùng file ledger dự phòng nếu có.
+[2026-12-05T17:07:13Z] ✅ Deletion Ledger Replay hoàn tất: SYNCED=3 | REPLAYED=3 | AFFECTED_TARGETS=2 (knowledge=2, tickets=0, customer_links=0, case_events=0)
+[2026-12-05T17:07:13Z] ✅ Restore HOÀN TẤT | Thời gian phục hồi: 0s | RTO target: < 4 giờ (14400s) ✓
+[2026-12-05T17:07:13Z] tables=14 | users=0 | knowledge_passages=2 | tickets=0 | deletion_ledgers=3
+```
+
 > [!NOTE]
-> **Lưu ý khi chạy trên Windows:** Sử dụng Git Bash (`C:\Program Files\Git\bin\bash.exe`) để chạy `scripts/backup_db.sh` và `scripts/restore_db.sh` nếu WSL chưa cài đặt distro Linux (lệnh `bash` mặc định của Windows có thể trỏ vào WSL).
+> **Lưu ý khi chạy trên Windows:** Có thể chạy trực tiếp `.\scripts\backup_db.ps1` và `.\scripts\restore_db.ps1` bằng Windows PowerShell, hoặc dùng Git Bash (`C:\Program Files\Git\bin\bash.exe`) để chạy `scripts/backup_db.sh` và `scripts/restore_db.sh` (lệnh `bash` mặc định của Windows có thể trỏ vào WSL chưa cài distro).
 > Điền kết quả thực tế sau mỗi lần diễn tập định kỳ và lưu lại vào thư mục `docs/ops/drill-results/`.
 
 ---
@@ -376,11 +457,11 @@ curl -s "http://localhost:8000/api/v1/deletion-ledger?entity_type=KNOWLEDGE_PASS
 
 ---
 
-## 5. Danh sách file liên quan (CRM-63)
+## 5. Danh sách file liên quan (CRM-63 / CRM-80)
 
 | File | Mô tả |
 |------|-------|
-| `docker-compose.yml` | Cấu hình 4 container + volume độc lập + network |
+| `docker-compose.yml` | Cấu hình 5 service container production (CRM-81) + volume độc lập + network |
 | `docs/database/schema.sql` | Schema đầy đủ bao gồm `deletion_ledgers` |
 | `backend/migrations/001_initial_schema.sql` | Migration cơ sở bao gồm `deletion_ledgers` |
 | `backend/migrations/005_deletion_ledgers.sql` | Migration riêng cho `deletion_ledgers` |
@@ -388,10 +469,14 @@ curl -s "http://localhost:8000/api/v1/deletion-ledger?entity_type=KNOWLEDGE_PASS
 | `backend/models.py` | ORM model `DeletionLedger` |
 | `backend/app/services/deletion_ledger_service.py` | Service xử lý thu hồi & invalidation |
 | `backend/app/api/v1/deletion_ledger.py` | REST API endpoints (ADMIN/MANAGER only) |
-| `scripts/backup_db.sh` | Script backup PostgreSQL (pg_dump + checksum) |
-| `scripts/restore_db.sh` | Script restore PostgreSQL (pg_restore + health check) |
+| `scripts/backup_db.sh` | Script backup PostgreSQL Bash (pg_dump + SHA256 + snapshot ledger) |
+| `scripts/restore_db.sh` | Script restore PostgreSQL Bash (pg_restore + Deletion Ledger Replay + health check) |
+| `scripts/backup_db.ps1` | Script backup PostgreSQL Windows PowerShell (docker cp an toàn binary + SHA256 + snapshot ledger) |
+| `scripts/restore_db.ps1` | Script restore PostgreSQL Windows PowerShell (docker cp + Deletion Ledger Replay + health check) |
+| `scripts/replay_deletion_ledger.sql` | Logic SQL idempotent phát lại `deletion_ledgers` sau restore |
+| `backend/tests/test_crm80_backup_restore_replay.py` | Unit tests cho 4 script (`.sh`, `.ps1`) và Deletion Ledger Replay |
 | `docs/ops/disaster-recovery-drill.md` | Tài liệu này |
 
 ---
 
-*Tài liệu này được tạo như một phần của Sprint CRM-63 (WP-06 & Infra) — SongNhat Copilot.*
+*Tài liệu này được cập nhật trong Sprint CRM-80 (task cha CRM-72) trên nền CRM-63 — SongNhat Copilot.*
