@@ -18,3 +18,4 @@ aiosqlite
 alembic
 testcontainers[postgres]>=4.0
 reportlab>=4.0
+pypdf>=4.0
