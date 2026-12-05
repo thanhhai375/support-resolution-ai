@@ -4,7 +4,7 @@ import type { UserRole } from '../auth/token'
 import { useEffect, useRef, useState } from 'react'
 import type { Ticket } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
-import { exportCopilotPdf, getCopilot, isCopilotDemo, reviewCopilot, type CopilotDraft } from '../services/copilotService'
+import { exportCopilotPdf, getCopilot, isCopilotDemo, printDemoCopilotPdf, reviewCopilot, type CopilotDraft } from '../services/copilotService'
 import SourceViewer from './SourceViewer'
 import WorkspaceState from './WorkspaceState'
 import { isOutdatedSource, type KnowledgeExcerpt } from '../data/knowledge'
@@ -37,7 +37,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
   const version = useRef(0)
   useEffect(() => {
     const request = ++version.current
-    setLoading(true); setGenerating(false); setBusy(false); setData(null); setError(''); setSelected(null); setReason('')
+    setLoading(true); setGenerating(false); setBusy(false); setData(null); setDraft(''); setError(''); setSelected(null); setReason('')
     dialog.current?.close()
     getCopilot(ticket, token).then(value => {
       if (request === version.current) { setData(value); setDraft(value?.draft ?? '') }
@@ -48,6 +48,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
   }, [ticket.id, ticket.backendId, ticket.productId, ticket.description, ticket.title, token, retry]) // Reload only when the ticket/session changes.
 
   async function generate() {
+    if (loading || data || error || ticketFinal || !ticket.backendId || !token) return
     const request = version.current
     setLoading(true); setGenerating(true); setError('')
     try {
@@ -65,7 +66,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
     const request = version.current
     setBusy(true); setError('')
     try {
-      const updated = await reviewCopilot(ticket, token, data, action, draft.trim(), reason.trim())
+      const updated = await reviewCopilot(ticket, token, data, action, draft, reason.trim())
       if (request !== version.current) return
       setData(updated); setDraft(updated.draft)
       if (action === 'approve' && !isCopilotDemo(token)) onApproved()
@@ -76,11 +77,14 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
   }
   async function exportPdf() {
     if (!data || data.approval_status !== 'APPROVED' || busy || !canExport) return
+    const request = version.current
     setBusy(true); setError('')
     try {
-      await exportCopilotPdf(ticket, token, data)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Không thể xuất PDF.') }
-    finally { setBusy(false) }
+      if (demo) printDemoCopilotPdf(ticket, token, data)
+      else await exportCopilotPdf(ticket, token, data)
+    } catch (cause) {
+      if (request === version.current) setError(cause instanceof Error ? cause.message : 'Không thể xuất PDF.')
+    } finally { if (request === version.current) setBusy(false) }
   }
   const dirty = data !== null && draft !== data.draft
   return <section className="panel crm30-review" aria-labelledby="copilot-title" aria-busy={(loading && !generating) || busy}>
@@ -113,7 +117,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved }: { ticket: Ti
     {!loading && !data && <>
       {error && <button className="secondary-button" onClick={() => setRetry(value => value + 1)}>Tải lại bản nháp</button>}
       {!error && <p className="crm30-helper">Ticket chưa có bản nháp Copilot.</p>}
-      {!ticketFinal && ticket.backendId && <button className="primary-button" onClick={() => void generate()}><Sparkles size={16} aria-hidden="true" /> Tạo bản nháp</button>}
+      {!error && !ticketFinal && ticket.backendId && <button className="primary-button" onClick={() => void generate()}><Sparkles size={16} aria-hidden="true" /> Tạo bản nháp</button>}
     </>}
     {data && <>
       <div className="copilot-intent"><span>Loại yêu cầu</span><strong>{intentLabels[data.intent] ?? data.intent}</strong></div>

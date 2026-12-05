@@ -67,9 +67,10 @@ test('TicketDetail opens the cited passage and routes to the original document',
     content_snippet: 'Đây là đoạn trích dùng để đối chiếu.',
     revision: 'REV 02',
   }
-  await page.route('**/api/tickets/ticket-62/copilot', route => route.fulfill({
+  await page.route('**/api/tickets/ticket-62/copilot/approval', route => route.fulfill({
     json: {
       intent: 'DOCUMENT_REQUEST',
+      approval_status: 'PENDING',
       draft: 'Vui lòng đối chiếu tài liệu.',
       citations: [
         { ...citation, passage_id: 'p1', status: 'superseded', supersession_ref: 'DOC-63', deep_link: 'https://docs.example.test/manual.pdf' },
@@ -118,8 +119,8 @@ test('a saved HOLD package is read only and does not trigger generation or revie
     generationRequests++
     return route.abort()
   })
-  await page.route('**/api/tickets/ticket-62/copilot', route => route.fulfill({
-    json: { intent: 'DOCUMENT_REQUEST', draft: 'Đang tạm giữ.', status: 'HOLD', hold_reason: 'Vượt giới hạn token' },
+  await page.route('**/api/tickets/ticket-62/copilot/approval', route => route.fulfill({
+    json: { intent: 'DOCUMENT_REQUEST', approval_status: 'PENDING', draft: 'Đang tạm giữ.', status: 'HOLD', hold_reason: 'Vượt giới hạn token' },
   }))
   await page.goto('/tickets/TK-62')
   await expect(page.getByText('Tạm giữ xử lý', { exact: true })).toBeVisible()
@@ -131,7 +132,7 @@ test('a saved HOLD package is read only and does not trigger generation or revie
 
 test('ticket deletion waits for the API and keeps the ticket on failure', async ({ page }) => {
   await mockTicketSession(page, 'MANAGER')
-  await page.route('**/api/tickets/ticket-62/copilot', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/tickets/ticket-62/copilot/approval', route => route.fulfill({ status: 404, json: { detail: `No Copilot approval package found for ticket '${route.request().url().split('/').at(-3)}'` } }))
   let attempts = 0
   await page.route('**/api/tickets/ticket-62', route => {
     if (route.request().method() === 'GET') return route.fallback()

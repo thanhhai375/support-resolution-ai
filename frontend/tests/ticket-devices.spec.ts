@@ -67,7 +67,7 @@ test('product options drive names and filters across creation, reload, paginatio
     await route.fulfill({ json: record })
   })
   await page.route('**/api/tickets/*/notes', route => route.fulfill({ json: [] }))
-  await page.route('**/api/tickets/*/copilot', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/tickets/*/copilot/approval', route => route.fulfill({ status: 404, json: { detail: `No Copilot approval package found for ticket '${route.request().url().split('/').at(-3)}'` } }))
 
   await page.goto('/tickets')
   const deviceFilter = page.getByRole('combobox', { name: 'Lọc thiết bị' })

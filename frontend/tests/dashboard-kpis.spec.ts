@@ -113,11 +113,15 @@ test('refreshes after returning to Dashboard, a late package save and F5', async
   let data = full
   let requests = 0
   await page.route(endpoint, route => { requests++; return route.fulfill({ json: data }) })
-  await page.route('**/api/tickets/ticket-kpi/copilot', route => route.fulfill({ status: 404 }))
+  let saved = false
+  await page.route('**/api/tickets/ticket-kpi/copilot/approval', route => saved
+    ? route.fulfill({ json: { intent: 'DOCUMENT_REQUEST', draft: 'Bản nháp', status: 'HOLD', approval_status: 'PENDING' } })
+    : route.fulfill({ status: 404, json: { detail: "No Copilot approval package found for ticket 'ticket-kpi'" } }))
   let finishGeneration!: () => void
   const generation = new Promise<void>(resolve => { finishGeneration = resolve })
   await page.route('**/api/tickets/ticket-kpi/copilot/generate', async route => {
     await generation
+    saved = true
     data = { ...full, total_packages: 6, escalation_rate: 83.33, useful_assistance_rate: 83.33 }
     await route.fulfill({ json: { intent: 'DOCUMENT_REQUEST', draft: 'Bản nháp', status: 'HOLD' } })
   })

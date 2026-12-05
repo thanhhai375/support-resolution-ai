@@ -72,7 +72,7 @@ test('the API safety flag stays independent of priority and workflow after creat
     return route.fulfill({ json: row })
   })
   await page.route('**/api/tickets/*/notes', route => route.fulfill({ json: [] }))
-  await page.route('**/api/tickets/*/copilot', route => route.fulfill({ status: 404 }))
+  await page.route('**/api/tickets/*/copilot/approval', route => route.fulfill({ status: 404, json: { detail: `No Copilot approval package found for ticket '${route.request().url().split('/').at(-3)}'` } }))
   await page.route('**/api/tickets?*category_id=*', route => route.fulfill({ json: { total: rows.length } }))
 
   await page.goto('/tickets')
