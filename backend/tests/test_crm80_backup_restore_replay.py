@@ -70,6 +70,13 @@ def _find_working_bash() -> str | None:
     return None
 
 
+def _prepend_bin_to_path(env: dict[str, str], bin_dir: Path) -> None:
+    """Chèn bin_dir lên đầu PATH đúng chuẩn cả Windows (Path/PATH) lẫn Linux (case-sensitive PATH)."""
+    existing_path = env.get("PATH") or env.get("Path") or ""
+    env.pop("Path", None)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{existing_path}" if existing_path else str(bin_dir)
+
+
 def _find_powershell() -> str | None:
     """Tìm powershell.exe hoặc pwsh trên hệ thống."""
     for name in ("powershell", "pwsh"):
@@ -305,7 +312,7 @@ class TestBashBackupRestoreBehavior:
         _create_mock_cli_for_bash(bin_dir, state_dir, db_has_ledger=True)
 
         env = os.environ.copy()
-        env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        _prepend_bin_to_path(env, bin_dir)
         env["BACKUP_DIR"] = backup_dir.as_posix()
         env["RETENTION_DAYS"] = "7"
 
@@ -370,7 +377,7 @@ class TestBashBackupRestoreBehavior:
         )
 
         env = os.environ.copy()
-        env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        _prepend_bin_to_path(env, bin_dir)
         env["BACKUP_DIR"] = backup_dir.as_posix()
 
         r_res = _run_utf8(
@@ -391,7 +398,7 @@ class TestBashBackupRestoreBehavior:
 
 
 def _create_mock_docker_for_ps1(bin_dir: Path, state_dir: Path, *, db_has_ledger: bool = True) -> None:
-    """Tạo mock docker.cmd gọi Python script để test backup_db.ps1 và restore_db.ps1."""
+    """Tạo mock docker cho cả Windows (docker.cmd) và Linux/macOS (docker +x) để test .ps1."""
     import sys
 
     mock_py = bin_dir / "mock_docker.py"
@@ -414,11 +421,11 @@ if cmd == "ps":
 
 if cmd == "cp":
     src, dst = args[1], args[2]
-    if ":" in src and not src[1:2] == ":":
+    if ":" in src and not (len(src) >= 2 and src[1] == ":" and src[0].isalpha()):
         cpath = src.split(":", 1)[1].lstrip("/")
         data = (container_fs / cpath).read_bytes()
         pathlib.Path(dst).write_bytes(data)
-    elif ":" in dst and not dst[1:2] == ":":
+    elif ":" in dst and not (len(dst) >= 2 and dst[1] == ":" and dst[0].isalpha()):
         cpath = dst.split(":", 1)[1].lstrip("/")
         target = container_fs / cpath
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -483,6 +490,14 @@ sys.exit(0)
     docker_cmd = bin_dir / "docker.cmd"
     docker_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{mock_py}" %*\r\n', encoding="utf-8")
 
+    docker_sh = bin_dir / "docker"
+    docker_sh.write_text(
+        f'#!/usr/bin/env sh\nexec "{Path(sys.executable).as_posix()}" "{mock_py.as_posix()}" "$@"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    docker_sh.chmod(0o755)
+
 
 class TestPowerShellBackupRestoreBehavior:
     """Chạy kiểm thử chức năng thực tế đối với backup_db.ps1 và restore_db.ps1 (mock docker)."""
@@ -508,9 +523,17 @@ class TestPowerShellBackupRestoreBehavior:
         os.utime(old_ledger, (old_ts, old_ts))
 
         _create_mock_docker_for_ps1(bin_dir, state_dir, db_has_ledger=True)
+        assert (bin_dir / "docker.cmd").exists()
+        docker_unix = bin_dir / "docker"
+        assert docker_unix.exists()
+        assert b"\r\n" not in docker_unix.read_bytes()
+        bash = _find_working_bash()
+        if bash:
+            sh_chk = _run_utf8([bash, docker_unix.as_posix(), "ps"], timeout=10)
+            assert sh_chk.returncode == 0 and "songnhat-db" in sh_chk.stdout
 
         env = os.environ.copy()
-        env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+        _prepend_bin_to_path(env, bin_dir)
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
 

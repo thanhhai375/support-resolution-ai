@@ -79,9 +79,11 @@ function Invoke-Native {
         $output = & $Command @Arguments 2>&1
         $rc = $LASTEXITCODE
         $lines = @()
-        foreach ($item in $output) {
-            if ($null -ne $item) {
-                $lines += $item.ToString()
+        if ($null -ne $output) {
+            foreach ($item in $output) {
+                if ($null -ne $item) {
+                    $lines += $item.ToString()
+                }
             }
         }
         return @{
@@ -99,7 +101,7 @@ function Test-ContainerRunning {
     if ($res.ExitCode -ne 0 -or [string]::IsNullOrWhiteSpace($res.Output)) {
         return $false
     }
-    $names = $res.Output -split "\r?\n" | ForEach-Object { $_.Trim() }
+    $names = @($res.Output -split "\r?\n" | ForEach-Object { $_.Trim() })
     return ($names -contains $Name)
 }
 
