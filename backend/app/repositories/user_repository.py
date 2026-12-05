@@ -1,4 +1,6 @@
 """Account lookup cache for a single backend process."""
+import uuid
+
 from app.core.config import settings
 from app.core.security import hash_password
 
@@ -17,7 +19,7 @@ def add_user(
 ) -> dict:
     key = email.lower()
     user = {
-        "id": user_id or f"00000000-0000-0000-0000-{len(_USERS) + 1:012d}",
+        "id": user_id or str(uuid.uuid5(uuid.NAMESPACE_DNS, key)),
         "email": key,
         "full_name": full_name,
         "role": role,
@@ -31,6 +33,24 @@ def add_user(
 
 def get_user_by_email(email: str) -> dict | None:
     return _USERS.get(email.lower())
+
+
+def get_user_by_id(user_id: str) -> dict | None:
+    target = str(user_id).strip()
+    for user in _USERS.values():
+        if str(user.get("id")) == target:
+            return user
+    return None
+
+
+def get_user_by_identifier(identifier: str) -> dict | None:
+    clean = str(identifier).strip()
+    if not clean:
+        return None
+    by_email = get_user_by_email(clean)
+    if by_email is not None:
+        return by_email
+    return get_user_by_id(clean)
 
 
 def cache_persisted_user(
@@ -72,6 +92,14 @@ def _seed_admin() -> None:
         role="administrator",
         user_id="00000000-0000-0000-0000-000000000001",
     )
+    default_accounts = [
+        ("staff@example.com", "Staff@123", "Staff Test", "support_agent", "00000000-0000-0000-0000-000000000002"),
+        ("engineer@example.com", "Engineer@123", "Engineer Test", "technical_approver", "00000000-0000-0000-0000-000000000003"),
+        ("manager@example.com", "Manager@123", "Manager Test", "knowledge_steward", "00000000-0000-0000-0000-000000000004"),
+    ]
+    for email, password, full_name, role, uid in default_accounts:
+        if email.lower() not in _USERS:
+            add_user(email, password, full_name=full_name, role=role, user_id=uid)
 
 
 _seed_admin()
