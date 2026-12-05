@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,17 +13,86 @@ from app.schemas.auth import (
     CacheCleanupRequest,
     ExportAccessCheckRequest,
     LoginRequest,
+    ManagedUserResponse,
     RegisterRequest,
     RetrievalAccessCheckRequest,
     RevocationRecordResponse,
     RevokeTargetRequest,
     TokenResponse,
+    UpdateManagedUserRequest,
     UserResponse,
 )
 from app.services import auth_service
 from models import User, UserRole
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+_admin_role_checker = require_role("administrator")
+
+
+def _require_admin_user(current_user: dict = Depends(get_current_user)) -> dict:
+    """Allow only ADMIN / administrator accounts to manage users."""
+    normalized = dict(current_user)
+    raw_role = str(getattr(normalized.get("role"), "value", normalized.get("role")) or "").strip()
+    normalized["role"] = auth_service.DB_TO_AUTH_ROLE.get(raw_role.upper(), raw_role.lower())
+    return _admin_role_checker(normalized)
+
+
+def _resolve_legacy_and_crm_role(raw_role: str) -> tuple[str, str]:
+    cleaned = str(raw_role or "").strip()
+    upper = cleaned.upper()
+    lower = cleaned.lower()
+    if upper in auth_service.DB_TO_AUTH_ROLE:
+        return auth_service.DB_TO_AUTH_ROLE[upper], upper
+    if lower in auth_service.AUTH_TO_DB_ROLE:
+        return lower, auth_service.AUTH_TO_DB_ROLE[lower]
+    raise HTTPException(
+        status_code=422,
+        detail=f"Invalid role '{raw_role}'. Allowed roles: STAFF, ENGINEER, MANAGER, ADMIN",
+    )
+
+
+def _serialize_managed_user(user: dict) -> ManagedUserResponse:
+    legacy_role, crm_role = _resolve_legacy_and_crm_role(user["role"])
+    active = not revocation_repository.is_user_revoked(user["email"])
+    full_name = user.get("full_name") or user["email"]
+    protected = user["email"].lower() == settings.seed_admin_email.lower()
+    return ManagedUserResponse(
+        id=str(user["id"]),
+        email=user["email"],
+        full_name=full_name,
+        fullName=full_name,
+        role=crm_role,  # type: ignore[arg-type]
+        legacy_role=legacy_role,
+        is_active=active,
+        isActive=active,
+        is_protected=protected,
+    )
+
+
+async def _sync_user_update_to_db(
+    email: str,
+    *,
+    crm_role: str | None,
+    is_active: bool | None,
+    db: AsyncSession | None,
+) -> None:
+    """Best-effort sync of role and active status into PostgreSQL `users` table when available."""
+    if db is None or not hasattr(db, "execute"):
+        return
+    try:
+        stmt = select(User).where(User.email == email.lower())
+        row = (await db.execute(stmt)).scalars().first()
+        if row is None:
+            return
+        if crm_role is not None:
+            row.role = UserRole(crm_role)
+        if is_active is not None:
+            row.is_active = is_active
+        await db.commit()
+    except Exception:
+        if hasattr(db, "rollback"):
+            await db.rollback()
 
 
 @router.post("/register", response_model=UserResponse, status_code=201)
@@ -59,20 +129,130 @@ class AdminAccountRequest(RegisterRequest):
     role: str
 
 
-@router.get("/users", response_model=list[UserResponse])
-async def list_users(_: dict = Depends(require_role("administrator"))):
-    return user_repository.list_users()
+@router.get("/users", response_model=list[ManagedUserResponse])
+async def list_users(
+    role: str | None = Query(default=None, description="Optional filter by role (STAFF, ENGINEER, MANAGER, ADMIN)"),
+    is_active: bool | None = Query(default=None, description="Optional filter by active/revoked status"),
+    q: str | None = Query(default=None, description="Optional search by name or email"),
+    _: dict = Depends(_require_admin_user),
+) -> list[ManagedUserResponse]:
+    """List user accounts, 4-role assignments, and active/locked state (CRM-77, ADMIN only)."""
+    items = [_serialize_managed_user(u) for u in user_repository.list_users()]
+
+    if role is not None and role.strip() and role.strip().upper() != "ALL":
+        _, target_crm_role = _resolve_legacy_and_crm_role(role)
+        items = [u for u in items if u.role == target_crm_role]
+
+    if is_active is not None:
+        items = [u for u in items if u.is_active == is_active]
+
+    if q is not None and q.strip():
+        needle = q.strip().lower()
+        items = [
+            u
+            for u in items
+            if needle in u.email.lower() or needle in u.full_name.lower()
+        ]
+    return items
 
 
 @router.post("/users", response_model=UserResponse, status_code=201)
 async def create_user(
     body: AdminAccountRequest,
-    _: dict = Depends(require_role("administrator")),
+    _: dict = Depends(_require_admin_user),
     db: AsyncSession = Depends(get_db),
 ):
-    if body.role not in settings.valid_roles or body.role not in auth_service.AUTH_TO_DB_ROLE:
-        raise HTTPException(status_code=422, detail="Unknown role")
-    return await _create_account(body, body.role, db)
+    legacy_role, _ = _resolve_legacy_and_crm_role(body.role)
+    return await _create_account(body, legacy_role, db)
+
+
+async def _apply_managed_user_update(
+    identifier: str,
+    body: UpdateManagedUserRequest,
+    current_user: dict,
+    db: AsyncSession | None,
+) -> ManagedUserResponse:
+    if body.role is None and body.is_active is None:
+        raise HTTPException(
+            status_code=422,
+            detail="At least one of 'role' or 'is_active' must be provided",
+        )
+
+    target = user_repository.get_user_by_identifier(identifier)
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User '{identifier}' not found",
+        )
+
+    target_email = target["email"].lower()
+    if target_email == settings.seed_admin_email.lower():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Protected root administrator account cannot be modified",
+        )
+
+    caller_email = str(current_user.get("email") or "").lower()
+    if target_email == caller_email:
+        if body.is_active is False:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Administrator cannot lock their own active account",
+            )
+        if body.role is not None and _resolve_legacy_and_crm_role(body.role)[1] != "ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Administrator cannot demote their own active account",
+            )
+
+    updated_crm_role: str | None = None
+    if body.role is not None:
+        legacy_role, updated_crm_role = _resolve_legacy_and_crm_role(body.role)
+        user_repository.update_user_role(target["email"], legacy_role)
+
+    if body.is_active is not None:
+        if body.is_active is False:
+            auth_service.revoke_target(
+                "user",
+                target["email"],
+                body.reason or "Account locked by administrator",
+            )
+        else:
+            auth_service.restore_target("user", target["email"])
+
+    await _sync_user_update_to_db(
+        target["email"],
+        crm_role=updated_crm_role,
+        is_active=body.is_active,
+        db=db,
+    )
+    return _serialize_managed_user(target)
+
+
+@router.patch("/users", response_model=ManagedUserResponse)
+async def update_managed_user_from_body(
+    body: UpdateManagedUserRequest,
+    current_user: dict = Depends(_require_admin_user),
+    db: AsyncSession = Depends(get_db),
+) -> ManagedUserResponse:
+    """Update user role (4 roles) and/or lock/unlock account via revocation_repository (CRM-77, ADMIN only)."""
+    if not body.user_id or not body.user_id.strip():
+        raise HTTPException(
+            status_code=422,
+            detail="Field 'user_id', 'id', or 'email' is required",
+        )
+    return await _apply_managed_user_update(body.user_id.strip(), body, current_user, db)
+
+
+@router.patch("/users/{user_identifier}", response_model=ManagedUserResponse)
+async def update_managed_user_by_identifier(
+    user_identifier: str,
+    body: UpdateManagedUserRequest,
+    current_user: dict = Depends(_require_admin_user),
+    db: AsyncSession = Depends(get_db),
+) -> ManagedUserResponse:
+    """Update user role (4 roles) and/or lock/unlock account by user ID or email (CRM-77, ADMIN only)."""
+    return await _apply_managed_user_update(user_identifier, body, current_user, db)
 
 
 @router.post("/login", response_model=TokenResponse)
