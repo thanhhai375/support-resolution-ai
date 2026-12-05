@@ -3,3 +3,5 @@
 *.dump
 *.sql.gz
 *.sha256
+*.ledger.csv
+*.ledger.json
