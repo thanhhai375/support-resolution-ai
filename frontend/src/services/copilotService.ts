@@ -1,4 +1,3 @@
-import { getCurrentUser } from './authService'
 import { readClaims } from '../auth/token'
 import { DEMO_AUTH_ENABLED } from '../auth/demo'
 import { knowledgeExcerpts, type KnowledgeExcerpt } from '../data/knowledge'
@@ -50,8 +49,11 @@ function parsePackage(value: unknown): CopilotDraft {
     }
   }) : []
   const decision = optionalText(item.approval_status)?.toUpperCase()
+  if (decision !== 'PENDING' && decision !== 'APPROVED' && decision !== 'REJECTED') {
+    throw new Error('Trạng thái phê duyệt từ Backend không hợp lệ.')
+  }
   return { intent: item.intent, draft: item.draft, citations,
-    approval_status: decision === 'APPROVED' || decision === 'REJECTED' ? decision : 'PENDING',
+    approval_status: decision,
     status: item.status === 'HOLD' ? 'HOLD' : 'COMPLETED',
     hold_reason: optionalText(item.hold_reason),
     rejection_reason: optionalText(item.rejection_reason) ?? null,
@@ -64,7 +66,11 @@ async function request(path: string, token: string | null, init?: RequestInit) {
   const response = await fetch(`${base}${path}`, { ...init,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(90000) })
-  if (!response.ok) throw new Error(`Copilot API: HTTP ${response.status}. ${response.status === 403 ? 'Bạn không có quyền thực hiện thao tác này.' : 'Vui lòng kiểm tra Network.'}`)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    const detail = optionalText(body?.detail)
+    throw new Error(`Copilot API: HTTP ${response.status}. ${detail ?? (response.status === 403 ? 'Bạn không có quyền thực hiện thao tác này.' : 'Vui lòng kiểm tra Network.')}`)
+  }
   return response
 }
 export async function getCopilot(ticket: Ticket, token: string | null, generate = false): Promise<CopilotDraft | null> {
@@ -79,28 +85,50 @@ export async function getCopilot(ticket: Ticket, token: string | null, generate 
   if (!token) throw new Error('Bạn cần đăng nhập lại.')
   if (!ticket.backendId) throw new Error('Ticket thiếu UUID từ Backend.')
   const path = `/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot`
-  if (!generate) {
-    const response = await fetch(`${base}${path}`, {
+  const key = JSON.stringify([token, ticket.backendId])
+  const existing = pending.get(key)
+  if (existing) return existing
+
+  async function loadApproval(): Promise<CopilotDraft | null> {
+    const response = await fetch(`${base}${path}/approval`, {
       headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
       signal: AbortSignal.timeout(15000),
     })
-    if (response.status === 404) return null
+    if (response.status === 404) {
+      const result = await response.json().catch(() => null)
+      // A missing route/proxy error is not proof that the ticket has no package.
+      if (result?.detail === `No Copilot approval package found for ticket '${ticket.backendId}'`) return null
+    }
     if (!response.ok) throw new Error(`Không thể tải bản nháp Copilot (HTTP ${response.status}).`)
     return parsePackage(await response.json())
   }
+  if (!generate) return loadApproval()
+
   const body = JSON.stringify({ ticket_description: ticket.description?.trim() || ticket.title, ticket_id: ticket.backendId, product_id: ticket.productId, limit: 3 })
-  const key = JSON.stringify([token, body])
-  const existing = pending.get(key)
-  if (existing) return existing
-  const task = request(`${path}/generate`, token, { method: 'POST', body }).then(async response => {
-    const draft = parsePackage(await response.json())
+  const task = (async () => {
+    // Re-check immediately before POST, including after navigating away and back.
+    const saved = await loadApproval()
+    if (saved) return saved
+    if (['RESOLVED', 'CLOSED', 'AI_SOLVED'].includes(ticket.status)) {
+      throw new Error('Ticket đã xử lý, không thể tạo bản nháp.')
+    }
+    const response = await request(`${path}/generate`, token, { method: 'POST', body })
+    const generated = await response.json()
     copilotPackageChanges.dispatchEvent(new Event('change'))
-    return draft
-  }).finally(() => pending.delete(key))
+    // POST returns SupportPackageOut, not the persisted approval state.
+    const approval = await loadApproval()
+    if (!approval) throw new Error('Backend chưa trả về trạng thái phê duyệt sau khi tạo bản nháp.')
+    return { ...approval, is_hazard_escalated: approval.is_hazard_escalated || generated?.is_hazard_escalated === true }
+  })().finally(() => pending.delete(key))
   pending.set(key, task)
   return task
 }
 export async function reviewCopilot(ticket: Ticket, token: string | null, current: CopilotDraft, action: 'approve' | 'reject', draft: string, reason: string): Promise<CopilotDraft> {
+  if (current.approval_status !== 'PENDING' || current.status === 'HOLD' || !draft.trim()) {
+    throw new Error('Chỉ được xử lý bản nháp đang chờ duyệt và có nội dung.')
+  }
+  if (action === 'reject' && !reason.trim()) throw new Error('Vui lòng nhập lý do từ chối.')
   if (isCopilotDemo(token)) {
     const updated: CopilotDraft = { ...current, draft, approval_status: action === 'approve' ? 'APPROVED' : 'REJECTED', rejection_reason: action === 'reject' ? reason : null }
     fixtures.set(ticket.id, updated)
@@ -108,11 +136,8 @@ export async function reviewCopilot(ticket: Ticket, token: string | null, curren
   }
   if (!token || !ticket.backendId) throw new Error('Thiếu phiên đăng nhập hoặc UUID ticket.')
   if (action === 'reject') {
-    if (!reason.trim()) throw new Error('Vui lòng nhập lý do từ chối.')
-    const user = await getCurrentUser(token)
-    if (!user.email || !['ENGINEER', 'MANAGER'].includes(user.role)) throw new Error('Bạn không có quyền từ chối bản nháp.')
-    const response = await request(`/api/v1/copilot/${encodeURIComponent(ticket.backendId)}/reject`, token, {
-      method: 'PATCH', body: JSON.stringify({ rejection_reason: reason.trim(), draft, rejected_by: user.email }),
+    const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/reject`, token, {
+      method: 'PATCH', body: JSON.stringify({ rejection_reason: reason.trim(), draft }),
     })
     const result = await response.json()
     if (result.persisted !== true || result.approval_status !== 'REJECTED') {
@@ -131,17 +156,28 @@ export async function exportCopilotPdf(ticket: Ticket, token: string | null, dat
   if (!data || data.approval_status !== 'APPROVED' || !data.draft.trim()) {
     throw new Error('Chỉ được xuất bản nháp đã duyệt.')
   }
-  if (!isCopilotDemo(token)) {
-    if (!ticket.backendId || !token) throw new Error('Thiếu phiên đăng nhập hoặc UUID ticket.')
-    const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/export`, token)
-    if (!response.headers.get('content-type')?.startsWith('application/pdf')) throw new Error('API không trả về tài liệu PDF.')
-    const url = URL.createObjectURL(await response.blob())
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `${ticket.id}.pdf`
-    link.click()
+  if (isCopilotDemo(token)) throw new Error('Chế độ demo không có tài liệu PDF thật từ Backend.')
+  if (!ticket.backendId || !token) throw new Error('Thiếu phiên đăng nhập hoặc UUID ticket.')
+  const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/export`, token)
+  if (!response.headers.get('content-type')?.toLowerCase().startsWith('application/pdf')) throw new Error('API không trả về tài liệu PDF.')
+  const pdf = await response.blob()
+  if (!pdf.size || await pdf.slice(0, 5).text() !== '%PDF-') throw new Error('Tệp PDF từ Backend không hợp lệ.')
+  const filename = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/i)?.[1]
+  const url = URL.createObjectURL(pdf)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename && /^[A-Za-z0-9_.-]+\.pdf$/i.test(filename) ? filename : `${ticket.id}.pdf`
+  document.body.append(link)
+  try { link.click() } finally {
+    link.remove()
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
-    return
+  }
+}
+
+// Existing development-only preview, never used by the real export API flow.
+export function printDemoCopilotPdf(ticket: Ticket, token: string | null, data: CopilotDraft): void {
+  if (!isCopilotDemo(token) || data.approval_status !== 'APPROVED' || !data.draft.trim()) {
+    throw new Error('Không thể in bản nháp demo.')
   }
   const id = ticket.id
   const preview = window.open('', '_blank')
