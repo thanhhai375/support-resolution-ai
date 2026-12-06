@@ -322,12 +322,19 @@ def make_chart(path: Path, analyze_ms, search_ms, comp, limit_ms=30000):
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--external-base-url", default=None, help="CRM-83: chạy trên Backend Docker đang hoạt động")
+    ap.add_argument("--ticket-id", default=None, help="UUID của ticket thử nghiệm, bắt buộc với Docker")
+    ap.add_argument("--accounts-file", default=None, help="JSON 5 account staging; KHÔNG commit")
     ap.add_argument("--users", type=int, default=5)
     ap.add_argument("--requests", type=int, default=100)
     ap.add_argument("--apply-schema", action="store_true")
     ap.add_argument("--extra-passages", type=int, default=0)
     ap.add_argument("--out", default=str(REPO / "docs" / "qa"))
     args = ap.parse_args()
+    # CRM83_DOCKER_EXTENSION: giữ nguyên phép đo nội bộ cũ, thêm lựa chọn Backend Docker.
+    if args.external_base_url:
+        from crm83_external_load import run_external
+        return run_external(args)
 
     db_url = os.getenv("DATABASE_URL")
     if not db_url or not db_url.startswith("postgres"):

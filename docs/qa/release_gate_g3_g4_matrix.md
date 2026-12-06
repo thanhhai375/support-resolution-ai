@@ -93,3 +93,47 @@ Yêu cầu RFP: kiểm thử khôi phục và xóa dữ liệu, tài liệu, c�
 - `backend/tests/test_e2e.py`, `backend/tests/conftest.py` (CRM-48, PR #40); `backend/tests/test_crm60_export_and_audit.py`
 - `docs/qa/load_test_p95_report.md` (CRM-66)
 - Jira: CRM-34, CRM-47, CRM-48, CRM-59, CRM-60, CRM-65, CRM-67, CRM-68, CRM-69
+
+<!-- CRM83_EVIDENCE_START -->
+## Bổ sung CRM-83: trạng thái Quality Gate (bằng chứng bản build hiện tại)
+
+| Gate | Kết luận | Căn cứ |
+|---|---|---|
+| G3 | **NOT VERIFIED** | 60 batch có 60/60 HTTP 200; 0/20 SEC có quyết định; Recall/Intent còn cần nhãn chuẩn; không có pilot 20 ngày. |
+| G4 | **NOT VERIFIED** | Load 100 request, DB delta 0; vẫn cần hồ sơ bàn giao, restore/export và phê duyệt. |
+
+**Không tự đổi Gate hay Jira thành PASS/Done sau merge PR.**
+<!-- CRM83_EVIDENCE_END -->
+
+<!-- CRM83_FINAL_START -->
+## CRM-83 | Ma trận trạng thái G3/G4 – bằng chứng thực
+
+| Điều kiện | Trạng thái | Bằng chứng / còn thiếu |
+|---|---|---|
+| 80 fixtures + sáu KPI | CHƯA XÁC NHẬN ĐẠT | 60/60 API sent; 0/60 reviewer; SEC 0/20; Recall CHƯA ĐỦ DỮ LIỆU; Intent CHƯA ĐỦ DỮ LIỆU; safety flag 100.00% |
+| OPS-02 load 100 request, 5 users, P95 ≤30s | CHƯA ĐỦ BẰNG CHỨNG | ? requests; ? users; ? errors; P95 ? ms; DB verified=None |
+| G3-1 Pilot 20 business days | CHƯA XÁC NHẬN | Nhật ký công sức và áp dụng người dùng thật |
+| G3-2 Total effort/use and accuracy | CHƯA XÁC NHẬN | Phân tổ nhóm, reviewer và so sánh baseline |
+| G3-3 Zero unresolved critical defects | CHƯA XÁC NHẬN | Defect tracker và xác nhận retest CRM-67/68/69 |
+| G3-4 Updated value/cost case | CHƯA XÁC NHẬN | Chi phí AI/provider và công sức thật |
+| G4-1 Restore and deletion test | CHƯA XÁC NHẬN | Restore từ backup thật, RTO/RPO, tombstone, kiểm truy cập |
+| G4-2 Documentation/configuration/code transfer | CHƯA XÁC NHẬN | Biên bản tiếp nhận, runbook, phiên bản code và config |
+| G4-3 Exit export validated | CHƯA XÁC NHẬN | Export cases/knowledge mappings/audit và import bằng neutral reader |
+| G4-4 Owner training | CHƯA XÁC NHẬN | Lịch/biên bản đào tạo và xác nhận người nhận |
+| G4-5 Support obligations accepted | CHƯA XÁC NHẬN | SLA và người phê duyệt |
+
+### Các yêu cầu OPS đi kèm
+
+| OPS | Việc phải có bằng chứng |
+|---|---|
+| 01 | Import 1.000 rows/30 phút, sai/trùng/trễ/tombstone |
+| 02 | 100 package requests, 5 authenticated users, P95 ≤30s; retrieval/gen, holds, failures, provider limits/cost |
+| 03 | 99,5% availability theo thời gian dịch vụ |
+| 04 | Restore từ backup thật RTO 4h RPO 24h, phục hồi access/tombstone/approval |
+| 05 | Thu hồi quyền/source khi output đang sinh, cache cleanup ≤5 phút, old link/log |
+| 06 | Ngân sách call/token/cost hết, fallback có giải thích |
+| 07 | Kiểm nội dung và metadata export, thay đổi sau duyệt phải chặn |
+| 08 | Exit export dữ liệu ở định dạng mở và import thử |
+
+**Kết luận chung: G3 CHƯA XÁC NHẬN ĐẠT; G4 CHƯA XÁC NHẬN ĐẠT.** Phần QA không thể tự thay chữ ký nghiệm thu của nhóm/bên mua.
+<!-- CRM83_FINAL_END -->
