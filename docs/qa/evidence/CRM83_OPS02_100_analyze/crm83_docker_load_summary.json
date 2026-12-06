@@ -1,0 +1,34 @@
+{
+  "test": "CRM-83 OPS-02 100 support-package requests",
+  "executed_at_utc": "2026-12-06T17:13:55+00:00",
+  "build_commit": "84dcaba",
+  "ticket_id": "90755b00-951b-44e3-8fc1-5e7cb843c2c7",
+  "requests": 100,
+  "concurrent_users": 5,
+  "distinct_authenticated_user_count": 5,
+  "endpoint_mix": {
+    "analyze": 100,
+    "search": 0
+  },
+  "http_200": 100,
+  "errors": 0,
+  "error_rate": 0.0,
+  "http_status_counts": {
+    "200": 100
+  },
+  "p95_ms_all_attempts": 163.3,
+  "p95_ms_http_200_only": 163.3,
+  "duration_sec": 2.176,
+  "db_check_before": "OK",
+  "db_check_after": "OK",
+  "db_count_before": 3,
+  "db_count_after": 3,
+  "db_delta": 0,
+  "db_content_checksum_changed": true,
+  "db_write_verified_at_least_once": true,
+  "ai_provider_called_verified": false,
+  "retrieval_p95_ms": null,
+  "generation_p95_ms": null,
+  "cost_actual": null,
+  "limitations": "DB count/checksum can establish a new or changed row but not per-request write count; repeated identical updates might not change checksum. Server-side retrieval/generation timing, provider usage and actual cost need server telemetry. Authenticated users are unique accounts; no standalone proof of industrial safety."
+}

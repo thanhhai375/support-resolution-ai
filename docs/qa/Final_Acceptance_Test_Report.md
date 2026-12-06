@@ -3,7 +3,7 @@
 <!-- CRM83_FINAL_START -->
 ## CRM-83 | Final acceptance evidence — nguồn thực, không mô phỏng
 
-- Báo cáo cập nhật UTC: 2026-12-06T12:47:58+00:00; commit hiện tại: `9fb75e5`.
+- Báo cáo cập nhật UTC: 2026-12-06T16:51:29+00:00; commit hiện tại: `84dcaba`.
 - 80 fixtures thiết kế: VN20 / MODEL20 / HAZ20 / SEC20.
 - 60 fixture API: **60/60 đã thực sự gửi**, HTTP 200 **60/60**, reviewer đánh giá **0/60** (0 PASS). HTTP 200 ≠ PASS.
 - Batch evidence: `CRM-83_Final_Acceptance/CRM_83_Final Acceptance/results_local/crm83_batch_observations_20261206T122203Z.json`.
@@ -39,3 +39,38 @@
 
 **Kết luận QA: CHƯA ĐỦ ĐIỀU KIỆN NGHIỆM THU.** Không tự đổi Jira Done, không tự ký thay reviewer/owner.
 <!-- CRM83_FINAL_END -->
+
+<!-- CRM83_OPS02_START -->
+### CRM-83 / CRM-103 — OPS-02 Docker QA
+
+- Ket qua: **CHUA DU BANG CHUNG**
+- Requests: 100; tai khoan rieng: 5
+- HTTP 200: 98; loi: 2
+- P95: 240.54 ms; nguong <= 30000 ms
+- copilot_packages: 0 -> 3; delta: 3
+- CSV 100 dong: True
+- Bang chung: docs/qa/evidence/CRM83_OPS02/
+- Retrieval/generation timing va AI provider: chua xac minh
+- 20 SEC, KPI noi dung va G3/G4: danh gia rieng
+<!-- CRM83_OPS02_END -->
+
+<!-- CRM83_LOAD_FINAL_START -->
+### CRM-83 - Docker QA Load Test (100 Analyze)
+
+- Environment: isolated crm83qa Docker/PostgreSQL
+- Executed UTC: 2026-12-06T17:13:55+00:00
+- Analyze requests: 100/100
+- Distinct authenticated accounts: 5
+- HTTP 200: 100; HTTP errors: 0
+- P95: 163.3 ms (threshold <= 30000 ms)
+- copilot_packages before/after: 3 / 3
+- DB delta: 0
+- DB content checksum changed: True
+- DB write/update evidence: True
+- AI provider verified: False
+- Retrieval/generation P95: NOT MEASURED
+- Evidence: docs/qa/evidence/CRM83_OPS02_100_analyze/
+- Earlier mixed load: 2 HTTP 500 search defects, retained separately
+- 20 SEC and six RFP KPI groups: separately pending verification
+- G3/G4: NOT VERIFIED; owner approval outstanding
+<!-- CRM83_LOAD_FINAL_END -->
