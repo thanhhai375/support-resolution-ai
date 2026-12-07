@@ -172,3 +172,8 @@ Yêu cầu RFP: kiểm thử khôi phục và xóa dữ liệu, tài liệu, c�
 - 20 SEC and six RFP KPI groups: separately pending verification
 - G3/G4: NOT VERIFIED; owner approval outstanding
 <!-- CRM83_LOAD_FINAL_END -->
+### Cập nhật SEC regression — CRM-83 / CRM-103
+
+- SEC regression: 44 đạt, 5 không đạt, 1 cảnh báo. Chưa đối chiếu với 20 fixture SEC trên build cuối.
+- OPS-02: 100/100 Analyze trả HTTP 200, 5 tài khoản, P95 163,3 ms. DB 3 → 3, nội dung thay đổi; chưa xác nhận ghi theo từng request.
+- G3/G4: chưa xác nhận đạt. Xem [báo cáo QA](Final_Acceptance_Test_Report.md).
