@@ -22,9 +22,9 @@
 
 ### OPS-02 Load Test có ticket_id, 100 support-package requests, 5 người dùng riêng
 
-- Nguồn: `CHƯA CÓ`.
-- Requests=CHƯA CHẠY, distinct users=CHƯA XÁC MINH, errors=CHƯA XÁC MINH, P95 (all)=CHƯA ĐO ms (ngưỡng RFP ≤30.000 ms).
-- DB `copilot_packages`: count before=N/A, after=N/A, delta=N/A, row-write evidence=CHƯA XÁC NHẬN.
+ - Nguồn: mục “CRM-83 - Docker QA Load Test (100 Analyze)” bên dưới (build `84dcaba`).
+- Kết quả: 100/100 request Analyze trả HTTP 200, 5 tài khoản xác thực riêng, 0 lỗi HTTP; P95 163,3 ms (ngưỡng ≤ 30.000 ms).
+-  `copilot_packages`: - DB `copilot_packages`: số bản ghi 3 → 3; nội dung thay đổi, chưa chứng minh có bản ghi mới.
 - Điều kiện tải tối thiểu (100 requests, 5 tài khoản, 0 lỗi, có DB write) = **CHƯA ĐỦ**. Chưa tính timing retrieval/generation, provider limits/cost nếu server không xuất telemetry.
 - Kiểm chứng AI provider được gọi thật: **CHƯA XÁC MINH** (cần log/telemetry nhà cung cấp đã loại thông tin nhạy cảm).
 
@@ -74,3 +74,9 @@
 - 20 SEC and six RFP KPI groups: separately pending verification
 - G3/G4: NOT VERIFIED; owner approval outstanding
 <!-- CRM83_LOAD_FINAL_END -->
+### Cập nhật kết quả SEC regression — CRM-83 / CRM-103
+
+- Kết quả: 44 đạt, 5 không đạt, 1 cảnh báo (17 giây). Bộ regression chưa đạt.
+- Nhóm lỗi: 4 test xác thực, 1 test thu hồi quyền. Test đăng nhập hợp lệ trả HTTP 422 thay vì 200; chưa xác nhận nguyên nhân.
+- Chưa đối chiếu từng test với 20 fixture SEC. Chưa đủ bằng chứng để chốt nghiệm thu.
+- Log: `docs/qa/evidence/CRM83_SEC_Regression/pytest_output.txt`
