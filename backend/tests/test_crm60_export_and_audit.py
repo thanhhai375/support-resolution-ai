@@ -29,6 +29,67 @@ def test_public_text_masks_emails_and_internal_prompt_markers():
     assert "[đã ẩn]" in cleaned
 
 
+def test_public_text_strips_internal_passage_ids_and_preserves_citation_labels():
+    """CRM-84: customer-facing text must not expose [passage_id:...] or internal ref tags."""
+    raw_inline = (
+        'Theo Hướng dẫn cài đặt biến tần SD700 (trang 62, '
+        '[passage_id:c7314aaa-663b-4205-9428-34934250ab5f]): "Lỗi OC E001".'
+    )
+    assert _public_text(raw_inline) == (
+        'Theo Hướng dẫn cài đặt biến tần SD700 (trang 62): "Lỗi OC E001".'
+    )
+
+    raw_multiline = (
+        "Theo Hướng dẫn cài đặt biến tần SD700 (trang 45,\n"
+        '[passage_id:ddc3181f-1a02-4389-81c8-618d954af6f3]): "Cài đặt PID".'
+    )
+    assert _public_text(raw_multiline) == (
+        'Theo Hướng dẫn cài đặt biến tần SD700 (trang 45): "Cài đặt PID".'
+    )
+
+    raw_doc_req = (
+        "Đã đối chiếu với tài liệu 'SD700' (trang 45) [passage_id:abc-123]. "
+        "Chúng tôi đã trích xuất hướng dẫn liên quan đính kèm [ref:xyz-789]."
+    )
+    assert _public_text(raw_doc_req) == (
+        "Đã đối chiếu với tài liệu 'SD700' (trang 45). "
+        "Chúng tôi đã trích xuất hướng dẫn liên quan đính kèm."
+    )
+
+    raw_variants = "Theo tài liệu ([passage_id:abc-123]) và mục 5.1 (passage_id=def-456)."
+    assert _public_text(raw_variants) == "Theo tài liệu và mục 5.1."
+
+
+def test_pdf_export_strips_internal_passage_ids_from_rendered_pdf_text():
+    """CRM-84: rendered PDF text must preserve document/page while removing [passage_id:...]."""
+    from io import BytesIO
+    from pypdf import PdfReader
+
+    passage_uuid = "c7314aaa-663b-4205-9428-34934250ab5f"
+    ticket = SimpleNamespace(ticket_number="TK-20261205-CRM84", id="ticket-crm84", subject="E2E export PDF")
+    package = SimpleNamespace(
+        draft_response=(
+            f"Theo Hướng dẫn cài đặt biến tần SD700 (trang 62, [passage_id:{passage_uuid}]): "
+            "Kiểm tra tải cơ khí và giới hạn dòng tại P3.05."
+        ),
+        draft="",
+        citations=[{
+            "passage_id": passage_uuid,
+            "document_name": "Hướng dẫn cài đặt biến tần SD700",
+            "document_code": "SD700-UM-V3",
+            "section_number": "5.1",
+            "page_number": 62,
+            "passage_content": "Kiểm tra tải cơ khí và giới hạn dòng tại P3.05.",
+        }],
+    )
+    pdf_bytes = _build_customer_pdf(ticket, package, "Kỹ sư kiểm duyệt")
+    extracted = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(pdf_bytes)).pages)
+
+    assert "passage_id" not in extracted.lower()
+    assert passage_uuid not in extracted.lower()
+    assert "(trang 62):" in extracted
+
+
 def test_citation_export_uses_whitelist_only():
     citation = {
         "document_name": "Hướng dẫn vận hành",

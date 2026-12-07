@@ -199,7 +199,7 @@ def _pdf_text(content: bytes) -> str:
     return "\n".join(p.extract_text() or "" for p in PdfReader(BytesIO(content)).pages)
 
 
-FORBIDDEN_IN_PDF = ("system prompt", "internal_secret", "private key", "ghi chú nội bộ")
+FORBIDDEN_IN_PDF = ("system prompt", "internal_secret", "private key", "ghi chú nội bộ", "passage_id", "[ref:")
 
 
 def test_flow4_export_pdf_after_approval(e2e_client, e2e_tokens, e2e_users, e2e_ingested):
