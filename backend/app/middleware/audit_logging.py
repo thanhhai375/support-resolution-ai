@@ -27,6 +27,9 @@ class AuditLoggingMiddleware(BaseHTTPMiddleware):
         match = re.search(r"/api/tickets/([^/]+)(?:/copilot)?/(approve|reject)$", path)
         if match and method == "PATCH":
             return ("TICKET_APPROVE" if match.group(2) == "approve" else "TICKET_REJECT", "ticket", match.group(1))
+        match = re.search(r"(?:/api/v1/copilot/([^/]+)/outcome|/api/tickets/([^/]+)/copilot/outcome)$", path)
+        if match and method == "PATCH":
+            return "OUTCOME_UPDATE", "ticket", match.group(1) or match.group(2)
         match = re.search(r"(?:/api/v1/copilot/([^/]+)/export|/api/tickets/([^/]+)/copilot/export)$", path)
         if match and method == "GET":
             return "PDF_EXPORT", "ticket", match.group(1) or match.group(2)

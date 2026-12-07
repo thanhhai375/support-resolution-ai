@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS tickets (
 
     created_by VARCHAR(150),
     assigned_to VARCHAR(150),
+    intended_recipient VARCHAR(255),
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -253,6 +254,16 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
     reviewed_at TIMESTAMPTZ,
     review_note TEXT,
 
+    -- CRM-92 (REV 02, 04, 05, 07): Gắn kết phê duyệt 1 ngày làm việc & 9 trạng thái đầu ra
+    intended_recipient VARCHAR(255),
+    approved_text_hash VARCHAR(128),
+    source_versions JSONB NOT NULL DEFAULT '{}'::JSONB,
+    policy_version VARCHAR(100),
+    approval_expires_at TIMESTAMPTZ,
+    invalidation_reason TEXT,
+    outcome_status VARCHAR(50) NOT NULL DEFAULT 'draft',
+    outcome_evidence JSONB NOT NULL DEFAULT '{}'::JSONB,
+
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -267,6 +278,21 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
                 'PENDING',
                 'APPROVED',
                 'REJECTED'
+            )
+        ),
+
+    CONSTRAINT chk_copilot_outcome_status
+        CHECK (
+            outcome_status IN (
+                'draft',
+                'approved',
+                'exported',
+                'action_reported',
+                'action_verified',
+                'awaiting_customer',
+                'customer_confirmed_resolved',
+                'administratively_closed',
+                'reopened'
             )
         ),
 

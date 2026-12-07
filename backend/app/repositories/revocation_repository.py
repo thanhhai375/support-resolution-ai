@@ -168,16 +168,17 @@ def _resolve_target_sync_url() -> str:
     if env_rev_url and env_rev_url.strip():
         return _to_sync_db_url(env_rev_url)
 
+    env_db_url = os.getenv("DATABASE_URL")
+    if env_db_url and env_db_url.strip():
+        return _to_sync_db_url(env_db_url)
+
     app_main = sys.modules.get("app.main")
     if app_main is not None and getattr(app_main, "_db_initialized", False):
         main_engine = getattr(app_main, "engine", None)
         if main_engine is not None and hasattr(main_engine, "url"):
             rendered = main_engine.url.render_as_string(hide_password=False)
-            return _to_sync_db_url(rendered)
-
-    env_db_url = os.getenv("DATABASE_URL")
-    if env_db_url and env_db_url.strip():
-        return _to_sync_db_url(env_db_url)
+            if rendered.startswith("sqlite"):
+                return _to_sync_db_url(rendered)
 
     if _AUTO_PROBED_DEFAULT_URL is not None:
         return _AUTO_PROBED_DEFAULT_URL

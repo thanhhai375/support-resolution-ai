@@ -464,9 +464,43 @@ async def run_migrations(engine: Any) -> None:
                     "CREATE INDEX IF NOT EXISTS idx_revoked_entities_revoked_at "
                     "ON revoked_entities(revoked_at);"
                 ))
+
+                # CRM-92 / REV 02, 04, 05, 07: Migration 007 — approval lifecycle & outcome columns
+                logger.info("Thực thi migration 007: approval lifecycle & outcome_status...")
+                await conn.execute(text(
+                    "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS intended_recipient VARCHAR(255);"
+                ))
+                for ddl_007 in (
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS intended_recipient VARCHAR(255)",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS approved_text_hash VARCHAR(128)",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS source_versions JSONB NOT NULL DEFAULT '{}'::jsonb",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS policy_version VARCHAR(100)",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS approval_expires_at TIMESTAMPTZ",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS invalidation_reason TEXT",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS outcome_status VARCHAR(50) NOT NULL DEFAULT 'draft'",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS outcome_evidence JSONB NOT NULL DEFAULT '{}'::jsonb",
+                ):
+                    await conn.execute(text(ddl_007))
+                await conn.execute(text(
+                    "ALTER TABLE copilot_packages DROP CONSTRAINT IF EXISTS chk_copilot_outcome_status"
+                ))
+                await conn.execute(text(
+                    "ALTER TABLE copilot_packages ADD CONSTRAINT chk_copilot_outcome_status "
+                    "CHECK (outcome_status IN ("
+                    "'draft', 'approved', 'exported', 'action_reported', 'action_verified', "
+                    "'awaiting_customer', 'customer_confirmed_resolved', 'administratively_closed', 'reopened'"
+                    "))"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_copilot_outcome_status ON copilot_packages(outcome_status);"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_copilot_approval_expires_at ON copilot_packages(approval_expires_at);"
+                ))
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
             logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")
             logger.info("Hoàn tất migration 006: revoked_tokens & revoked_entities thành công!")
+            logger.info("Hoàn tất migration 007: approval lifecycle & outcome_status thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
             async with engine.begin() as conn:

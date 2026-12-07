@@ -126,6 +126,7 @@ class Ticket(Base):
     priority = Column(String(30), nullable=False, default="MEDIUM")
     created_by = Column(String(150), nullable=True)
     assigned_to = Column(String(150), nullable=True)
+    intended_recipient = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
@@ -240,6 +241,15 @@ class CopilotPackage(Base):
     package_status = Column(String(30), nullable=True, default="COMPLETED")
     hold_reason = Column(Text, nullable=True)
     grounding_score = Column(Float, nullable=True)
+    # CRM-92: Approval binding, 1-business-day expiry, auto-invalidation & 9-state outcome lifecycle
+    intended_recipient = Column(String(255), nullable=True)
+    approved_text_hash = Column(String(128), nullable=True)
+    source_versions = Column(JSON, default=dict, nullable=False)
+    policy_version = Column(String(100), nullable=True)
+    approval_expires_at = Column(DateTime(timezone=True), nullable=True)
+    invalidation_reason = Column(Text, nullable=True)
+    outcome_status = Column(String(50), nullable=False, default="draft")
+    outcome_evidence = Column(JSON, default=dict, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

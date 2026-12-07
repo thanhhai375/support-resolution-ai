@@ -665,7 +665,15 @@ async def _save_copilot_package_to_db(
         intent_str = package.intent.value if hasattr(package.intent, "value") else str(package.intent)
 
         if existing and str(existing.approval_status).lower() in {"approved", "rejected"}:
-            return
+            # CRM-92 / REV 07: Allow regenerating draft if existing APPROVED package was invalidated or expired
+            from app.repositories import ticket_repository
+
+            is_exp, _ = ticket_repository.is_approval_expired(
+                getattr(existing, "approval_expires_at", None),
+                getattr(existing, "reviewed_at", None),
+            )
+            if not getattr(existing, "invalidation_reason", None) and not is_exp:
+                return
         if existing:
             existing.intent = intent_str
             existing.case_summary = summary_text
@@ -682,6 +690,10 @@ async def _save_copilot_package_to_db(
             existing.package_status = package.status
             existing.hold_reason = package.hold_reason
             existing.grounding_score = package.grounding_score
+            existing.approval_expires_at = None
+            existing.approved_text_hash = None
+            existing.invalidation_reason = None
+            existing.outcome_status = "draft"
         else:
             new_pkg = CopilotPackage(
                 ticket_id=pkg_ticket_id,
@@ -700,6 +712,7 @@ async def _save_copilot_package_to_db(
                 package_status=package.status,
                 hold_reason=package.hold_reason,
                 grounding_score=package.grounding_score,
+                outcome_status="draft",
             )
             db.add(new_pkg)
 

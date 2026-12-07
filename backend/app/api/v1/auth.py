@@ -324,13 +324,13 @@ def admin_ping(current_user: dict = Depends(require_role("administrator"))) -> d
 
 
 @router.post("/revocations", response_model=RevocationRecordResponse)
-def create_revocation(
+async def create_revocation(
     body: RevokeTargetRequest,
     current_user: dict = Depends(
         require_role("administrator", "knowledge_steward")
     ),
 ) -> RevocationRecordResponse:
-    """Revoke a user, case, or knowledge source immediately (SEC 04).
+    """Revoke a user, case, or knowledge source immediately (SEC 04 & REV 07).
 
     `knowledge_steward` may only revoke `source` targets; `administrator` may
     revoke `user`, `source`, or `case` targets.
@@ -350,6 +350,24 @@ def create_revocation(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
+
+    if body.target_type == "source":
+        try:
+            import app.main as app_main
+            from app.repositories import ticket_repository
+
+            if getattr(app_main, "_db_initialized", False) or get_db in app_main.app.dependency_overrides:
+                async with app_main.AsyncSessionLocal() as session:
+                    inv_count = await ticket_repository.invalidate_approvals_citing_source(
+                        session,
+                        body.target_id,
+                        f"Phê duyệt bị vô hiệu hóa do nguồn trích dẫn '{body.target_id}' đã bị thu hồi: {body.reason} (REV 07).",
+                    )
+                    if inv_count > 0:
+                        await session.commit()
+        except Exception:
+            pass
+
     return RevocationRecordResponse(**record)
 
 

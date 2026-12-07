@@ -4,7 +4,7 @@ from uuid import UUID
 import uuid
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,7 +17,8 @@ from app.main import get_db
 
 from models import Ticket, Product, Category, UserRole, CopilotPackage, TicketNote
 
-from app.schemas.copilot import CopilotAnalyzeRequest, SupportPackageOut
+from app.schemas.copilot import CopilotAnalyzeRequest, OutcomeUpdateRequest, SupportPackageOut
+from app.repositories import ticket_repository
 from app.services.copilot_engine import run_copilot_pipeline
 
 router = APIRouter(prefix="/api/tickets", tags=["Tickets Management"])
@@ -111,10 +112,20 @@ class TicketCreateSchema(BaseModel):
     status: Optional[str] = "OPEN"
     created_by: Optional[Any] = None
     assigned_to: Optional[Any] = None
+    intended_recipient: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "intended_recipient",
+            "intendedRecipient",
+            "recipient",
+            "customer_email",
+            "customerEmail",
+        ),
+    )
 
 
 class TicketUpdateSchema(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     subject: Optional[str] = None
     title: Optional[str] = None
@@ -127,7 +138,18 @@ class TicketUpdateSchema(BaseModel):
     status: Optional[str] = None
     product_id: Optional[UUID] = None
     category_id: Optional[UUID] = None
+    created_by: Optional[Any] = None
     assigned_to: Optional[Any] = None
+    intended_recipient: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "intended_recipient",
+            "intendedRecipient",
+            "recipient",
+            "customer_email",
+            "customerEmail",
+        ),
+    )
 
 
 class TicketNoteRequest(BaseModel):
@@ -164,6 +186,15 @@ async def create_ticket_note(
         raise HTTPException(status_code=422, detail="Note content is required")
     note = TicketNote(ticket_id=ticket_id, content=content, author=current_user["email"])
     db.add(note)
+
+    # CRM-92 / REV 07: Automatically invalidate active approved response when a new reply/note arrives.
+    inv_reason = "Phê duyệt bị vô hiệu hóa do ticket nhận thêm bình luận/phản hồi mới (REV 07)."
+    await ticket_repository.invalidate_ticket_approvals(db, ticket_id, inv_reason)
+    from app.api.v1.camunda_workflow import _APPROVAL_CACHE
+
+    if str(ticket_id) in _APPROVAL_CACHE and _APPROVAL_CACHE[str(ticket_id)].get("approval_status") == "APPROVED":
+        _APPROVAL_CACHE[str(ticket_id)]["invalidation_reason"] = inv_reason
+
     await db.commit()
     await db.refresh(note)
     return _serialize_note(note)
@@ -224,6 +255,7 @@ def _serialize_ticket(ticket: Ticket) -> dict[str, Any]:
         "priority": ticket.priority,
         "created_by": ticket.created_by,
         "assigned_to": ticket.assigned_to,
+        "intended_recipient": getattr(ticket, "intended_recipient", None),
         "created_at": ticket.created_at.isoformat() if ticket.created_at else None,
         "updated_at": ticket.updated_at.isoformat() if ticket.updated_at else None,
     }
@@ -331,6 +363,7 @@ async def create_ticket(
         priority=resolved_priority,
         created_by=str(payload.created_by) if payload.created_by is not None else current_user["email"],
         assigned_to=str(payload.assigned_to) if payload.assigned_to is not None else None,
+        intended_recipient=payload.intended_recipient.strip() if payload.intended_recipient else None,
     )
 
     db.add(new_ticket)
@@ -438,6 +471,15 @@ async def update_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
+    old_recipient = ticket_repository.resolve_ticket_recipient(ticket)
+    old_device_or_content = (
+        ticket.subject,
+        ticket.description,
+        ticket.serial_number,
+        ticket.firmware_version,
+        ticket.product_id,
+    )
+
     new_subject = payload.subject or payload.title
     if new_subject is not None:
         clean_subject = new_subject.strip()
@@ -455,8 +497,12 @@ async def update_ticket(
         ticket.priority = _normalize_priority(payload.priority)
     if payload.status is not None:
         ticket.status = _normalize_status(payload.status)
+    if payload.created_by is not None:
+        ticket.created_by = str(payload.created_by)
     if payload.assigned_to is not None:
         ticket.assigned_to = str(payload.assigned_to)
+    if payload.intended_recipient is not None:
+        ticket.intended_recipient = payload.intended_recipient.strip() or None
 
     if payload.is_hazard_escalated is not None or payload.hazard_reason is not None:
         target_hazard = (
@@ -482,6 +528,34 @@ async def update_ticket(
         ticket.product_id = valid_prod
         ticket.category_id = valid_cat
 
+    new_recipient = ticket_repository.resolve_ticket_recipient(ticket)
+    new_device_or_content = (
+        ticket.subject,
+        ticket.description,
+        ticket.serial_number,
+        ticket.firmware_version,
+        ticket.product_id,
+    )
+
+    # CRM-92 / REV 07: Auto-invalidate active approval when recipient, device, or symptom changes.
+    inv_reason: Optional[str] = None
+    if new_recipient != old_recipient:
+        inv_reason = (
+            f"Phê duyệt bị vô hiệu hóa do thay đổi người nhận ticket "
+            f"('{old_recipient}' -> '{new_recipient}') (REV 07)."
+        )
+    elif new_device_or_content != old_device_or_content:
+        inv_reason = (
+            "Phê duyệt bị vô hiệu hóa do thay đổi thông tin thiết bị hoặc nội dung sự cố trên ticket (REV 07)."
+        )
+
+    if inv_reason:
+        await ticket_repository.invalidate_ticket_approvals(db, ticket_id, inv_reason)
+        from app.api.v1.camunda_workflow import _APPROVAL_CACHE
+
+        if str(ticket_id) in _APPROVAL_CACHE and _APPROVAL_CACHE[str(ticket_id)].get("approval_status") == "APPROVED":
+            _APPROVAL_CACHE[str(ticket_id)]["invalidation_reason"] = inv_reason
+
     ticket.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(ticket)
@@ -503,11 +577,15 @@ async def approve_ticket_response(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role(UserRole.ENGINEER, UserRole.MANAGER)),
 ):
-    from app.api.v1.camunda_workflow import _APPROVAL_CACHE, _review
-    from app.camunda.worker import ProcessAlreadyReviewedError, complete_human_approval
+    from app.api.v1.camunda_workflow import _APPROVAL_CACHE, _public_text, _review
+    from app.camunda.worker import ProcessAlreadyReviewedError, complete_human_approval, get_process_status
+    from app.schemas.copilot import OutcomeStatusEnum
+    from models import KnowledgePassage
 
     approver_val = None
     edited_draft = None
+    recipient_val = None
+    policy_val = None
     if payload:
         approver_val = (
             payload.get("approved_by")
@@ -516,6 +594,14 @@ async def approve_ticket_response(
             or payload.get("approverId")
         )
         edited_draft = payload.get("draft") or payload.get("approved_text") or payload.get("approvedText")
+        recipient_val = (
+            payload.get("intended_recipient")
+            or payload.get("intendedRecipient")
+            or payload.get("recipient")
+            or payload.get("customer_email")
+            or payload.get("customerEmail")
+        )
+        policy_val = payload.get("policy_version") or payload.get("policyVersion")
     approver_str = str(approver_val) if approver_val else current_user["email"]
 
     parsed_uuid: Optional[UUID] = None
@@ -538,6 +624,8 @@ async def approve_ticket_response(
                 reviewer=approver_str,
                 reason=None,
                 draft=edited_draft,
+                intended_recipient=str(recipient_val) if recipient_val else None,
+                policy_version=str(policy_val) if policy_val else None,
                 db=db,
             )
         raise HTTPException(status_code=404, detail="Ticket not found")
@@ -553,6 +641,15 @@ async def approve_ticket_response(
     if pkg is not None and pkg.package_status == "HOLD":
         raise HTTPException(status_code=409, detail="Copilot package is on hold")
 
+    was_invalidated_or_expired = False
+    if pkg is not None:
+        exp_flag, _ = ticket_repository.is_approval_expired(
+            getattr(pkg, "approval_expires_at", None),
+            getattr(pkg, "reviewed_at", None),
+            now=now_dt,
+        )
+        was_invalidated_or_expired = bool(getattr(pkg, "invalidation_reason", None) or exp_flag)
+
     try:
         proc = await complete_human_approval(
             str(ticket.id),
@@ -561,11 +658,26 @@ async def approve_ticket_response(
             approved_at=now_iso,
         )
     except ProcessAlreadyReviewedError as exc:
-        raise HTTPException(status_code=409, detail=str(exc))
+        if not was_invalidated_or_expired:
+            raise HTTPException(status_code=409, detail=str(exc))
+        proc = await get_process_status(str(ticket.id))
+
+    if recipient_val and not getattr(ticket, "intended_recipient", None):
+        ticket.intended_recipient = str(recipient_val).strip()
 
     ticket.status = "RESOLVED"
     ticket.assigned_to = approver_str
     ticket.updated_at = now_dt
+
+    expires_dt = ticket_repository.compute_approval_expiry(now_dt)
+    locked_recipient = (
+        str(recipient_val).strip()
+        if recipient_val
+        else (ticket_repository.resolve_ticket_recipient(ticket) or str(ticket.id))
+    )
+    locked_policy = str(policy_val).strip() if policy_val else ticket_repository.get_current_policy_version()
+    locked_hash: Optional[str] = None
+    locked_sources: dict[str, str] = {}
 
     if pkg is not None:
         pkg.approval_status = "APPROVED"
@@ -576,12 +688,52 @@ async def approve_ticket_response(
             pkg.draft = edited_draft
             pkg.draft_response = edited_draft
 
+        customer_text = _public_text(pkg.draft_response or pkg.draft or "")
+        locked_hash = ticket_repository.compute_text_sha256(customer_text)
+        locked_sources = ticket_repository.extract_source_versions(pkg.citations)
+
+        passage_uuids: list[UUID] = []
+        for sid in list(locked_sources.keys()):
+            try:
+                passage_uuids.append(UUID(sid))
+            except ValueError:
+                pass
+        if passage_uuids:
+            kp_rows = (
+                await db.execute(select(KnowledgePassage).where(KnowledgePassage.id.in_(passage_uuids)))
+            ).scalars().all()
+            for kp in kp_rows:
+                locked_sources[str(kp.id)] = kp.version
+                if kp.document_code:
+                    locked_sources[kp.document_code] = kp.version
+
+        pkg.intended_recipient = locked_recipient
+        pkg.approved_text_hash = locked_hash
+        pkg.source_versions = locked_sources
+        pkg.policy_version = locked_policy
+        pkg.approval_expires_at = expires_dt
+        pkg.invalidation_reason = None
+        pkg.outcome_status = OutcomeStatusEnum.APPROVED.value
+        pkg.outcome_evidence = ticket_repository.build_outcome_transition_evidence(
+            pkg.outcome_evidence,
+            new_status=OutcomeStatusEnum.APPROVED.value,
+            actor=approver_str,
+            timestamp=now_iso,
+        )
+
     key = str(ticket.id)
     if key in _APPROVAL_CACHE:
         _APPROVAL_CACHE[key]["approval_status"] = "APPROVED"
         _APPROVAL_CACHE[key]["approved_by"] = approver_str
         _APPROVAL_CACHE[key]["approved_at"] = now_iso
         _APPROVAL_CACHE[key]["rejection_reason"] = None
+        _APPROVAL_CACHE[key]["intended_recipient"] = locked_recipient
+        _APPROVAL_CACHE[key]["approved_text_hash"] = locked_hash
+        _APPROVAL_CACHE[key]["source_versions"] = locked_sources
+        _APPROVAL_CACHE[key]["policy_version"] = locked_policy
+        _APPROVAL_CACHE[key]["approval_expires_at"] = expires_dt.isoformat()
+        _APPROVAL_CACHE[key]["invalidation_reason"] = None
+        _APPROVAL_CACHE[key]["outcome_status"] = OutcomeStatusEnum.APPROVED.value
         if edited_draft:
             _APPROVAL_CACHE[key]["draft"] = edited_draft
             _APPROVAL_CACHE[key]["draft_response"] = edited_draft
@@ -596,6 +748,13 @@ async def approve_ticket_response(
         "approved_by": approver_str,
         "approved_at": now_iso,
         "rejection_reason": None,
+        "intended_recipient": locked_recipient,
+        "approved_text_hash": locked_hash,
+        "source_versions": locked_sources,
+        "policy_version": locked_policy,
+        "approval_expires_at": expires_dt.isoformat(),
+        "invalidation_reason": None,
+        "outcome_status": OutcomeStatusEnum.APPROVED.value,
         "persisted": pkg is not None,
         "process_status": proc["status"] if proc else None,
         "process_instance_id": proc.get("process_instance_id") if proc else None,
@@ -644,16 +803,51 @@ async def reject_ticket_copilot_alias(
     )
 
 
-# 5d. Alias GET /api/tickets/{ticket_id}/copilot/export (CRM-58 + CRM-59)
+# 5d. Alias GET /api/tickets/{ticket_id}/copilot/export (CRM-58 + CRM-59 + CRM-92)
 @router.get("/{ticket_id}/copilot/export", status_code=200)
 async def export_ticket_copilot_pdf_alias(
     ticket_id: str,
+    intended_recipient: Optional[str] = Query(default=None),
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.ADMIN)),
 ):
     from app.api.v1.camunda_workflow import export_approved_response
 
-    return await export_approved_response(ticket_id=str(ticket_id), db=db, current_user=current_user)
+    return await export_approved_response(
+        ticket_id=str(ticket_id),
+        intended_recipient=intended_recipient,
+        db=db,
+        current_user=current_user,
+    )
+
+
+# 5e. Alias GET & PATCH /api/tickets/{ticket_id}/copilot/outcome (CRM-92 / REV 05)
+@router.get("/{ticket_id}/copilot/outcome", status_code=200)
+async def get_ticket_copilot_outcome_alias(
+    ticket_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
+):
+    from app.api.v1.camunda_workflow import get_copilot_outcome
+
+    return await get_copilot_outcome(ticket_id=str(ticket_id), db=db, current_user=current_user)
+
+
+@router.patch("/{ticket_id}/copilot/outcome", status_code=200)
+async def update_ticket_copilot_outcome_alias(
+    ticket_id: str,
+    payload: OutcomeUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
+):
+    from app.api.v1.camunda_workflow import update_copilot_outcome
+
+    return await update_copilot_outcome(
+        ticket_id=str(ticket_id),
+        payload=payload,
+        db=db,
+        current_user=current_user,
+    )
 
 
 # 6. DELETE /api/tickets/{ticket_id}: Xóa ticket (Chỉ MANAGER, ADMIN)
@@ -745,14 +939,24 @@ async def generate_ticket_copilot_package(
 
     if str(ticket.status).upper() in {"RESOLVED", "CLOSED", "AI_SOLVED"}:
         raise HTTPException(status_code=409, detail="Ticket has already been resolved")
-    reviewed = await db.execute(
-        select(CopilotPackage.id).where(
-            CopilotPackage.ticket_id == ticket_id,
-            func.lower(CopilotPackage.approval_status).in_(("approved", "rejected")),
-        ).limit(1)
-    )
-    if reviewed.scalar_one_or_none() is not None:
-        raise HTTPException(status_code=409, detail="Copilot package has already been reviewed")
+    latest_reviewed = (
+        await db.execute(
+            select(CopilotPackage)
+            .where(
+                CopilotPackage.ticket_id == ticket_id,
+                func.lower(CopilotPackage.approval_status).in_(("approved", "rejected")),
+            )
+            .order_by(CopilotPackage.updated_at.desc(), CopilotPackage.created_at.desc())
+            .limit(1)
+        )
+    ).scalars().first()
+    if latest_reviewed is not None:
+        exp_flag, _ = ticket_repository.is_approval_expired(
+            getattr(latest_reviewed, "approval_expires_at", None),
+            getattr(latest_reviewed, "reviewed_at", None),
+        )
+        if not getattr(latest_reviewed, "invalidation_reason", None) and not exp_flag:
+            raise HTTPException(status_code=409, detail="Copilot package has already been reviewed")
     if payload and payload.ticket_description and payload.ticket_description.strip():
         description = payload.ticket_description
     else:
