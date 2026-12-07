@@ -683,10 +683,66 @@ async def generate_ticket_copilot_package(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
 ):
-    """Sinh Support Package hoàn chỉnh cho ticket (SUP-01 - SUP-08)."""
+    """Sinh Support Package hoàn chỉnh cho ticket (SUP-01 - SUP-08, SEC-04)."""
+    from app.repositories import revocation_repository
+    from app.services import auth_service
+    from models import KnowledgePassage
+
     ticket = await db.get(Ticket, ticket_id)
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
+
+    raw_role = str(current_user.get("role") or "").strip()
+    normalized_caller = dict(current_user)
+    normalized_caller["role"] = auth_service.DB_TO_AUTH_ROLE.get(raw_role.upper(), raw_role.lower())
+
+    candidate_case_ids = [
+        cid
+        for cid in dict.fromkeys(
+            [
+                str(ticket_id),
+                str(getattr(ticket, "id", "") or ""),
+                str(getattr(ticket, "ticket_number", "") or ""),
+            ]
+        )
+        if cid
+    ]
+    try:
+        revoked_case_id = next(
+            (cid for cid in candidate_case_ids if revocation_repository.is_case_revoked(cid)),
+            None,
+        )
+        allowed_cases = normalized_caller.get("allowed_cases")
+        if revoked_case_id is not None:
+            effective_case_id = revoked_case_id
+        elif allowed_cases is not None:
+            effective_case_id = next(
+                (cid for cid in candidate_case_ids if cid in allowed_cases),
+                candidate_case_ids[0],
+            )
+        else:
+            effective_case_id = str(getattr(ticket, "ticket_number", None) or ticket.id)
+
+        effective_account_id = getattr(ticket, "account_id", None) or getattr(ticket, "account_key", None)
+        auth_service.verify_retrieval_access(
+            normalized_caller,
+            case_id=effective_case_id,
+            account_id=effective_account_id,
+        )
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except (auth_service.AccessRevokedError, auth_service.InsufficientScopeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
     if str(ticket.status).upper() in {"RESOLVED", "CLOSED", "AI_SOLVED"}:
         raise HTTPException(status_code=409, detail="Ticket has already been resolved")
     reviewed = await db.execute(
@@ -702,13 +758,57 @@ async def generate_ticket_copilot_package(
     else:
         description = f"{ticket.subject}\n{ticket.description}" if ticket.description else ticket.subject
 
-    package = await run_copilot_pipeline(
-        ticket_description=description,
-        ticket_id=ticket_id,
-        db=db,
-        product_id=ticket.product_id,
-        limit=(payload.limit or 3) if payload else 3,
-    )
+    try:
+        package = await run_copilot_pipeline(
+            ticket_description=description,
+            ticket_id=ticket_id,
+            db=db,
+            product_id=ticket.product_id,
+            limit=(payload.limit or 3) if payload else 3,
+        )
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    # CRM-91 / SEC-04: If retrieval yielded 0 citations solely because matching approved
+    # knowledge sources were revoked, reject generation immediately with 403 Forbidden.
+    if not package.is_hazard_escalated and not package.citations:
+        try:
+            revoked_sources = revocation_repository.list_revocations().get("sources", [])
+        except revocation_repository.RevocationStoreUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+        if revoked_sources:
+            revoked_ids = {str(r["target_id"]).strip() for r in revoked_sources if r.get("target_id")}
+            kp_stmt = select(KnowledgePassage).where(KnowledgePassage.is_approved.is_(True))
+            if ticket.product_id is not None:
+                kp_stmt = kp_stmt.where(KnowledgePassage.product_id == ticket.product_id)
+            kp_rows = (await db.execute(kp_stmt)).scalars().all()
+            desc_lower = description.lower()
+            for kp in kp_rows:
+                matched_revoked = None
+                if str(kp.id) in revoked_ids:
+                    matched_revoked = str(kp.id)
+                elif kp.document_code and kp.document_code in revoked_ids:
+                    matched_revoked = kp.document_code
+                if matched_revoked:
+                    from app.services.retriever import extract_search_tokens
+
+                    toks = extract_search_tokens(description)
+                    probes = [t.lower() for t in (toks["codes"] + toks["phrases"] + toks["keywords"][:5])]
+                    haystack = f"{kp.document_name or ''} {kp.section_name or ''} {kp.passage_content or ''}".lower()
+                    if not probes or any(p in haystack for p in probes) or (kp.document_code and kp.document_code.lower() in desc_lower):
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail=f"Knowledge source '{matched_revoked}' has been withdrawn or revoked",
+                        )
     try:
         from app.api.v1.camunda_workflow import cache_copilot_package
         from app.camunda.worker import start_ticket_triage_process

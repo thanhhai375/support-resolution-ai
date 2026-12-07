@@ -924,8 +924,32 @@ class KnowledgeRetriever:
                     product_id=None,
                 )
 
-            # CRM-51: Lọc tính áp dụng (Status, Model, Variant, Revision, Serial Range)
-            applicable_passages = [p for p in passages if is_passage_applicable(p, constraints)]
+            # CRM-51 & CRM-91: Lọc tính áp dụng và loại bỏ nguồn đã bị thu hồi bền vững (SEC 04)
+            from app.repositories import revocation_repository
+
+            if not revocation_repository.is_authoritative_check_available():
+                raise revocation_repository.RevocationStoreUnavailableError(
+                    "Authoritative authorization service unavailable; failing closed"
+                )
+
+            def _is_revoked_passage(item: Any) -> bool:
+                pid = str(getattr(item, "id", "") or "").strip()
+                if pid and revocation_repository.is_source_revoked(pid):
+                    return True
+                dcode = str(getattr(item, "document_code", "") or "").strip()
+                if dcode and revocation_repository.is_source_revoked(dcode):
+                    return True
+                meta_obj = getattr(item, "passage_metadata", None)
+                if isinstance(meta_obj, dict):
+                    mcode = str(meta_obj.get("document_code") or "").strip()
+                    if mcode and revocation_repository.is_source_revoked(mcode):
+                        return True
+                return False
+
+            applicable_passages = [
+                p for p in passages
+                if is_passage_applicable(p, constraints) and not _is_revoked_passage(p)
+            ]
 
             if applicable_passages:
                 citations: List[CitationItem] = []
@@ -1044,6 +1068,10 @@ class KnowledgeRetriever:
 
             logger.info("Không tìm thấy đoạn trích phù hợp trong CSDL.")
         except Exception as exc:
+            from app.repositories import revocation_repository
+
+            if isinstance(exc, revocation_repository.RevocationStoreUnavailableError):
+                raise
             logger.warning("Lỗi trong quá trình truy xuất bảng knowledge_passages: %s.", exc)
 
         # CRM-49: Khi db is not None, TUYỆT ĐỐI KHÔNG fallback sang mock data

@@ -90,11 +90,20 @@ async def analyze_with_camunda_workflow(
     This is the single `POST /api/copilot/analyze` handler: it uses the shared DB session
     (real retriever + saved `copilot_packages`) exactly like the legacy copilot router.
     """
-    package = await run_copilot_pipeline(
-        ticket_description=payload.ticket_description,
-        ticket_id=payload.ticket_id,
-        db=db,
-    )
+    try:
+        package = await run_copilot_pipeline(
+            ticket_description=payload.ticket_description,
+            ticket_id=payload.ticket_id,
+            db=db,
+        )
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     result = package.model_dump(mode="json")
 
     if payload.ticket_id:
@@ -944,10 +953,16 @@ async def export_approved_response(
         )
         if cid
     ]
-    revoked_case_id = next(
-        (cid for cid in candidate_case_ids if revocation_repository.is_case_revoked(cid)),
-        None,
-    )
+    try:
+        revoked_case_id = next(
+            (cid for cid in candidate_case_ids if revocation_repository.is_case_revoked(cid)),
+            None,
+        )
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     allowed_cases = normalized_caller.get("allowed_cases")
     if revoked_case_id is not None:
         effective_case_id = revoked_case_id
@@ -970,7 +985,10 @@ async def export_approved_response(
             approved_by_role=normalized_reviewer_role,
             requires_technical_approval=True,
         )
-    except auth_service.PolicyServiceUnavailableError as exc:
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),

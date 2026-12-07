@@ -638,6 +638,45 @@ COMMENT ON COLUMN deletion_ledgers.invalidated_at IS
 
 
 -- ============================================================
+-- 14b. TABLES: revoked_tokens & revoked_entities   (CRM-91 / SEC-04)
+-- Lưu trữ thu hồi bền vững cho token, user, knowledge source và case
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    token_hash  VARCHAR(128) NOT NULL UNIQUE,
+    revoked_at  TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at  TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires_at
+    ON revoked_tokens(expires_at);
+
+CREATE TABLE IF NOT EXISTS revoked_entities (
+    id                   UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    target_type          VARCHAR(20)  NOT NULL,
+    target_id            VARCHAR(255) NOT NULL,
+    reason               TEXT         NOT NULL DEFAULT 'Administrative revocation',
+    revoked_at           TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    cache_cleanup_due_at TIMESTAMPTZ  NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '5 minutes'),
+    cache_cleaned        BOOLEAN      NOT NULL DEFAULT FALSE,
+    cache_cleaned_at     TIMESTAMPTZ,
+
+    CONSTRAINT chk_revoked_entity_target_type
+        CHECK (target_type IN ('user', 'source', 'case')),
+
+    CONSTRAINT uq_revoked_entity_target
+        UNIQUE (target_type, target_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_entities_lookup
+    ON revoked_entities(target_type, target_id);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_entities_revoked_at
+    ON revoked_entities(revoked_at);
+
+
+-- ============================================================
 -- 15. VERIFY DATABASE
 -- Kiểm tra dữ liệu khởi tạo
 -- ============================================================
