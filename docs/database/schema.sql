@@ -5,8 +5,38 @@
 -- DESCRIPTION: Database schema initialization
 -- ============================================================
 
--- 1. EXTENSION
+-- 1. EXTENSION & CUSTOM TYPES
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'userrole') THEN
+        CREATE TYPE userrole AS ENUM ('STAFF', 'ENGINEER', 'MANAGER', 'ADMIN');
+    END IF;
+END $$;
+
+
+-- ============================================================
+-- 1b. TABLE: users
+-- Quản lý tài khoản và phân quyền RBAC 4 vai trò (CRM-19 / CRM-40)
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS users (
+    id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    email           VARCHAR(255) NOT NULL UNIQUE,
+    hashed_password VARCHAR(255) NOT NULL,
+    full_name       VARCHAR(150),
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    role            userrole     NOT NULL DEFAULT 'STAFF',
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_users_role
+    ON users(role);
 
 
 -- ============================================================
@@ -173,6 +203,7 @@ CREATE TABLE IF NOT EXISTS tickets (
 
     created_by VARCHAR(150),
     assigned_to VARCHAR(150),
+    intended_recipient VARCHAR(255),
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -218,6 +249,31 @@ CREATE TABLE IF NOT EXISTS tickets (
         )
 );
 
+ALTER TABLE tickets
+    ADD COLUMN IF NOT EXISTS intended_recipient VARCHAR(255);
+
+
+-- ============================================================
+-- 5b. TABLE: ticket_notes
+-- Ghi chú nội bộ gắn theo ticket
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS ticket_notes (
+    id         UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_id  UUID         NOT NULL,
+    author     VARCHAR(255) NOT NULL,
+    content    TEXT         NOT NULL,
+    created_at TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_ticket_notes_ticket
+        FOREIGN KEY (ticket_id)
+        REFERENCES tickets(id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS ix_ticket_notes_ticket_id
+    ON ticket_notes(ticket_id);
+
 
 -- ============================================================
 -- 6. TABLE: copilot_packages
@@ -253,6 +309,25 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
     reviewed_at TIMESTAMPTZ,
     review_note TEXT,
 
+    -- Telemetry, Grounding & Token Budget Hold (CRM-61 / Migration 004)
+    model_version VARCHAR(100),
+    prompt_version VARCHAR(100),
+    token_usage JSONB DEFAULT '{}'::JSONB,
+    latency_ms DOUBLE PRECISION,
+    package_status VARCHAR(30) DEFAULT 'COMPLETED',
+    hold_reason TEXT,
+    grounding_score DOUBLE PRECISION,
+
+    -- Approval binding, 1-business-day expiry & 9-state outcome lifecycle (CRM-92 / REV 02, 04, 05, 07)
+    intended_recipient VARCHAR(255),
+    approved_text_hash VARCHAR(128),
+    source_versions JSONB NOT NULL DEFAULT '{}'::JSONB,
+    policy_version VARCHAR(100),
+    approval_expires_at TIMESTAMPTZ,
+    invalidation_reason TEXT,
+    outcome_status VARCHAR(50) NOT NULL DEFAULT 'draft',
+    outcome_evidence JSONB NOT NULL DEFAULT '{}'::JSONB,
+
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -270,12 +345,71 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
             )
         ),
 
+    CONSTRAINT chk_copilot_outcome_status
+        CHECK (
+            outcome_status IN (
+                'draft',
+                'approved',
+                'exported',
+                'action_reported',
+                'action_verified',
+                'awaiting_customer',
+                'customer_confirmed_resolved',
+                'administratively_closed',
+                'reopened'
+            )
+        ),
+
     CONSTRAINT chk_missing_facts_array
         CHECK (jsonb_typeof(missing_facts) = 'array'),
 
     CONSTRAINT chk_citations_array
         CHECK (jsonb_typeof(citations) = 'array')
 );
+
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS intent VARCHAR(50);
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS next_step TEXT;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS draft TEXT;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS draft_response TEXT;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS model_version VARCHAR(100);
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS prompt_version VARCHAR(100);
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS token_usage JSONB DEFAULT '{}'::JSONB;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS latency_ms DOUBLE PRECISION;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS package_status VARCHAR(30) DEFAULT 'COMPLETED';
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS hold_reason TEXT;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS grounding_score DOUBLE PRECISION;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS intended_recipient VARCHAR(255);
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS approved_text_hash VARCHAR(128);
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS source_versions JSONB NOT NULL DEFAULT '{}'::JSONB;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS policy_version VARCHAR(100);
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS approval_expires_at TIMESTAMPTZ;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS invalidation_reason TEXT;
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS outcome_status VARCHAR(50) NOT NULL DEFAULT 'draft';
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS outcome_evidence JSONB NOT NULL DEFAULT '{}'::JSONB;
+
+ALTER TABLE copilot_packages
+    DROP CONSTRAINT IF EXISTS chk_copilot_approval_status;
+ALTER TABLE copilot_packages
+    ADD CONSTRAINT chk_copilot_approval_status
+    CHECK (UPPER(approval_status) IN ('PENDING', 'APPROVED', 'REJECTED'));
+
+ALTER TABLE copilot_packages
+    DROP CONSTRAINT IF EXISTS chk_copilot_outcome_status;
+ALTER TABLE copilot_packages
+    ADD CONSTRAINT chk_copilot_outcome_status
+    CHECK (
+        outcome_status IN (
+            'draft',
+            'approved',
+            'exported',
+            'action_reported',
+            'action_verified',
+            'awaiting_customer',
+            'customer_confirmed_resolved',
+            'administratively_closed',
+            'reopened'
+        )
+    );
 
 
 -- ============================================================
@@ -498,6 +632,9 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_approved
 CREATE INDEX IF NOT EXISTS idx_knowledge_metadata
     ON knowledge_passages USING GIN(metadata);
 
+CREATE INDEX IF NOT EXISTS idx_knowledge_passages_content_trgm
+    ON knowledge_passages USING gin (passage_content gin_trgm_ops);
+
 -- Tickets
 CREATE INDEX IF NOT EXISTS idx_tickets_product
     ON tickets(product_id);
@@ -521,6 +658,12 @@ CREATE INDEX IF NOT EXISTS idx_copilot_ticket
 
 CREATE INDEX IF NOT EXISTS idx_copilot_approval_status
     ON copilot_packages(approval_status);
+
+CREATE INDEX IF NOT EXISTS idx_copilot_outcome_status
+    ON copilot_packages(outcome_status);
+
+CREATE INDEX IF NOT EXISTS idx_copilot_approval_expires_at
+    ON copilot_packages(approval_expires_at);
 
 CREATE INDEX IF NOT EXISTS idx_copilot_missing_facts
     ON copilot_packages USING GIN(missing_facts);
@@ -578,6 +721,56 @@ COMMENT ON COLUMN copilot_packages.draft IS
 
 COMMENT ON COLUMN copilot_packages.draft_response IS
 'Nội dung phản hồi hoàn chỉnh đã chuẩn hóa.';
+
+COMMENT ON COLUMN copilot_packages.intended_recipient IS
+'REV-02: Người nhận dự kiến được khóa cứng tại thời điểm ENGINEER/MANAGER phê duyệt.';
+
+COMMENT ON COLUMN copilot_packages.approved_text_hash IS
+'REV-02: Mã băm SHA-256 của chính xác văn bản gửi khách tại thời điểm phê duyệt.';
+
+COMMENT ON COLUMN copilot_packages.approval_expires_at IS
+'REV-02: Thời hạn hiệu lực phê duyệt = approved_at + 1 ngày làm việc.';
+
+COMMENT ON COLUMN copilot_packages.invalidation_reason IS
+'REV-07: Lý do phê duyệt bị tự động hủy hiệu lực khi có sự kiện/phản hồi mới, đổi thiết bị/recipient hoặc nguồn bị rút.';
+
+COMMENT ON COLUMN copilot_packages.outcome_status IS
+'REV-05: 9 trạng thái vòng đời đầu ra tách biệt hoàn toàn với trạng thái đóng ticket.';
+
+COMMENT ON COLUMN copilot_packages.outcome_evidence IS
+'REV-04: Chứng cứ xác nhận hành động/kết quả gồm actor, timestamp, evidence_source và lịch sử chuyển đổi.';
+
+
+-- ============================================================
+-- 13b. TABLE: audit_logs   (CRM-60 / Migration 003)
+-- Nhật ký kiểm toán bất biến cho các thao tác nhạy cảm về bảo mật
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    action        VARCHAR(80)  NOT NULL,
+    resource_type VARCHAR(80),
+    resource_id   VARCHAR(150),
+    actor_email   VARCHAR(255),
+    actor_role    VARCHAR(80),
+    ip_address    VARCHAR(64),
+    user_agent    VARCHAR(500),
+    status_code   INTEGER      NOT NULL,
+    details       JSONB        NOT NULL DEFAULT '{}'::JSONB,
+    created_at    TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_action
+    ON audit_logs(action);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_resource_id
+    ON audit_logs(resource_id);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_actor_email
+    ON audit_logs(actor_email);
+
+COMMENT ON TABLE audit_logs IS
+'CRM-60: Immutable audit events for security-sensitive operations.';
 
 
 -- ============================================================
@@ -638,6 +831,85 @@ COMMENT ON COLUMN deletion_ledgers.invalidated_at IS
 
 
 -- ============================================================
+-- 14b. TABLES: revoked_tokens & revoked_entities   (CRM-91 / Migration 006 / SEC-04)
+-- Lưu trữ thu hồi bền vững cho token, user, knowledge source và case
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    token_hash  VARCHAR(128) NOT NULL UNIQUE,
+    revoked_at  TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at  TIMESTAMPTZ
+);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'revoked_tokens'
+          AND column_name = 'token_hash'
+    ) THEN
+        ALTER TABLE revoked_tokens ADD COLUMN token_hash VARCHAR(128);
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'revoked_tokens'
+          AND column_name = 'token'
+    ) THEN
+        EXECUTE 'UPDATE revoked_tokens SET token_hash = encode(digest(token, ''sha256''), ''hex'') WHERE token_hash IS NULL AND token IS NOT NULL';
+        EXECUTE 'ALTER TABLE revoked_tokens ALTER COLUMN token DROP NOT NULL';
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'revoked_tokens'
+          AND column_name = 'expires_at'
+    ) THEN
+        ALTER TABLE revoked_tokens ADD COLUMN expires_at TIMESTAMPTZ;
+    END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_revoked_tokens_token_hash
+    ON revoked_tokens(token_hash);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires_at
+    ON revoked_tokens(expires_at);
+
+CREATE TABLE IF NOT EXISTS revoked_entities (
+    id                   UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    target_type          VARCHAR(20)  NOT NULL,
+    target_id            VARCHAR(255) NOT NULL,
+    reason               TEXT         NOT NULL DEFAULT 'Administrative revocation',
+    revoked_at           TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    cache_cleanup_due_at TIMESTAMPTZ  NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '5 minutes'),
+    cache_cleaned        BOOLEAN      NOT NULL DEFAULT FALSE,
+    cache_cleaned_at     TIMESTAMPTZ,
+
+    CONSTRAINT chk_revoked_entity_target_type
+        CHECK (target_type IN ('user', 'source', 'case')),
+
+    CONSTRAINT uq_revoked_entity_target
+        UNIQUE (target_type, target_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_entities_lookup
+    ON revoked_entities(target_type, target_id);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_entities_revoked_at
+    ON revoked_entities(revoked_at);
+
+COMMENT ON TABLE revoked_tokens IS
+'CRM-91 / SEC-04: Danh sách SHA-256 hash của JWT access token bị thu hồi bền vững.';
+
+COMMENT ON TABLE revoked_entities IS
+'CRM-91 / SEC-04 / OPS-05: Thu hồi bền vững user, knowledge source và case kèm theo dõi dọn cache 5 phút.';
+
+
+-- ============================================================
 -- 15. VERIFY DATABASE
 -- Kiểm tra dữ liệu khởi tạo
 -- ============================================================
@@ -652,16 +924,21 @@ FROM information_schema.tables
 WHERE table_schema = 'public'
 AND table_type = 'BASE TABLE'
 AND table_name IN (
+    'users',
     'products',
     'categories',
     'knowledge_passages',
     'tickets',
+    'ticket_notes',
     'copilot_packages',
     'run_ingestion_batches',
     'import_quarantine',
     'case_events',
     'customer_product_links',
-    'deletion_ledgers'
+    'audit_logs',
+    'deletion_ledgers',
+    'revoked_tokens',
+    'revoked_entities'
 )
 ORDER BY table_name;
 

@@ -14,6 +14,11 @@ backups/*.sha256
 backups/*.ledger.csv
 backups/*.ledger.json
 
+# Gate G4-3: Local SQLite database files — KHÔNG commit lên Git
+*.db
+*.sqlite
+*.sqlite3
+
 # Editor / OS
 .vscode/
 .idea/
