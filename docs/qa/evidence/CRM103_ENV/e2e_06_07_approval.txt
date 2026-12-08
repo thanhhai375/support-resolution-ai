@@ -1,0 +1,16 @@
+STAFF login HTTP 200
+STAFF approval HTTP: 403
+ADMIN login HTTP 200
+Create QA ENGINEER HTTP: 201
+ENGINEER login HTTP 200
+ENGINEER approval HTTP: 200
+Approval status: APPROVED | persisted: True
+PDF export HTTP: 200
+PDF hợp lệ, bytes: 3022
+ approval_status | packages 
+-----------------+----------
+ APPROVED        |        1
+(1 row)
+
+PDF pages: 1 | Có chữ: True
+E2E-07 text check: PASS

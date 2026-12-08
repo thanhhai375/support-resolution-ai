@@ -90,3 +90,31 @@
 | E2E QA | Nguyễn Hữu Tiến | Chưa ký |
 | Phối hợp Quality Gate | Trần Thị Thanh Phương | Chưa ký |
 | Nhóm trưởng/reviewer | Chưa xác nhận | Chưa ký |
+
+### CRM-103 — Kết quả xác minh trên 9fb75e5
+
+| Ca | Kết quả trên Docker QA riêng | Bằng chứng |
+| --- | --- | --- |
+| E2E-01 | Xác nhận STAFF: login 200, /me 200, đúng vai trò. Giữ ghi chú lần trước /me trả 401. | [Log STAFF](evidence/CRM103_ENV/staff_smoke.txt) |
+| E2E-02 | Đạt ca mẫu: upload 200, ghi 1 dòng, PostgreSQL 0 → 1. | [Log CSV](evidence/CRM103_ENV/e2e_02_csv_upload.txt) |
+| E2E-03 | Đạt ca xin tài liệu: Camunda đi đúng nhánh và tới bước chờ duyệt. | [Log Camunda](evidence/CRM103_ENV/e2e_03_camunda.txt) |
+| E2E-04 | Đạt hai ca: có khói được chuyển an toàn; ca phủ định không bị gắn cờ. | [Log HAZ/NEG](evidence/CRM103_ENV/e2e_04_hazard.txt) |
+| E2E-05 | Đạt ca mẫu: citation khớp ID, tài liệu đã duyệt, trang 45 và revision 3. | [Log nguồn](evidence/CRM103_ENV/e2e_05_citations.txt) |
+| E2E-06 | Đạt ca mẫu: STAFF 403; ENGINEER duyệt 200; PostgreSQL APPROVED. | [Log duyệt](evidence/CRM103_ENV/e2e_06_07_approval.txt) |
+| E2E-07 | Đạt ca mẫu: xuất PDF 200, đọc được chữ, không thấy bốn dấu hiệu nội bộ đã kiểm. | [Log](evidence/CRM103_ENV/e2e_06_07_approval.txt), [PDF mẫu](evidence/CRM103_ENV/e2e_07_approved_response.pdf) |
+| E2E-08 | Đạt ca chưa đăng nhập: export 401, package trong DB không đổi. Không đại diện cho mọi vai trò trái quyền. | [Log truy cập](evidence/CRM103_ENV/e2e_08_access.txt) |
+
+Kết luận: đã có bằng chứng cho tám mục E2E trong phạm vi nêu trên. Chưa đủ bằng chứng nghiệm thu CRM-103: còn bộ 80 fixtures trên build cuối, sáu KPI và load test Docker theo yêu cầu ticket.
+
+
+### CRM-103 OPS-02 — run_2ymnMw
+
+Docker QA, build `9fb75e5`: 5 STAFF song song, 100 Analyze với 100 ticket riêng, 100/100 HTTP 200, 0 lỗi, P95 807,68 ms (đạt ngưỡng ≤ 30.000 ms). PostgreSQL ghi nhận package sau đo và thay đổi trước/sau trên 100/100 ticket. Chưa đo riêng độ trễ truy xuất và sinh câu trả lời. Xem [báo cáo đo tải](load_test_p95_report.md).
+
+### CRM-103 — Trạng thái nghiệm thu
+
+- Build QA `9fb75e5` khớp với đầu nhánh `develop-from-main` tại lúc đối chiếu.
+- Đã lưu bằng chứng E2E theo từng kịch bản và kết quả đo tải: 100/100 Analyze thành công, P95 807,68 ms.
+- Chưa đủ bằng chứng thực thi và chấm 80 fixtures trên build nghiệm thu; chưa xác minh đủ 6 KPI. Không dùng kết quả lịch sử CRM-83 thay thế.
+- Chưa có thời gian riêng cho bước truy xuất và sinh câu trả lời.
+- Kết luận hiện tại: gửi review phần đã kiểm chứng; **chưa đủ điều kiện nghiệm thu toàn bộ CRM-103**.

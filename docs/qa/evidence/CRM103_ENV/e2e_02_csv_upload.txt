@@ -1,0 +1,10 @@
+Document: CRM103-E2E02-1796664355
+DB before: 0
+Dừng tại upload | HTTP 422
+DB after: 0
+Upload HTTP: 422
+Lý do: Unrecognised file name 'crm103_e2e02.csv'. Expected one of: ['cases_and_events.csv', 'customer_product_links.csv', 'curated_knowledge_passages.csv']
+DB after retry: 0
+Upload HTTP: 200
+DB available: True | Inserted rows: 1
+DB after corrected filename: 1

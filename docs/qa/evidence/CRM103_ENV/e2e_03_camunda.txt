@@ -1,0 +1,12 @@
+ADMIN login HTTP 200
+Create QA ticket HTTP 201
+QA ticket: b12dcb32-b1f7-4156-a795-77616223b1bb
+Analyze HTTP 200
+Process instance: c67cd5f7-f263-11f1-84b7-8a6a5eaffc00
+Camunda runtime HTTP: 200
+Camunda activity history HTTP: 200
+StartEvent_TicketReceived | đã qua
+Gateway_SafetyCheck | đã qua
+Gateway_IntentRouting | đã qua
+Task_DocumentRequest | đã qua
+Task_HumanApproval | đang ở bước này

@@ -1,0 +1,8 @@
+Checked UTC: 2026-12-07T17:18:02Z
+Build: 9fb75e599ec99bc64e627fab178363ffbde510a3
+NAME                 IMAGE                      COMMAND                  SERVICE   CREATED         STATUS                     PORTS
+crm103qa-backend-1   crm103qa-backend           "uvicorn app.main:ap…"   backend   3 minutes ago   Up 2 minutes (healthy)     8000/tcp
+crm103qa-camunda-1   operaton/operaton:latest   "/sbin/tini -- /bin/…"   camunda   3 minutes ago   Up 3 minutes (healthy)     8000/tcp, 8080/tcp, 9404/tcp
+crm103qa-db-1        postgres:16-alpine         "docker-entrypoint.s…"   db        3 minutes ago   Up 3 minutes (healthy)     5432/tcp
+crm103qa-db-init-1   postgres:16-alpine         "docker-entrypoint.s…"   db-init   3 minutes ago   Exited (0) 2 minutes ago   
+GET /docs HTTP 200
