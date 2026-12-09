@@ -8,39 +8,46 @@
   --auth-border: #d0dbe8;
   --primary: var(--auth-navy);
   --primary-dark: var(--auth-blue);
+  /* Explicitly override legacy .login-page 39%/61% grid in wireframe.css & shell.css */
+  display: block;
+  grid-template-columns: none;
+  place-items: unset;
   position: relative;
   isolation: isolate;
+  width: 100%;
   min-height: 100svh;
+  margin: 0;
   padding: 0;
   background-color: #d7ecff;
-  background-position: center;
+  background-position: center center;
   background-size: cover;
   background-repeat: no-repeat;
   color: var(--auth-ink);
   overflow-x: hidden;
 }
 
-/* Soft luminous mist behind the left headline & right login card, keeping the roof signage & motors crisp */
+/* Soft luminous mist behind the left headline & subtle brightness on right, keeping roof text & motors sharp */
 .auth-hero-veil {
   position: absolute;
   inset: 0;
   z-index: -1;
   background:
-    radial-gradient(ellipse 48% 42% at 22% 38%, rgba(235, 246, 255, 0.88) 0%, rgba(235, 246, 255, 0.45) 58%, rgba(235, 246, 255, 0) 100%),
-    linear-gradient(90deg, rgba(226, 241, 255, 0.56) 0%, rgba(255, 255, 255, 0.08) 46%, rgba(235, 245, 255, 0.34) 100%);
+    radial-gradient(ellipse 46% 40% at 22% 36%, rgba(236, 247, 255, 0.88) 0%, rgba(236, 247, 255, 0.45) 58%, rgba(236, 247, 255, 0) 100%),
+    linear-gradient(90deg, rgba(226, 241, 255, 0.52) 0%, rgba(255, 255, 255, 0.06) 48%, rgba(235, 245, 255, 0.28) 100%);
   pointer-events: none;
 }
 
 .auth-stage {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 440px);
   align-items: stretch;
+  width: 100%;
   min-height: 100svh;
-  max-width: 1520px;
+  max-width: 1600px;
   margin: 0 auto;
-  padding: clamp(24px, 3.6vw, 48px) clamp(24px, 4.2vw, 64px);
-  gap: clamp(24px, 4vw, 56px);
+  padding: clamp(24px, 3.2vw, 48px) clamp(24px, 4.5vw, 68px);
+  gap: clamp(28px, 4vw, 64px);
 }
 
 .auth-brand-panel {
@@ -59,9 +66,9 @@
 /* Flush square official SongNhat logo — zero extra white padding box, matching songnhat.com.vn */
 .songnhat-flush-logo {
   display: block;
-  width: 60px;
-  height: 60px;
-  flex: 0 0 60px;
+  width: clamp(48px, 4.2vw, 62px);
+  height: clamp(48px, 4.2vw, 62px);
+  flex: 0 0 auto;
   object-fit: cover;
   border: 2px solid #ffffff;
   border-radius: 3px;
@@ -70,17 +77,17 @@
 
 .auth-wordmark strong {
   color: #143c8c;
-  font-size: clamp(16px, 1.45vw, 21px);
+  font-size: clamp(15px, 1.4vw, 22px);
   font-weight: 800;
   letter-spacing: 0.015em;
   line-height: 1.25;
-  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.78);
 }
 
 .auth-brand-content {
   align-self: start;
-  margin-top: clamp(36px, 9vh, 96px);
-  max-width: 540px;
+  margin-top: clamp(32px, 10vh, 104px);
+  max-width: 560px;
 }
 
 .auth-brand-copy {
@@ -102,21 +109,21 @@
 .auth-brand-copy h2 {
   margin: 0;
   color: #0e2246;
-  font-size: clamp(28px, 3vw, 42px);
+  font-size: clamp(26px, 2.9vw, 44px);
   font-weight: 800;
   line-height: 1.18;
   letter-spacing: -0.03em;
-  text-shadow: 0 1px 16px rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 16px rgba(255, 255, 255, 0.88);
 }
 
 .auth-brand-copy p {
-  max-width: 44ch;
+  max-width: 46ch;
   margin: 14px 0 0;
-  color: #243b5a;
-  font-size: clamp(14px, 1.12vw, 16px);
+  color: #1f3654;
+  font-size: clamp(13.5px, 1.05vw, 16px);
   font-weight: 500;
   line-height: 1.6;
-  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.9);
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.92);
 }
 
 .auth-project-footer {
@@ -125,7 +132,7 @@
   gap: 10px;
   margin-top: auto;
   padding-top: 24px;
-  color: #163b7a;
+  color: #143c8c;
   font-size: 13px;
   font-weight: 650;
   letter-spacing: 0.01em;
@@ -139,17 +146,20 @@
 }
 
 .auth-form-side {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   min-width: 0;
+  width: 100%;
 }
 
 .auth-card {
-  width: min(100%, 428px);
-  padding: clamp(28px, 3vw, 38px) clamp(24px, 2.8vw, 36px);
-  border: 1px solid rgba(255, 255, 255, 0.9);
+  width: 100%;
+  max-width: 432px;
+  padding: clamp(26px, 2.8vw, 38px) clamp(24px, 2.6vw, 36px);
+  border: 1px solid rgba(255, 255, 255, 0.92);
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.93);
+  background: rgba(255, 255, 255, 0.94);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   box-shadow: 0 18px 46px rgba(14, 34, 70, 0.14), 0 2px 8px rgba(14, 34, 70, 0.06);
@@ -158,7 +168,7 @@
 .auth-heading h1 {
   margin: 0;
   color: #0e2246;
-  font-size: clamp(23px, 2.1vw, 28px);
+  font-size: clamp(22px, 1.9vw, 28px);
   font-weight: 780;
   line-height: 1.2;
   letter-spacing: -0.025em;
@@ -219,7 +229,7 @@
   padding: 0 12px 0 40px;
   border: 1px solid var(--auth-border);
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 255, 255, 0.98);
   color: var(--auth-ink);
   font: inherit;
   font-size: 14px;
@@ -425,21 +435,89 @@
   margin: 0;
 }
 
-@media (max-width: 960px) {
+/* Laptop / Compact Desktop (900px – 1180px) */
+@media (max-width: 1180px) {
+  .auth-stage {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 400px);
+    padding: 28px 32px;
+    gap: 28px;
+  }
+  .auth-brand-content {
+    margin-top: clamp(24px, 7vh, 64px);
+  }
+}
+
+/* Tablet & Mobile (< 900px): Stack cleanly so card is always full & legible */
+@media (max-width: 900px) {
+  .login-page.auth-workspace {
+    background-position: 35% center;
+  }
+  .auth-hero-veil {
+    background: linear-gradient(
+      180deg,
+      rgba(232, 245, 255, 0.86) 0%,
+      rgba(232, 245, 255, 0.56) 45%,
+      rgba(232, 245, 255, 0.72) 100%
+    );
+  }
   .auth-stage {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto;
-    align-content: start;
+    align-content: space-between;
+    padding: 24px 20px 32px;
     gap: 24px;
   }
+  .auth-brand-panel {
+    grid-template-rows: auto auto;
+    gap: 18px;
+  }
   .auth-brand-content {
-    margin-top: 24px;
+    margin-top: 0;
+    max-width: 100%;
+  }
+  .auth-desktop-break {
+    display: none;
   }
   .auth-project-footer {
     display: none;
   }
-  .auth-desktop-break {
-    display: none;
+  .auth-form-side {
+    justify-content: center;
+  }
+  .auth-card {
+    max-width: 440px;
+  }
+}
+
+/* Small Phone (< 480px) */
+@media (max-width: 480px) {
+  .auth-stage {
+    padding: 18px 14px 28px;
+    gap: 18px;
+  }
+  .auth-wordmark {
+    gap: 10px;
+  }
+  .songnhat-flush-logo {
+    width: 44px;
+    height: 44px;
+  }
+  .auth-wordmark strong {
+    font-size: 14px;
+  }
+  .auth-brand-copy {
+    padding-left: 14px;
+  }
+  .auth-brand-copy h2 {
+    font-size: 22px;
+  }
+  .auth-brand-copy p {
+    font-size: 13px;
+    margin-top: 8px;
+  }
+  .auth-card {
+    padding: 22px 18px;
+    border-radius: 12px;
   }
 }
 
