@@ -67,3 +67,15 @@ Biểu đồ phân bổ độ trễ: ![Phân bổ độ trễ](load_test_latency
 2. Khi gắn mô hình AI thật: chạy lại, tách rõ thời gian truy xuất và sinh, đếm các request bị giữ hoặc lỗi, và ghi chi phí.
 3. Thêm `ticket_id` vào kịch bản để đo cả bước lưu DB sau khi CRM-67/CRM-68 được sửa.
 4. Chạy lại với kho tri thức thật 300 đoạn đã duyệt khi có.
+
+## CRM-103 OPS-02 — run_2ymnMw
+
+- Môi trường: Docker Compose QA riêng `crm103qa`, build `9fb75e5`.
+- Phạm vi: 100 yêu cầu Analyze, mỗi yêu cầu dùng một `ticket_id` riêng; 5 tài khoản STAFF song song, 20 yêu cầu mỗi tài khoản.
+- Kết quả: **100/100 HTTP 200, 0 lỗi**. Bộ đo không ghi nhận cờ Hold trong response (0/100).
+- P95 toàn yêu cầu: **807,68 ms**, đạt ngưỡng **≤ 30.000 ms**. P95 riêng nhóm thành công cũng là 807,68 ms.
+- PostgreSQL: sau đo, 100/100 ticket có package; đối chiếu số lượng và mã kiểm tra trước/sau cho thấy package thay đổi trên 100/100 ticket. Không suy ra toàn bộ là bản ghi mới.
+- Đăng nhập: các lần chuẩn bị trước đó có lỗi 401 và dừng trước Analyze. Sau khi khởi động lại riêng backend QA, kiểm tra đăng nhập và vai trò đạt 15/15.
+- Giới hạn: chưa có số đo riêng cho bước truy xuất và sinh câu trả lời. Kết quả chỉ áp dụng cho build và lượt đo này, chưa phải kết luận nghiệm thu toàn bộ CRM-103.
+
+Bằng chứng: [CSV 100 yêu cầu](evidence/CRM103_OPS02/run_2ymnMw/analyze_100.csv), [DB trước](evidence/CRM103_OPS02/run_2ymnMw/db_before.txt), [DB sau](evidence/CRM103_OPS02/run_2ymnMw/db_after.txt), [đối chiếu DB](evidence/CRM103_OPS02/run_2ymnMw/db_summary.txt), [xác minh STAFF](evidence/CRM103_OPS02/auth_after_restart.txt).

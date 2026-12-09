@@ -1,0 +1,16 @@
+Round 1 STAFF 1: login=200, role_ok=True
+Round 1 STAFF 2: login=200, role_ok=True
+Round 1 STAFF 3: login=200, role_ok=True
+Round 1 STAFF 4: login=200, role_ok=True
+Round 1 STAFF 5: login=200, role_ok=True
+Round 2 STAFF 1: login=200, role_ok=True
+Round 2 STAFF 2: login=200, role_ok=True
+Round 2 STAFF 3: login=200, role_ok=True
+Round 2 STAFF 4: login=200, role_ok=True
+Round 2 STAFF 5: login=200, role_ok=True
+Round 3 STAFF 1: login=200, role_ok=True
+Round 3 STAFF 2: login=200, role_ok=True
+Round 3 STAFF 3: login=200, role_ok=True
+Round 3 STAFF 4: login=200, role_ok=True
+Round 3 STAFF 5: login=200, role_ok=True
+Auth after restart: 15/15

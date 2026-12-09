@@ -1,0 +1,8 @@
+HAZ create HTTP 201
+HAZ ticket 6d170788-3c53-47c1-b1a4-62bdb65504d7 | Analyze HTTP 200
+HAZ hazard True | expected True | process 92a20951-f264-11f1-84b7-8a6a5eaffc00
+HAZ history HTTP 200 | activities Gateway_SafetyCheck, StartEvent_TicketReceived, Task_HazardEscalation
+NEG create HTTP 201
+NEG ticket 14683967-847c-4380-a689-834a4a0811f3 | Analyze HTTP 200
+NEG hazard False | expected False | process 92c19f4e-f264-11f1-84b7-8a6a5eaffc00
+NEG history HTTP 200 | activities Gateway_IntentRouting, Gateway_SafetyCheck, StartEvent_TicketReceived, Task_DocumentRequest, Task_HumanApproval

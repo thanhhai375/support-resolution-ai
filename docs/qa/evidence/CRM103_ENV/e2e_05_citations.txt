@@ -1,0 +1,15 @@
+ packages | citations 
+----------+-----------
+        1 |         1
+(1 row)
+
+             document             | page | revision |              source_id               
+----------------------------------+------+----------+--------------------------------------
+ Hướng dẫn cài đặt biến tần SD700 | 45   | 3        | bb3db007-b12d-4c90-beaa-15478aa381f4
+(1 row)
+
+                  id                  |          document_name           | page_number | is_approved | source_revision 
+--------------------------------------+----------------------------------+-------------+-------------+-----------------
+ bb3db007-b12d-4c90-beaa-15478aa381f4 | Hướng dẫn cài đặt biến tần SD700 |          45 | t           | 3
+(1 row)
+
