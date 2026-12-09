@@ -6,3 +6,8 @@ __pycache__/
 # WP02 Ingestion — quarantine audit logs (runtime data, not source code)
 # Annex C: logs are retained on the server, not in VCS
 app/ingestion/quarantine/*.jsonl
+
+# Gate G4-3: Local SQLite database files — KHÔNG commit lên Git
+*.db
+*.sqlite
+*.sqlite3
