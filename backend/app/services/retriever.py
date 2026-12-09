@@ -16,7 +16,41 @@ logger = logging.getLogger(__name__)
 MAX_RETRIEVED_PASSAGES = 10
 KEYWORD_WEIGHT = 0.60
 VECTOR_WEIGHT = 0.40
-MIN_HYBRID_SCORE = 0.06
+MIN_HYBRID_SCORE = 0.22
+
+_MODEL_CODE_PATTERN = re.compile(
+    r"^(?:SD\d{3}|SN-?G\d{2,3}|ACS\d{3}|M2BAX|M3AA|SM(?:-?(?:CAT|INST|SERIES))?|MODEL_[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)$",
+    re.IGNORECASE,
+)
+
+# Các khái niệm triệu chứng / lỗi kỹ thuật cụ thể (không phải từ khóa chung chung như biến tần / cài đặt)
+FAULT_SYMPTOM_CONCEPTS = {
+    "concept_overcurrent",
+    "concept_overheat",
+    "concept_overvoltage",
+    "concept_comm",
+    "concept_start_fail",
+    "concept_insulation",
+    "concept_bearing",
+}
+
+# Các chuyên mục kỹ thuật đặc thù: nếu ticket không nhắc tới mà đoạn tri thức thuộc về nhóm này
+# (và không chứa mã lỗi/triệu chứng của ticket) thì giảm mạnh trọng số / loại bỏ.
+SPECIALIZED_TOPIC_TRIGGERS: Dict[str, List[str]] = {
+    "pid": [
+        "pid", "p2200", "p2253", "p2264", "p2274", "p2280", "p2285",
+        "vong lap", "setpoint", "4-20ma", "ung dung bom", "bom nuoc",
+    ],
+    "encoder": [
+        "encoder", "abz", "ppr", "1024", "2500", "can chinh truc", "shaft alignment",
+    ],
+    "comm": [
+        "modbus", "rs485", "baud", "slave", "120 ohm", "f0001", "p2010", "p2011",
+    ],
+    "bearing": [
+        "vong bi", "bac dan", "bearing", "lubrication", "boi tron", "grease", "2.8 mm/s",
+    ],
+}
 
 # Stopwords tiếng Việt & tiếng Anh thường gặp trong câu hỏi / mô tả ticket
 VI_STOPWORDS = {
@@ -541,6 +575,112 @@ def get_mock_knowledge_passages(query: str) -> List[CitationItem]:
     ]
 
 
+def extract_fault_and_topic_signals(query: str) -> Dict[str, Any]:
+    """Nhận diện mã lỗi, model thiết bị, triệu chứng chính và chuyên mục kỹ thuật từ câu truy vấn (CRM-85)."""
+    tokens = extract_search_tokens(query)
+    codes = tokens["codes"]
+    model_codes = [c for c in codes if _MODEL_CODE_PATTERN.match(c)]
+    fault_codes = [c for c in codes if not _MODEL_CODE_PATTERN.match(c)]
+
+    norm_query = _normalize_for_match(query)
+    active_symptoms: List[str] = []
+    for concept in FAULT_SYMPTOM_CONCEPTS:
+        triggers = DOMAIN_SYNONYM_GROUPS.get(concept, [])
+        if any(_normalize_for_match(t) in norm_query for t in triggers):
+            active_symptoms.append(concept)
+
+    requested_topics: set[str] = set()
+    for topic, triggers in SPECIALIZED_TOPIC_TRIGGERS.items():
+        if any(_normalize_for_match(t) in norm_query for t in triggers):
+            requested_topics.add(topic)
+    # "bom" (bơm) là từ ngắn nên kiểm tra ranh giới từ
+    if re.search(r"\bbom\b", norm_query):
+        requested_topics.add("pid")
+
+    return {
+        "codes": codes,
+        "model_codes": model_codes,
+        "fault_codes": fault_codes,
+        "fault_symptoms": active_symptoms,
+        "requested_topics": requested_topics,
+        "phrases": tokens["phrases"],
+        "keywords": tokens["keywords"],
+    }
+
+
+def _passage_matches_fault_or_symptom(
+    norm_full: str,
+    fault_codes: List[str],
+    fault_symptoms: List[str],
+) -> Tuple[bool, bool]:
+    """Kiểm tra đoạn tri thức có khớp mã lỗi hoặc triệu chứng chính của ticket hay không."""
+    compact_full = norm_full.replace("-", "")
+    fault_code_hit = False
+    for code in fault_codes:
+        c_norm = _normalize_for_match(code)
+        c_compact = c_norm.replace("-", "")
+        if (c_norm and c_norm in norm_full) or (len(c_compact) >= 3 and c_compact in compact_full):
+            fault_code_hit = True
+            break
+
+    symptom_hit = False
+    for concept in fault_symptoms:
+        triggers = DOMAIN_SYNONYM_GROUPS.get(concept, [])
+        if any(_normalize_for_match(t) in norm_full for t in triggers):
+            symptom_hit = True
+            break
+
+    return fault_code_hit, symptom_hit
+
+
+def _passage_hits_unrequested_topic(norm_full: str, requested_topics: set[str]) -> bool:
+    """Kiểm tra đoạn tri thức có thuộc chuyên mục kỹ thuật khác mà ticket không nhắc tới không."""
+    for topic, triggers in SPECIALIZED_TOPIC_TRIGGERS.items():
+        if topic in requested_topics:
+            continue
+        if any(_normalize_for_match(t) in norm_full for t in triggers):
+            return True
+    if "pid" not in requested_topics and re.search(r"\bbom\b", norm_full):
+        return True
+    return False
+
+
+def filter_relevant_citations(query: str, citations: List[CitationItem]) -> List[CitationItem]:
+    """Lọc danh sách CitationItem để loại bỏ các trích dẫn lạc đề không liên quan trực tiếp đến sự cố (CRM-85)."""
+    if not citations or not (query or "").strip():
+        return list(citations)
+
+    signals = extract_fault_and_topic_signals(query)
+    fault_codes = signals["fault_codes"]
+    fault_symptoms = signals["fault_symptoms"]
+    requested_topics = signals["requested_topics"]
+
+    # Chỉ áp dụng bộ lọc nghiêm ngặt khi ticket có mã lỗi hoặc triệu chứng kỹ thuật cụ thể
+    if not fault_codes and not fault_symptoms:
+        return list(citations)
+
+    any_fault_code_hit = False
+    scored_flags: List[Tuple[CitationItem, bool, bool, bool]] = []
+    for cit in citations:
+        full_text = f"{cit.document_title} {cit.document_code or ''} {cit.section or ''} {cit.content_snippet}"
+        norm_full = _normalize_for_match(full_text)
+        fc_hit, sym_hit = _passage_matches_fault_or_symptom(norm_full, fault_codes, fault_symptoms)
+        off_topic = _passage_hits_unrequested_topic(norm_full, requested_topics)
+        if fc_hit:
+            any_fault_code_hit = True
+        scored_flags.append((cit, fc_hit, sym_hit, off_topic))
+
+    filtered: List[CitationItem] = []
+    for cit, fc_hit, sym_hit, off_topic in scored_flags:
+        if off_topic and not fc_hit and not sym_hit:
+            continue
+        if any_fault_code_hit and not fc_hit and not sym_hit:
+            continue
+        filtered.append(cit)
+
+    return filtered
+
+
 class KnowledgeRetriever:
     """Class quản lý truy xuất Hybrid Keyword + Vector từ bảng `knowledge_passages` (Tasks CRM-43 & CRM-61)."""
 
@@ -559,6 +699,7 @@ class KnowledgeRetriever:
         codes: List[str],
         phrases: List[str],
         keywords: List[str],
+        signals: Optional[Dict[str, Any]] = None,
     ) -> float:
         """Tính điểm từ khóa có trọng số (exact code/model/unit + BM25-like TF + trigram)."""
         score = 0.0
@@ -571,19 +712,30 @@ class KnowledgeRetriever:
         norm_doc = _normalize_for_match(f"{doc_name} {doc_code} {meta_model}")
         norm_sec = _normalize_for_match(sec_name)
 
-        # 1. Điểm cộng rất cao cho khớp mã lỗi / model / đơn vị đặc thù
+        if signals is None:
+            signals = extract_fault_and_topic_signals(query)
+        fault_codes = signals["fault_codes"]
+        fault_symptoms = signals["fault_symptoms"]
+        requested_topics = signals["requested_topics"]
+        has_fault_intent = bool(fault_codes or fault_symptoms)
+
+        # 1. Điểm cộng rất cao cho khớp mã lỗi; khớp tên model chỉ cộng vừa phải khi có mã lỗi/triệu chứng
         for code in codes:
             c_low = code.lower()
             c_norm = _normalize_for_match(c_low)
             c_compact = c_norm.replace("-", "")
+            is_model_code = bool(_MODEL_CODE_PATTERN.match(code))
             if c_low in full_text or c_norm in norm_full:
-                score += 18.0
-                if c_low in content or c_norm in norm_content:
-                    score += 10.0
-                if c_low in doc_name or c_norm in norm_doc:
-                    score += 8.0
+                if is_model_code and has_fault_intent:
+                    score += 4.0
+                else:
+                    score += 18.0
+                    if c_low in content or c_norm in norm_content:
+                        score += 10.0
+                    if c_low in doc_name or c_norm in norm_doc:
+                        score += 8.0
             elif len(c_compact) >= 3 and c_compact in norm_full.replace("-", ""):
-                score += 10.0
+                score += 3.0 if (is_model_code and has_fault_intent) else 10.0
 
         # 2. Khớp cụm từ kỹ thuật đặc trưng (có dấu và không dấu)
         for ph in phrases:
@@ -615,6 +767,13 @@ class KnowledgeRetriever:
 
         # 5. Trigram similarity (offline pg_trgm equivalent)
         score += 10.0 * _trigram_similarity(query, f"{doc_name} {sec_name} {content}")
+
+        # 6. CRM-85: Giảm mạnh trọng số các đoạn thuộc chuyên mục kỹ thuật khác (PID, encoder, bơm...)
+        # nếu ticket có mã lỗi/triệu chứng cụ thể và không nhắc tới chuyên mục đó.
+        if has_fault_intent:
+            fc_hit, sym_hit = _passage_matches_fault_or_symptom(norm_full, fault_codes, fault_symptoms)
+            if _passage_hits_unrequested_topic(norm_full, requested_topics) and not fc_hit and not sym_hit:
+                score *= 0.10
 
         return score
 
@@ -660,10 +819,17 @@ class KnowledgeRetriever:
             return vec
 
         query_vec = _to_tfidf_vec(query_toks)
-        scored: List[Tuple[Any, float]] = []
+        signals = extract_fault_and_topic_signals(query)
+        fault_codes = signals["fault_codes"]
+        fault_symptoms = signals["fault_symptoms"]
+        requested_topics = signals["requested_topics"]
+        has_fault_intent = bool(fault_codes or fault_symptoms)
+
+        raw_scored: List[Tuple[Any, float, bool, bool, bool]] = []
+        any_fault_code_hit = False
 
         for idx, p in enumerate(passages):
-            kw_raw = self._score_passage(p, query, codes, phrases, keywords)
+            kw_raw = self._score_passage(p, query, codes, phrases, keywords, signals=signals)
             kw_norm = kw_raw / (kw_raw + 15.0) if kw_raw > 0 else 0.0
 
             doc_vec = _to_tfidf_vec(corpus_tokens[idx])
@@ -675,6 +841,25 @@ class KnowledgeRetriever:
                 vec_score = 0.5 * vec_score + 0.5 * dense_sim
 
             hybrid_score = KEYWORD_WEIGHT * kw_norm + VECTOR_WEIGHT * vec_score
+
+            doc_name, sec_name, content, doc_code = self._passage_text_fields(p)
+            norm_full = _normalize_for_match(f"{doc_name} {doc_code} {sec_name} {content}")
+            fc_hit, sym_hit = _passage_matches_fault_or_symptom(norm_full, fault_codes, fault_symptoms)
+            off_topic = _passage_hits_unrequested_topic(norm_full, requested_topics)
+            if fc_hit:
+                any_fault_code_hit = True
+            if has_fault_intent and off_topic and not fc_hit and not sym_hit:
+                hybrid_score *= 0.15
+
+            raw_scored.append((p, hybrid_score, fc_hit, sym_hit, off_topic))
+
+        scored: List[Tuple[Any, float]] = []
+        for p, hybrid_score, fc_hit, sym_hit, off_topic in raw_scored:
+            if has_fault_intent:
+                if off_topic and not fc_hit and not sym_hit:
+                    hybrid_score = 0.0
+                elif any_fault_code_hit and not fc_hit and not sym_hit:
+                    hybrid_score = 0.0
             scored.append((p, hybrid_score))
 
         scored.sort(key=lambda item: item[1], reverse=True)

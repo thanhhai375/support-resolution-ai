@@ -84,6 +84,17 @@ TEST_PASSAGES = [
         "product_code": "DRIVES",
     },
     {
+        "document_name": "Hướng dẫn cài đặt biến tần SD700",
+        "section_name": "5.1 - Bảo vệ quá dòng CC/E001",
+        "page_number": 62,
+        "passage_content": (
+            "Lỗi OC (Over Current) E001 trên biến tần SD700: Kiểm tra tải cơ khí có bị kẹt không, "
+            "cáp động lực đủ tiết diện và cài đặt giới hạn dòng điện P3.05 không vượt 150% định mức."
+        ),
+        "passage_metadata": {"version": "v3.0", "document_code": "SD700-UM-V3"},
+        "product_code": "DRIVES",
+    },
+    {
         "document_name": "Quy trình Thu thập Dữ kiện Kỹ thuật SongNhat (SOP-TECH-04)",
         "section_name": "2.1 - Thu thập dữ liệu lỗi biến tần",
         "page_number": 12,

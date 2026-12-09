@@ -20,7 +20,7 @@ from app.schemas.copilot import (
     CopilotPackageResponse,
     IntentEnum,
 )
-from app.services.retriever import search_knowledge_passages
+from app.services.retriever import filter_relevant_citations, search_knowledge_passages
 from app.services.safety_checker import check_safety_hazard
 
 logger = logging.getLogger(__name__)
@@ -41,8 +41,10 @@ MIN_GROUNDING_SCORE = 0.95
 
 SYSTEM_PROMPT_INSTRUCTIONS = (
     "You are SongNhat Technical Support Copilot. Classify intent, list missing facts, "
-    "cite only approved current applicable passages by exact passage_id, never fabricate "
-    "citations, and keep customer draft neutral and under 180 words."
+    "cite ONLY approved current applicable passages that directly resolve the ticket's fault "
+    "code or reported symptom by exact passage_id, ignore any off-topic or noisy context "
+    "(such as unrelated PID, encoder, or pump setup passages), never fabricate citations, "
+    "and keep customer draft neutral and under 180 words."
 )
 
 _FORBIDDEN_CITATION_STATUSES = {
@@ -550,7 +552,8 @@ def _compose_neutral_draft(
     citations: List[CitationItem],
     missing_facts: List[str],
 ) -> str:
-    """Soạn thảo phản hồi tiếng Việt trung tính, gắn passage_id đối chứng và dưới 180 từ (CRM-50, CRM-51 & CRM-61)."""
+    """Soạn thảo phản hồi tiếng Việt trung tính, gắn passage_id đối chứng và dưới 180 từ (CRM-50, CRM-51, CRM-61 & CRM-85)."""
+    citations = filter_relevant_citations(ticket_description, citations)
     missing_str = (
         ", ".join(missing_facts[:3])
         if missing_facts
@@ -746,9 +749,10 @@ def _build_gemini_user_prompt(
     missing_facts: List[str],
 ) -> str:
     """Build a bounded Vietnamese/English support prompt for Gemini REST API."""
+    relevant_citations = filter_relevant_citations(ticket_description, citations)
     passage_lines = (
-        "\n".join(f"- {_format_passage_for_prompt(c)}" for c in citations)
-        if citations
+        "\n".join(f"- {_format_passage_for_prompt(c)}" for c in relevant_citations)
+        if relevant_citations
         else "(Không có đoạn trích tri thức phù hợp)"
     )
     missing_lines = ", ".join(missing_facts[:5]) if missing_facts else "Không có"
@@ -759,7 +763,10 @@ def _build_gemini_user_prompt(
         f"Approved knowledge passages:\n{passage_lines}\n"
         f"Missing facts to ask customer: {missing_lines}\n\n"
         "Hãy viết bản nháp phản hồi khách hàng bằng tiếng Việt trung tính, dưới 180 từ, "
-        "chỉ trích dẫn đúng các [passage_id:...] có trong danh sách trên (không bịa đặt trích dẫn)."
+        "CHỈ được phép trích dẫn và đưa vào phản hồi những đoạn tri thức trực tiếp giải quyết "
+        "đúng mã lỗi/triệu chứng của ticket; tuyệt đối bỏ qua mọi đoạn ngữ cảnh nhiễu hoặc thuộc "
+        "chuyên mục kỹ thuật khác không được hỏi (như cài đặt PID, encoder, bơm...). "
+        "Chỉ trích dẫn đúng các [passage_id:...] có trong danh sách trên (không bịa đặt trích dẫn)."
     )
 
 
@@ -878,6 +885,7 @@ async def run_copilot_pipeline(
         product_id=resolved_product_id,
         allow_mock_fallback=False,
     )
+    raw_citations = filter_relevant_citations(ticket_description, raw_citations)
 
     intent = _classify_intent_from_text(ticket_description)
     missing_facts = _detect_missing_facts(ticket_description, intent)
