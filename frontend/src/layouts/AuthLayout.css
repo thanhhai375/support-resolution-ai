@@ -26,14 +26,17 @@
   overflow-x: hidden;
 }
 
-/* Soft luminous mist behind the left headline & subtle brightness on right, keeping roof text & motors sharp */
+/* Keep the factory, roof text, and blue motors 100% vivid & crystal clear — subtle soft glow ONLY behind left text */
 .auth-hero-veil {
   position: absolute;
   inset: 0;
   z-index: -1;
-  background:
-    radial-gradient(ellipse 46% 40% at 22% 36%, rgba(236, 247, 255, 0.88) 0%, rgba(236, 247, 255, 0.45) 58%, rgba(236, 247, 255, 0) 100%),
-    linear-gradient(90deg, rgba(226, 241, 255, 0.52) 0%, rgba(255, 255, 255, 0.06) 48%, rgba(235, 245, 255, 0.28) 100%);
+  background: radial-gradient(
+    ellipse 34% 25% at 17% 36%,
+    rgba(242, 249, 255, 0.82) 0%,
+    rgba(242, 249, 255, 0.42) 52%,
+    rgba(242, 249, 255, 0) 100%
+  );
   pointer-events: none;
 }
 
@@ -75,12 +78,12 @@
 }
 
 .auth-wordmark strong {
-  color: #143c8c;
+  color: #0e2e6e;
   font-size: clamp(15px, 1.35vw, 20px);
   font-weight: 750;
   letter-spacing: 0.015em;
   line-height: 1.25;
-  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.78);
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.7);
 }
 
 .auth-brand-content {
@@ -107,22 +110,22 @@
 
 .auth-brand-copy h2 {
   margin: 0;
-  color: #0e2246;
+  color: #0b1d3d;
   font-size: clamp(26px, 2.55vw, 38px);
   font-weight: 750;
   line-height: 1.22;
   letter-spacing: -0.02em;
-  text-shadow: 0 1px 16px rgba(255, 255, 255, 0.9);
+  text-shadow: 0 1px 3px rgba(255, 255, 255, 0.75);
 }
 
 .auth-brand-copy p {
   max-width: 44ch;
   margin: 14px 0 0;
-  color: #1f3654;
+  color: #162b47;
   font-size: clamp(13.5px, 1vw, 15.5px);
-  font-weight: 500;
+  font-weight: 550;
   line-height: 1.58;
-  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.94);
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
 }
 
 .auth-project-footer {
@@ -156,12 +159,10 @@
   width: 100%;
   max-width: 452px;
   padding: clamp(30px, 3vw, 42px) clamp(26px, 2.8vw, 40px);
-  border: 1px solid rgba(255, 255, 255, 0.92);
+  border: 1px solid #d8e2ee;
   border-radius: 14px;
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 18px 46px rgba(14, 34, 70, 0.14), 0 2px 8px rgba(14, 34, 70, 0.06);
+  background: #ffffff;
+  box-shadow: 0 20px 50px rgba(14, 34, 70, 0.16), 0 2px 8px rgba(14, 34, 70, 0.06);
 }
 
 .auth-heading h1 {
