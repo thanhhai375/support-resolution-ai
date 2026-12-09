@@ -18,10 +18,10 @@ export default function AuthLayout({
   }, [title])
 
   return (
-    <main
-      className={`login-page auth-workspace ${registration ? 'auth-registration' : 'auth-login'}`}
-      style={{ backgroundImage: `url(${loginHeroBg})` }}
-    >
+    <main className={`login-page auth-workspace ${registration ? 'auth-registration' : 'auth-login'}`}>
+      <div className="auth-hero-media" aria-hidden="true">
+        <img src={loginHeroBg} alt="" />
+      </div>
       <div className="auth-hero-veil" aria-hidden="true" />
 
       <div className="auth-stage">
