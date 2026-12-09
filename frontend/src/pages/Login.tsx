@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import {
-  Link,
   Navigate,
   useLocation,
 } from 'react-router-dom'
@@ -108,9 +107,8 @@ export default function Login() {
     <AuthLayout title="Đăng nhập tài khoản">
       <section className="auth-card" aria-labelledby="login-title">
         <header className="auth-heading">
-          <span className="auth-heading-icon"><LockKeyhole size={22} aria-hidden="true" /></span>
-          <h1 id="login-title">Đăng nhập vào hệ thống</h1>
-          <p className="subtitle">Truy cập không gian làm việc hỗ trợ kỹ thuật của SongNhat.</p>
+          <h1 id="login-title">Đăng nhập hệ thống</h1>
+          <p className="subtitle">Truy cập không gian hỗ trợ kỹ thuật SongNhat</p>
         </header>
 
         {DEMO_AUTH_ENABLED && (
@@ -133,8 +131,8 @@ export default function Login() {
         )}
 
         <form className="auth-form" onSubmit={submit} noValidate aria-busy={pending}>
-          <AuthField id="login-email" label="Email" icon={Mail} type="email" autoComplete="username"
-            value={email} placeholder="name@company.com" disabled={pending} error={fieldErrors.email}
+          <AuthField id="login-email" label="Email công ty" icon={Mail} type="email" autoComplete="username"
+            value={email} placeholder="name@songnhat.com.vn" disabled={pending} error={fieldErrors.email}
             onChange={event => {
               setEmail(event.target.value)
               setFieldErrors(prev => ({ ...prev, email: undefined }))
@@ -159,7 +157,7 @@ export default function Login() {
           </button>
         </form>
 
-        <p className="auth-switch">Chưa có tài khoản? <Link to="/register">Đăng ký tài khoản</Link></p>
+        <p className="auth-internal-divider">Chỉ dành cho nhân sự được cấp quyền</p>
       </section>
 
       <WorkspaceDialog open={showResetHelp} labelledBy="reset-title" className="auth-reset-dialog" onClose={() => setShowResetHelp(false)}>
