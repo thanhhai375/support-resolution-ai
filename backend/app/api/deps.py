@@ -39,7 +39,16 @@ def get_current_user(
     )
     if credentials is None:
         raise unauthorized
-    user = auth_service.get_user_from_token(credentials.credentials)
+    try:
+        user = auth_service.get_user_from_token(credentials.credentials)
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     if user is None:
         raise unauthorized
     return user

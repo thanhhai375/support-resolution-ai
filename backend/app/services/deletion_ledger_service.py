@@ -195,6 +195,16 @@ async def db_request_deletion(
             source_id=entity_id,
             reason=f"[{action}] {reason} (by {requested_by})",
         )
+        try:
+            from app.repositories import ticket_repository
+
+            await ticket_repository.invalidate_approvals_citing_source(
+                db,
+                entity_id,
+                f"Phê duyệt bị vô hiệu hóa do nguồn trích dẫn '{entity_id}' bị {action}: {reason} (REV 07).",
+            )
+        except Exception as inv_exc:
+            logger.debug("Không thể tự động invalidate gói phê duyệt cho %s: %s", entity_id, inv_exc)
 
         invalidated_at = _now()
         ledger.invalidated_at = invalidated_at

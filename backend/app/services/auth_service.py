@@ -48,46 +48,67 @@ def login(email: str, password: str) -> str:
     user = user_repository.get_user_by_email(email)
     if user is None or not verify_password(password, user["password_hash"]):
         raise InvalidCredentialsError
-    if revocation_repository.is_user_revoked(user["email"]):
-        raise AccessRevokedError("User access has been revoked")
+    try:
+        if revocation_repository.is_user_revoked(user["email"]):
+            raise AccessRevokedError("User access has been revoked")
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise PolicyServiceUnavailableError(str(exc)) from exc
     return create_access_token(user["email"])
 
 
 def get_user_from_token(token: str) -> dict | None:
-    """Resolve the user record for a valid, non-revoked JWT token, or return None."""
-    if not revocation_repository.is_authoritative_check_available():
-        return None
-    if revocation_repository.is_token_revoked(token):
-        return None
-    email = decode_access_token(token)
-    if not email:
-        return None
-    if revocation_repository.is_user_revoked(email):
-        return None
+    """Resolve the user record for a valid, non-revoked JWT token, or return None.
+
+    Raises `PolicyServiceUnavailableError` when the authoritative revocation store
+    cannot be reached so callers fail closed (503) instead of allowing access.
+    """
+    _ensure_policy_service()
+    try:
+        if revocation_repository.is_token_revoked(token):
+            return None
+        email = decode_access_token(token)
+        if not email:
+            return None
+        if revocation_repository.is_user_revoked(email):
+            return None
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise PolicyServiceUnavailableError(str(exc)) from exc
     return user_repository.get_user_by_email(email)
 
 
 def revoke_token(token: str) -> None:
-    revocation_repository.revoke_token(token)
+    _ensure_policy_service()
+    try:
+        revocation_repository.revoke_token(token)
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise PolicyServiceUnavailableError(str(exc)) from exc
 
 
 def revoke_target(target_type: str, target_id: str, reason: str) -> dict:
-    if target_type == "user":
-        return revocation_repository.revoke_user(target_id, reason)
-    if target_type == "source":
-        return revocation_repository.revoke_source(target_id, reason)
-    if target_type == "case":
-        return revocation_repository.revoke_case(target_id, reason)
+    _ensure_policy_service()
+    try:
+        if target_type == "user":
+            return revocation_repository.revoke_user(target_id, reason)
+        if target_type == "source":
+            return revocation_repository.revoke_source(target_id, reason)
+        if target_type == "case":
+            return revocation_repository.revoke_case(target_id, reason)
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise PolicyServiceUnavailableError(str(exc)) from exc
     raise ValueError(f"Unsupported revocation target_type: {target_type}")
 
 
 def restore_target(target_type: str, target_id: str) -> bool:
-    if target_type == "user":
-        return revocation_repository.restore_user(target_id)
-    if target_type == "source":
-        return revocation_repository.restore_source(target_id)
-    if target_type == "case":
-        return revocation_repository.restore_case(target_id)
+    _ensure_policy_service()
+    try:
+        if target_type == "user":
+            return revocation_repository.restore_user(target_id)
+        if target_type == "source":
+            return revocation_repository.restore_source(target_id)
+        if target_type == "case":
+            return revocation_repository.restore_case(target_id)
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise PolicyServiceUnavailableError(str(exc)) from exc
     raise ValueError(f"Unsupported revocation target_type: {target_type}")
 
 
@@ -100,17 +121,20 @@ def _verify_account_and_case_scope(
     """Enforce account, case, and source access and immediate revocation checks."""
     _ensure_policy_service()
 
-    if revocation_repository.is_user_revoked(user["email"]):
-        raise AccessRevokedError("User access has been revoked")
+    try:
+        if revocation_repository.is_user_revoked(user["email"]):
+            raise AccessRevokedError("User access has been revoked")
 
-    if revocation_repository.is_case_revoked(case_id):
-        raise AccessRevokedError(f"Access to case '{case_id}' has been revoked")
+        if revocation_repository.is_case_revoked(case_id):
+            raise AccessRevokedError(f"Access to case '{case_id}' has been revoked")
 
-    for source_id in source_ids:
-        if revocation_repository.is_source_revoked(source_id):
-            raise AccessRevokedError(
-                f"Knowledge source '{source_id}' has been withdrawn or revoked"
-            )
+        for source_id in source_ids:
+            if revocation_repository.is_source_revoked(source_id):
+                raise AccessRevokedError(
+                    f"Knowledge source '{source_id}' has been withdrawn or revoked"
+                )
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise PolicyServiceUnavailableError(str(exc)) from exc
 
     if user["role"] != "administrator":
         allowed_accounts = user.get("allowed_accounts")

@@ -259,3 +259,121 @@ class CopilotPackageResponse(BaseModel):
 
 # Alias SupportPackageOut theo chuẩn SongNhat RFP
 SupportPackageOut = CopilotPackageResponse
+
+
+# =============================================================================
+# CRM-92 (REV 02 / REV 04 / REV 05 / REV 07): OUTCOME LIFECYCLE SCHEMAS
+# =============================================================================
+class OutcomeStatusEnum(str, Enum):
+    """9 trạng thái vòng đời đầu ra tách biệt hoàn toàn với trạng thái đóng ticket (REV 05)."""
+
+    DRAFT = "draft"
+    APPROVED = "approved"
+    EXPORTED = "exported"
+    ACTION_REPORTED = "action_reported"
+    ACTION_VERIFIED = "action_verified"
+    AWAITING_CUSTOMER = "awaiting_customer"
+    CUSTOMER_CONFIRMED_RESOLVED = "customer_confirmed_resolved"
+    ADMINISTRATIVELY_CLOSED = "administratively_closed"
+    REOPENED = "reopened"
+
+
+VALID_OUTCOME_STATUSES = tuple(item.value for item in OutcomeStatusEnum)
+EVIDENCE_REQUIRED_OUTCOMES = {
+    OutcomeStatusEnum.ACTION_REPORTED.value,
+    OutcomeStatusEnum.CUSTOMER_CONFIRMED_RESOLVED.value,
+}
+
+
+class OutcomeUpdateRequest(BaseModel):
+    """Payload cập nhật vòng đời đầu ra PATCH /api/v1/copilot/{ticket_id}/outcome (REV 04 / REV 05)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    outcome_status: OutcomeStatusEnum = Field(
+        ...,
+        description="Một trong 9 trạng thái vòng đời đầu ra tách biệt với trạng thái ticket",
+    )
+    actor: Optional[str] = Field(
+        default=None,
+        description="Người thực hiện/ghi nhận xác nhận (bắt buộc với action_reported & customer_confirmed_resolved)",
+    )
+    timestamp: Optional[str] = Field(
+        default=None,
+        description="Thời điểm xác nhận ISO-8601 (bắt buộc với action_reported & customer_confirmed_resolved)",
+    )
+    evidence_source: Optional[str] = Field(
+        default=None,
+        description="Nguồn chứng cứ xác nhận (bắt buộc với action_reported & customer_confirmed_resolved)",
+    )
+    note: Optional[str] = Field(
+        default=None,
+        description="Ghi chú bổ sung (tùy chọn)",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_outcome_aliases(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        normalized = dict(data)
+        if "outcome_status" not in normalized and "outcomeStatus" in normalized:
+            normalized["outcome_status"] = normalized["outcomeStatus"]
+        if isinstance(normalized.get("outcome_status"), str):
+            normalized["outcome_status"] = normalized["outcome_status"].strip().lower()
+        if "actor" not in normalized:
+            for k in ("recorded_by", "recordedBy"):
+                if k in normalized:
+                    normalized["actor"] = normalized[k]
+                    break
+        if "timestamp" not in normalized:
+            for k in ("recorded_at", "recordedAt", "confirmed_at", "confirmedAt"):
+                if k in normalized:
+                    normalized["timestamp"] = normalized[k]
+                    break
+        if "evidence_source" not in normalized:
+            for k in ("evidenceSource", "source"):
+                if k in normalized:
+                    normalized["evidence_source"] = normalized[k]
+                    break
+        if "note" not in normalized and "notes" in normalized:
+            normalized["note"] = normalized["notes"]
+        return normalized
+
+    @model_validator(mode="after")
+    def validate_mandatory_evidence(self) -> "OutcomeUpdateRequest":
+        from datetime import datetime
+
+        status_val = self.outcome_status.value
+        clean_actor = (self.actor or "").strip() or None
+        clean_ts = (self.timestamp or "").strip() or None
+        clean_src = (self.evidence_source or "").strip() or None
+        clean_note = (self.note or "").strip() or None
+
+        if clean_ts is not None:
+            iso_candidate = clean_ts.replace("Z", "+00:00")
+            try:
+                datetime.fromisoformat(iso_candidate)
+            except ValueError as exc:
+                raise ValueError(f"Invalid ISO-8601 timestamp '{clean_ts}'") from exc
+
+        if status_val in EVIDENCE_REQUIRED_OUTCOMES:
+            missing = [
+                name
+                for name, val in (
+                    ("actor", clean_actor),
+                    ("timestamp", clean_ts),
+                    ("evidence_source", clean_src),
+                )
+                if not val
+            ]
+            if missing:
+                raise ValueError(
+                    f"Outcome '{status_val}' requires mandatory fields: {', '.join(missing)} (REV 04)"
+                )
+
+        self.actor = clean_actor
+        self.timestamp = clean_ts
+        self.evidence_source = clean_src
+        self.note = clean_note
+        return self

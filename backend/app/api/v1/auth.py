@@ -54,7 +54,13 @@ def _resolve_legacy_and_crm_role(raw_role: str) -> tuple[str, str]:
 
 def _serialize_managed_user(user: dict) -> ManagedUserResponse:
     legacy_role, crm_role = _resolve_legacy_and_crm_role(user["role"])
-    active = not revocation_repository.is_user_revoked(user["email"])
+    try:
+        active = not revocation_repository.is_user_revoked(user["email"])
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     full_name = user.get("full_name") or user["email"]
     protected = user["email"].lower() == settings.seed_admin_email.lower()
     return ManagedUserResponse(
@@ -211,14 +217,23 @@ async def _apply_managed_user_update(
         user_repository.update_user_role(target["email"], legacy_role)
 
     if body.is_active is not None:
-        if body.is_active is False:
-            auth_service.revoke_target(
-                "user",
-                target["email"],
-                body.reason or "Account locked by administrator",
-            )
-        else:
-            auth_service.restore_target("user", target["email"])
+        try:
+            if body.is_active is False:
+                auth_service.revoke_target(
+                    "user",
+                    target["email"],
+                    body.reason or "Account locked by administrator",
+                )
+            else:
+                auth_service.restore_target("user", target["email"])
+        except (
+            auth_service.PolicyServiceUnavailableError,
+            revocation_repository.RevocationStoreUnavailableError,
+        ) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
 
     await _sync_user_update_to_db(
         target["email"],
@@ -284,7 +299,16 @@ def logout(
     current_user: dict = Depends(get_current_user),
 ) -> dict:
     """Revoke the caller's active JWT token immediately."""
-    auth_service.revoke_token(token)
+    try:
+        auth_service.revoke_token(token)
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     return {"message": "Token revoked", "email": current_user["email"]}
 
 
@@ -300,13 +324,13 @@ def admin_ping(current_user: dict = Depends(require_role("administrator"))) -> d
 
 
 @router.post("/revocations", response_model=RevocationRecordResponse)
-def create_revocation(
+async def create_revocation(
     body: RevokeTargetRequest,
     current_user: dict = Depends(
         require_role("administrator", "knowledge_steward")
     ),
 ) -> RevocationRecordResponse:
-    """Revoke a user, case, or knowledge source immediately (SEC 04).
+    """Revoke a user, case, or knowledge source immediately (SEC 04 & REV 07).
 
     `knowledge_steward` may only revoke `source` targets; `administrator` may
     revoke `user`, `source`, or `case` targets.
@@ -316,7 +340,34 @@ def create_revocation(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="knowledge_steward may only revoke knowledge sources",
         )
-    record = auth_service.revoke_target(body.target_type, body.target_id, body.reason)
+    try:
+        record = auth_service.revoke_target(body.target_type, body.target_id, body.reason)
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    if body.target_type == "source":
+        try:
+            import app.main as app_main
+            from app.repositories import ticket_repository
+
+            if getattr(app_main, "_db_initialized", False) or get_db in app_main.app.dependency_overrides:
+                async with app_main.AsyncSessionLocal() as session:
+                    inv_count = await ticket_repository.invalidate_approvals_citing_source(
+                        session,
+                        body.target_id,
+                        f"Phê duyệt bị vô hiệu hóa do nguồn trích dẫn '{body.target_id}' đã bị thu hồi: {body.reason} (REV 07).",
+                    )
+                    if inv_count > 0:
+                        await session.commit()
+        except Exception:
+            pass
+
     return RevocationRecordResponse(**record)
 
 
@@ -325,7 +376,16 @@ def restore_revocation(
     body: CacheCleanupRequest,
     _: dict = Depends(require_role("administrator")),
 ) -> dict:
-    restored = auth_service.restore_target(body.target_type, body.target_id)
+    try:
+        restored = auth_service.restore_target(body.target_type, body.target_id)
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     return {"restored": restored, "target_type": body.target_type, "target_id": body.target_id}
 
 
@@ -334,7 +394,13 @@ def complete_cache_cleanup(
     body: CacheCleanupRequest,
     _: dict = Depends(require_role("administrator", "knowledge_steward")),
 ) -> dict:
-    cleaned = revocation_repository.mark_cache_cleaned(body.target_type, body.target_id)
+    try:
+        cleaned = revocation_repository.mark_cache_cleaned(body.target_type, body.target_id)
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     if not cleaned:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -347,7 +413,13 @@ def complete_cache_cleanup(
 def list_revocations(
     _: dict = Depends(require_role("administrator")),
 ) -> dict:
-    return revocation_repository.list_revocations()
+    try:
+        return revocation_repository.list_revocations()
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
 
 
 @router.post("/access/retrieval-check", response_model=AccessCheckResponse)

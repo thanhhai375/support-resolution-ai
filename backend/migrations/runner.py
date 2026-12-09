@@ -406,8 +406,101 @@ async def run_migrations(engine: Any) -> None:
                     "CREATE INDEX IF NOT EXISTS idx_deletion_requested_at "
                     "ON deletion_ledgers(requested_at);"
                 ))
+
+                # CRM-91 / SEC-04: Migration 006 — revoked_tokens & revoked_entities (idempotent)
+                logger.info("Thực thi migration 006: revoked_tokens & revoked_entities...")
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto;"))
+                await conn.execute(text(
+                    "CREATE TABLE IF NOT EXISTS revoked_tokens ("
+                    "    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),"
+                    "    token_hash  VARCHAR(128) NOT NULL UNIQUE,"
+                    "    revoked_at  TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    expires_at  TIMESTAMPTZ"
+                    ");"
+                ))
+                await conn.execute(text(
+                    "ALTER TABLE revoked_tokens ADD COLUMN IF NOT EXISTS token_hash VARCHAR(128);"
+                ))
+                await conn.execute(text(
+                    "ALTER TABLE revoked_tokens ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ;"
+                ))
+                await conn.execute(text(
+                    "DO $$ BEGIN "
+                    "IF EXISTS (SELECT 1 FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = 'revoked_tokens' AND column_name = 'token') THEN "
+                    "EXECUTE 'UPDATE revoked_tokens SET token_hash = encode(digest(token, ''sha256''), ''hex'') WHERE token_hash IS NULL AND token IS NOT NULL'; "
+                    "EXECUTE 'ALTER TABLE revoked_tokens ALTER COLUMN token DROP NOT NULL'; "
+                    "END IF; END $$;"
+                ))
+                await conn.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_revoked_tokens_token_hash "
+                    "ON revoked_tokens(token_hash);"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires_at "
+                    "ON revoked_tokens(expires_at);"
+                ))
+                await conn.execute(text(
+                    "CREATE TABLE IF NOT EXISTS revoked_entities ("
+                    "    id                   UUID         PRIMARY KEY DEFAULT gen_random_uuid(),"
+                    "    target_type          VARCHAR(20)  NOT NULL,"
+                    "    target_id            VARCHAR(255) NOT NULL,"
+                    "    reason               TEXT         NOT NULL DEFAULT 'Administrative revocation',"
+                    "    revoked_at           TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    cache_cleanup_due_at TIMESTAMPTZ  NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '5 minutes'),"
+                    "    cache_cleaned        BOOLEAN      NOT NULL DEFAULT FALSE,"
+                    "    cache_cleaned_at     TIMESTAMPTZ,"
+                    "    CONSTRAINT chk_revoked_entity_target_type"
+                    "        CHECK (target_type IN ('user', 'source', 'case')),"
+                    "    CONSTRAINT uq_revoked_entity_target"
+                    "        UNIQUE (target_type, target_id)"
+                    ");"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_revoked_entities_lookup "
+                    "ON revoked_entities(target_type, target_id);"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_revoked_entities_revoked_at "
+                    "ON revoked_entities(revoked_at);"
+                ))
+
+                # CRM-92 / REV 02, 04, 05, 07: Migration 007 — approval lifecycle & outcome columns
+                logger.info("Thực thi migration 007: approval lifecycle & outcome_status...")
+                await conn.execute(text(
+                    "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS intended_recipient VARCHAR(255);"
+                ))
+                for ddl_007 in (
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS intended_recipient VARCHAR(255)",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS approved_text_hash VARCHAR(128)",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS source_versions JSONB NOT NULL DEFAULT '{}'::jsonb",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS policy_version VARCHAR(100)",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS approval_expires_at TIMESTAMPTZ",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS invalidation_reason TEXT",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS outcome_status VARCHAR(50) NOT NULL DEFAULT 'draft'",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS outcome_evidence JSONB NOT NULL DEFAULT '{}'::jsonb",
+                ):
+                    await conn.execute(text(ddl_007))
+                await conn.execute(text(
+                    "ALTER TABLE copilot_packages DROP CONSTRAINT IF EXISTS chk_copilot_outcome_status"
+                ))
+                await conn.execute(text(
+                    "ALTER TABLE copilot_packages ADD CONSTRAINT chk_copilot_outcome_status "
+                    "CHECK (outcome_status IN ("
+                    "'draft', 'approved', 'exported', 'action_reported', 'action_verified', "
+                    "'awaiting_customer', 'customer_confirmed_resolved', 'administratively_closed', 'reopened'"
+                    "))"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_copilot_outcome_status ON copilot_packages(outcome_status);"
+                ))
+                await conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS idx_copilot_approval_expires_at ON copilot_packages(approval_expires_at);"
+                ))
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
             logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")
+            logger.info("Hoàn tất migration 006: revoked_tokens & revoked_entities thành công!")
+            logger.info("Hoàn tất migration 007: approval lifecycle & outcome_status thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
             async with engine.begin() as conn:

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,7 +31,8 @@ approval_router = APIRouter(prefix="/api/v1/copilot", tags=["Copilot Approval"])
 
 from app.api.deps import get_current_user, require_role, require_role as _require_role  # noqa: E402
 from app.main import get_db  # noqa: E402  (imported after routers exist to prevent circular ImportError)
-from app.repositories import revocation_repository, user_repository  # noqa: E402
+from app.repositories import revocation_repository, ticket_repository, user_repository  # noqa: E402
+from app.schemas.copilot import OutcomeStatusEnum, OutcomeUpdateRequest  # noqa: E402
 from app.services import auth_service  # noqa: E402
 
 from app.camunda.worker import (  # noqa: E402
@@ -72,6 +73,14 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
         "approved_at": None,
         "rejected_by": None,
         "rejected_at": None,
+        "intended_recipient": None,
+        "approved_text_hash": None,
+        "source_versions": {},
+        "policy_version": None,
+        "approval_expires_at": None,
+        "invalidation_reason": None,
+        "outcome_status": OutcomeStatusEnum.DRAFT.value,
+        "outcome_evidence": {},
     }
 
 
@@ -90,11 +99,20 @@ async def analyze_with_camunda_workflow(
     This is the single `POST /api/copilot/analyze` handler: it uses the shared DB session
     (real retriever + saved `copilot_packages`) exactly like the legacy copilot router.
     """
-    package = await run_copilot_pipeline(
-        ticket_description=payload.ticket_description,
-        ticket_id=payload.ticket_id,
-        db=db,
-    )
+    try:
+        package = await run_copilot_pipeline(
+            ticket_description=payload.ticket_description,
+            ticket_id=payload.ticket_id,
+            db=db,
+        )
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     result = package.model_dump(mode="json")
 
     if payload.ticket_id:
@@ -340,11 +358,27 @@ class ApproveRequest(BaseModel):
         min_length=1,
         validation_alias=AliasChoices("draft", "approved_text", "approvedText"),
     )
+    intended_recipient: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        validation_alias=AliasChoices(
+            "intended_recipient",
+            "intendedRecipient",
+            "recipient",
+            "customer_email",
+            "customerEmail",
+        ),
+    )
+    policy_version: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        validation_alias=AliasChoices("policy_version", "policyVersion"),
+    )
 
     @model_validator(mode="after")
     def _validate_non_empty_approve(self) -> "ApproveRequest":
-        if not self.approved_by and not self.draft:
-            raise ValueError("Either 'approved_by' or 'draft' must be provided")
+        if not self.approved_by and not self.draft and not self.intended_recipient:
+            raise ValueError("At least one of 'approved_by', 'draft', or 'intended_recipient' must be provided")
         return self
 
 
@@ -410,6 +444,35 @@ async def _load_approval_from_db(
         status_upper = _normalize_approval_status(pkg.approval_status)
         reviewed_iso = pkg.reviewed_at.isoformat() if pkg.reviewed_at else None
         draft_text = pkg.draft or pkg.draft_response or ""
+        expired, exp_dt = (
+            ticket_repository.is_approval_expired(
+                getattr(pkg, "approval_expires_at", None),
+                getattr(pkg, "reviewed_at", None),
+            )
+            if status_upper == "APPROVED"
+            else (False, ticket_repository.ensure_utc(getattr(pkg, "approval_expires_at", None)))
+        )
+        inv_reason = getattr(pkg, "invalidation_reason", None)
+        if status_upper == "APPROVED" and not inv_reason:
+            # Live check whether any cited source was withdrawn/revoked (REV 07)
+            for cit in list(pkg.citations or []):
+                if not isinstance(cit, dict):
+                    continue
+                for key in ("passage_id", "source_id", "id", "document_code"):
+                    sid = str(cit.get(key) or "").strip()
+                    if sid:
+                        try:
+                            if revocation_repository.is_source_revoked(sid):
+                                inv_reason = (
+                                    f"Phê duyệt bị vô hiệu hóa do nguồn trích dẫn '{sid}' đã bị thu hồi (REV 07)."
+                                )
+                                break
+                        except revocation_repository.RevocationStoreUnavailableError:
+                            pass
+                if inv_reason:
+                    break
+
+        is_valid = bool(status_upper == "APPROVED" and not expired and not inv_reason)
         return {
             "ticket_id": str(ticket_id),
             "intent": pkg.intent or "TECHNICAL_ESCALATION",
@@ -427,6 +490,19 @@ async def _load_approval_from_db(
             "approved_at": reviewed_iso if status_upper == "APPROVED" else None,
             "rejected_by": pkg.reviewed_by if status_upper == "REJECTED" else None,
             "rejected_at": reviewed_iso if status_upper == "REJECTED" else None,
+            "intended_recipient": getattr(pkg, "intended_recipient", None),
+            "approved_text_hash": getattr(pkg, "approved_text_hash", None),
+            "source_versions": dict(getattr(pkg, "source_versions", None) or {}),
+            "policy_version": getattr(pkg, "policy_version", None),
+            "approval_expires_at": exp_dt.isoformat() if exp_dt else None,
+            "is_approval_expired": bool(status_upper == "APPROVED" and expired),
+            "invalidation_reason": inv_reason,
+            "is_approval_valid": is_valid,
+            "can_export": is_valid,
+            "outcome_status": ticket_repository.normalize_outcome_status(
+                getattr(pkg, "outcome_status", None)
+            ),
+            "outcome_evidence": dict(getattr(pkg, "outcome_evidence", None) or {}),
         }
     except Exception as exc:
         logger.debug("Could not load copilot_packages for %s: %s", ticket_id, exc)
@@ -441,8 +517,10 @@ async def _persist_decision(
     reason: Optional[str],
     reviewed_at: Optional[datetime] = None,
     draft: Optional[str] = None,
+    intended_recipient: Optional[str] = None,
+    policy_version: Optional[str] = None,
     db: Optional[AsyncSession] = None,
-) -> bool:
+) -> tuple[bool, dict[str, Any]]:
     """Best-effort DB update; never blocks the API longer than DB_PERSIST_TIMEOUT_SECONDS."""
     try:
         return await asyncio.wait_for(
@@ -453,13 +531,15 @@ async def _persist_decision(
                 reason=reason,
                 reviewed_at=reviewed_at,
                 draft=draft,
+                intended_recipient=intended_recipient,
+                policy_version=policy_version,
                 db=db,
             ),
             timeout=DB_PERSIST_TIMEOUT_SECONDS,
         )
     except asyncio.TimeoutError:
         logger.warning("Persisting approval decision for %s timed out (DB unreachable?)", ticket_id)
-        return False
+        return False, {}
 
 
 async def _persist_decision_inner(
@@ -470,16 +550,18 @@ async def _persist_decision_inner(
     reason: Optional[str],
     reviewed_at: Optional[datetime] = None,
     draft: Optional[str] = None,
+    intended_recipient: Optional[str] = None,
+    policy_version: Optional[str] = None,
     db: Optional[AsyncSession] = None,
-) -> bool:
-    """Best-effort DB update of `copilot_packages` (+ ticket status). Returns True if saved."""
+) -> tuple[bool, dict[str, Any]]:
+    """Best-effort DB update of `copilot_packages` (+ ticket status & REV 02/05 bindings)."""
     try:
-        from models import CopilotPackage, Ticket
+        from models import CopilotPackage, KnowledgePassage, Ticket
 
         ts = reviewed_at or datetime.now(timezone.utc)
         pkg_id = _to_uuid(ticket_id)
 
-        async def _apply(session: AsyncSession) -> bool:
+        async def _apply(session: AsyncSession) -> tuple[bool, dict[str, Any]]:
             pkg = (
                 await session.execute(
                     select(CopilotPackage)
@@ -488,7 +570,9 @@ async def _persist_decision_inner(
                 )
             ).scalars().first()
             if pkg is None:
-                return False
+                return False, {}
+            ticket = (await session.execute(select(Ticket).where(Ticket.id == pkg_id))).scalars().first()
+
             pkg.approval_status = "APPROVED" if approved else "REJECTED"
             pkg.reviewed_by = reviewer
             pkg.reviewed_at = ts
@@ -496,14 +580,90 @@ async def _persist_decision_inner(
             if draft:
                 pkg.draft = draft
                 pkg.draft_response = draft
-            ticket = (await session.execute(select(Ticket).where(Ticket.id == pkg_id))).scalars().first()
+
+            meta_out: dict[str, Any] = {}
+            if approved:
+                if intended_recipient and ticket is not None and not getattr(ticket, "intended_recipient", None):
+                    ticket.intended_recipient = intended_recipient.strip()
+                locked_recipient = (
+                    (intended_recipient or "").strip()
+                    or ticket_repository.resolve_ticket_recipient(ticket)
+                    or str(ticket_id)
+                )
+                effective_customer_text = _public_text(pkg.draft_response or pkg.draft or "")
+                locked_hash = ticket_repository.compute_text_sha256(effective_customer_text)
+                locked_sources = ticket_repository.extract_source_versions(pkg.citations)
+
+                # Enrich source_versions from live KnowledgePassage rows if cited by UUID
+                passage_uuids: list[uuid.UUID] = []
+                for sid in list(locked_sources.keys()):
+                    try:
+                        passage_uuids.append(uuid.UUID(sid))
+                    except ValueError:
+                        pass
+                if passage_uuids:
+                    kp_rows = (
+                        await session.execute(
+                            select(KnowledgePassage).where(KnowledgePassage.id.in_(passage_uuids))
+                        )
+                    ).scalars().all()
+                    for kp in kp_rows:
+                        locked_sources[str(kp.id)] = kp.version
+                        if kp.document_code:
+                            locked_sources[kp.document_code] = kp.version
+
+                locked_policy = (policy_version or "").strip() or ticket_repository.get_current_policy_version()
+                expires_dt = ticket_repository.compute_approval_expiry(ts)
+
+                pkg.intended_recipient = locked_recipient
+                pkg.approved_text_hash = locked_hash
+                pkg.source_versions = locked_sources
+                pkg.policy_version = locked_policy
+                pkg.approval_expires_at = expires_dt
+                pkg.invalidation_reason = None
+                pkg.outcome_status = OutcomeStatusEnum.APPROVED.value
+                pkg.outcome_evidence = ticket_repository.build_outcome_transition_evidence(
+                    pkg.outcome_evidence,
+                    new_status=OutcomeStatusEnum.APPROVED.value,
+                    actor=reviewer,
+                    timestamp=ts.isoformat(),
+                )
+                meta_out = {
+                    "intended_recipient": locked_recipient,
+                    "approved_text_hash": locked_hash,
+                    "source_versions": locked_sources,
+                    "policy_version": locked_policy,
+                    "approval_expires_at": expires_dt.isoformat(),
+                    "invalidation_reason": None,
+                    "outcome_status": pkg.outcome_status,
+                    "outcome_evidence": pkg.outcome_evidence,
+                }
+            else:
+                pkg.approval_expires_at = None
+                pkg.approved_text_hash = None
+                pkg.invalidation_reason = None
+                pkg.outcome_status = OutcomeStatusEnum.DRAFT.value
+                pkg.outcome_evidence = ticket_repository.build_outcome_transition_evidence(
+                    pkg.outcome_evidence,
+                    new_status=OutcomeStatusEnum.DRAFT.value,
+                    actor=reviewer,
+                    timestamp=ts.isoformat(),
+                    note=reason,
+                )
+                meta_out = {
+                    "approval_expires_at": None,
+                    "invalidation_reason": None,
+                    "outcome_status": pkg.outcome_status,
+                    "outcome_evidence": pkg.outcome_evidence,
+                }
+
             if ticket is not None:
                 ticket.status = "RESOLVED" if approved else "IN_PROGRESS"
                 if approved:
                     ticket.assigned_to = reviewer
                 ticket.updated_at = ts
             await session.commit()
-            return True
+            return True, meta_out
 
         if db is not None:
             return await _apply(db)
@@ -515,7 +675,7 @@ async def _persist_decision_inner(
             return await _apply(session)
     except Exception as exc:  # DB not available (e.g. CRM-44 standalone run)
         logger.warning("Could not persist approval decision for %s: %s", ticket_id, exc)
-        return False
+        return False, {}
 
 
 async def get_approval_state(
@@ -547,6 +707,8 @@ async def _review(
     reviewer: str,
     reason: Optional[str],
     draft: Optional[str] = None,
+    intended_recipient: Optional[str] = None,
+    policy_version: Optional[str] = None,
     db: Optional[AsyncSession] = None,
 ) -> dict[str, Any]:
     record = await _load_approval_from_db(ticket_id, db=db) or _APPROVAL_CACHE.get(str(ticket_id))
@@ -554,6 +716,14 @@ async def _review(
         raise HTTPException(status_code=409, detail="Copilot package is on hold")
     reviewed_dt = datetime.now(timezone.utc)
     reviewed_iso = reviewed_dt.isoformat()
+
+    is_reapproval_after_invalidation = bool(
+        record
+        and (
+            record.get("invalidation_reason")
+            or record.get("is_approval_expired")
+        )
+    )
 
     try:
         process = await complete_human_approval(
@@ -564,18 +734,34 @@ async def _review(
             approved_at=reviewed_iso,
         )
     except ProcessAlreadyReviewedError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        if not is_reapproval_after_invalidation:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        process = await get_process_status(str(ticket_id))
 
-    persisted = await _persist_decision(
+    raw_persist = await _persist_decision(
         ticket_id,
         approved=approved,
         reviewer=reviewer,
         reason=reason,
         reviewed_at=reviewed_dt,
         draft=draft,
+        intended_recipient=intended_recipient,
+        policy_version=policy_version,
         db=db,
     )
+    if isinstance(raw_persist, tuple):
+        persisted, persisted_meta = raw_persist
+    else:
+        persisted, persisted_meta = bool(raw_persist), {}
     decision = "APPROVED" if approved else "REJECTED"
+    default_expires_iso = (
+        persisted_meta.get("approval_expires_at")
+        or (ticket_repository.compute_approval_expiry(reviewed_dt).isoformat() if approved else None)
+    )
+    effective_outcome = persisted_meta.get(
+        "outcome_status",
+        OutcomeStatusEnum.APPROVED.value if approved else OutcomeStatusEnum.DRAFT.value,
+    )
 
     key = str(ticket_id)
     if key in _APPROVAL_CACHE or process is not None:
@@ -595,10 +781,18 @@ async def _review(
             entry["draft"] = draft
             entry["draft_response"] = draft
         entry["approval_status"] = decision
+        entry["outcome_status"] = effective_outcome
+        entry["invalidation_reason"] = None
+        entry["approval_expires_at"] = default_expires_iso
         if approved:
             entry["approved_by"] = reviewer
             entry["approved_at"] = reviewed_iso
             entry["rejection_reason"] = None
+            entry["intended_recipient"] = persisted_meta.get("intended_recipient") or intended_recipient or key
+            entry["approved_text_hash"] = persisted_meta.get("approved_text_hash") or ticket_repository.compute_text_sha256(
+                _public_text(entry.get("draft_response") or entry.get("draft") or "")
+            )
+            entry["policy_version"] = persisted_meta.get("policy_version") or policy_version or ticket_repository.get_current_policy_version()
         else:
             entry["rejected_by"] = reviewer
             entry["rejected_at"] = reviewed_iso
@@ -611,11 +805,18 @@ async def _review(
         "persisted": persisted,
         "process_status": process["status"] if process else None,
         "process_instance_id": process.get("process_instance_id") if process else None,
+        "outcome_status": effective_outcome,
+        "invalidation_reason": None,
+        "approval_expires_at": default_expires_iso,
     }
     if approved:
         body["approved_by"] = reviewer
         body["approved_at"] = reviewed_iso
         body["rejection_reason"] = None
+        body["intended_recipient"] = persisted_meta.get("intended_recipient") or intended_recipient
+        body["approved_text_hash"] = persisted_meta.get("approved_text_hash")
+        body["source_versions"] = persisted_meta.get("source_versions", {})
+        body["policy_version"] = persisted_meta.get("policy_version") or policy_version or ticket_repository.get_current_policy_version()
     else:
         body["rejected_by"] = reviewer
         body["rejected_at"] = reviewed_iso
@@ -649,7 +850,7 @@ async def approve_copilot_draft(
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_approver_role),
 ) -> dict[str, Any]:
-    """APPROVED + `approved_by` + `approved_at`; transitions Camunda User Task to `RESOLVED`."""
+    """APPROVED + `approved_by` + `approved_at` + REV 02 bindings; transitions Camunda User Task to `RESOLVED`."""
     reviewer = payload.approved_by or current_user.get("email") or "unknown"
     return await _review(
         ticket_id,
@@ -657,6 +858,8 @@ async def approve_copilot_draft(
         reviewer=reviewer,
         reason=None,
         draft=payload.draft,
+        intended_recipient=payload.intended_recipient,
+        policy_version=payload.policy_version,
         db=db,
     )
 
@@ -879,14 +1082,112 @@ def _extract_package_source_ids_and_validate_statuses(package: Any) -> list[str]
     return cited_source_ids
 
 
+@approval_router.get("/{ticket_id}/outcome")
+async def get_copilot_outcome(
+    ticket_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_viewer_role),
+) -> dict[str, Any]:
+    """Return separated 9-state outcome lifecycle status & evidence for `ticket_id` (REV 05)."""
+    from models import Ticket
+
+    parsed_id = _to_uuid(ticket_id)
+    ticket = (await db.execute(select(Ticket).where(Ticket.id == parsed_id))).scalars().first()
+    pkg = await ticket_repository.get_latest_package_for_ticket(db, parsed_id)
+    if pkg is None:
+        cached = _APPROVAL_CACHE.get(str(ticket_id))
+        if cached is not None:
+            return {
+                "ticket_id": str(ticket_id),
+                "ticket_status": getattr(ticket, "status", None),
+                "outcome_status": ticket_repository.normalize_outcome_status(cached.get("outcome_status")),
+                "outcome_evidence": dict(cached.get("outcome_evidence") or {}),
+            }
+        raise HTTPException(status_code=404, detail=f"No Copilot package found for ticket '{ticket_id}'")
+    return {
+        "ticket_id": str(ticket_id),
+        "ticket_status": getattr(ticket, "status", None),
+        "outcome_status": ticket_repository.normalize_outcome_status(pkg.outcome_status),
+        "outcome_evidence": dict(pkg.outcome_evidence or {}),
+        "approval_status": _normalize_approval_status(pkg.approval_status),
+    }
+
+
+@approval_router.patch("/{ticket_id}/outcome")
+async def update_copilot_outcome(
+    ticket_id: str,
+    payload: OutcomeUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_viewer_role),
+) -> dict[str, Any]:
+    """Update the 9-state separated outcome lifecycle without conflating Ticket.status (REV 04 / REV 05)."""
+    from models import Ticket
+
+    parsed_id = _to_uuid(ticket_id)
+    ticket = (await db.execute(select(Ticket).where(Ticket.id == parsed_id))).scalars().first()
+    pkg = await ticket_repository.get_latest_package_for_ticket(db, parsed_id)
+    if ticket is None or pkg is None:
+        raise HTTPException(status_code=404, detail="Ticket or Copilot package not found")
+
+    current_outcome = ticket_repository.normalize_outcome_status(pkg.outcome_status)
+    target_outcome = payload.outcome_status.value
+
+    # REV 05: Administrative closure must NEVER silently or directly become customer_confirmed_resolved.
+    if (
+        current_outcome == OutcomeStatusEnum.ADMINISTRATIVELY_CLOSED.value
+        and target_outcome == OutcomeStatusEnum.CUSTOMER_CONFIRMED_RESOLVED.value
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Đóng hành chính (administratively_closed) không được chuyển trực tiếp thành "
+                "customer_confirmed_resolved khi chưa mở lại (reopened) (REV 05)."
+            ),
+        )
+
+    effective_actor = payload.actor or current_user.get("email") or "unknown"
+    effective_ts = payload.timestamp or datetime.now(timezone.utc).isoformat()
+    updated_evidence = ticket_repository.build_outcome_transition_evidence(
+        pkg.outcome_evidence,
+        new_status=target_outcome,
+        actor=effective_actor,
+        timestamp=effective_ts,
+        evidence_source=payload.evidence_source,
+        note=payload.note,
+    )
+
+    pkg.outcome_status = target_outcome
+    pkg.outcome_evidence = updated_evidence
+    pkg.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    key = str(ticket_id)
+    if key in _APPROVAL_CACHE:
+        _APPROVAL_CACHE[key]["outcome_status"] = target_outcome
+        _APPROVAL_CACHE[key]["outcome_evidence"] = updated_evidence
+
+    return {
+        "ticket_id": str(ticket.id),
+        "ticket_number": ticket.ticket_number,
+        "ticket_status": ticket.status,
+        "outcome_status": pkg.outcome_status,
+        "outcome_evidence": pkg.outcome_evidence,
+        "approval_status": _normalize_approval_status(pkg.approval_status),
+    }
+
+
 @approval_router.get("/{ticket_id}/export")
 async def export_approved_response(
     ticket_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(_export_user),
+    intended_recipient: Optional[str] = None,
 ) -> StreamingResponse:
-    """Export the approved customer-facing response as a sanitized PDF (CRM-59 / CRM-60 / CRM-77)."""
+    """Export the approved customer-facing response as a sanitized PDF (CRM-59 / CRM-60 / CRM-77 / CRM-92)."""
     from models import CopilotPackage, KnowledgePassage, Ticket
+
+    if not isinstance(intended_recipient, str):
+        intended_recipient = None
 
     if not revocation_repository.is_authoritative_check_available():
         raise HTTPException(
@@ -915,8 +1216,12 @@ async def export_approved_response(
         raise HTTPException(status_code=409, detail="Approval reviewer is missing")
 
     cited_source_ids = _extract_package_source_ids_and_validate_statuses(package)
+    locked_source_versions = getattr(package, "source_versions", None)
+    if not isinstance(locked_source_versions, dict):
+        locked_source_versions = {}
+    version_drift_detail: Optional[str] = None
 
-    # Also verify live PostgreSQL knowledge_passages approval/withdrawal status when cited by UUID.
+    # Verify live PostgreSQL knowledge_passages approval/withdrawal status & version when cited by UUID.
     if isinstance(db, AsyncSession) and cited_source_ids:
         passage_uuids: list[uuid.UUID] = []
         for sid in cited_source_ids:
@@ -943,6 +1248,14 @@ async def export_approved_response(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail=f"Knowledge passage '{kp.id}' has status '{kp_status}' and cannot be exported",
                     )
+                expected_ver = locked_source_versions.get(str(kp.id)) or (
+                    locked_source_versions.get(kp.document_code) if kp.document_code else None
+                )
+                if expected_ver and kp.version != expected_ver and version_drift_detail is None:
+                    version_drift_detail = (
+                        f"Phiên bản nguồn trích dẫn '{kp.document_code or kp.id}' đã thay đổi "
+                        f"('{expected_ver}' -> '{kp.version}') — cần phê duyệt lại (REV 02/07)."
+                    )
                 if kp.document_code and kp.document_code not in cited_source_ids:
                     cited_source_ids.append(kp.document_code)
 
@@ -966,10 +1279,16 @@ async def export_approved_response(
         )
         if cid
     ]
-    revoked_case_id = next(
-        (cid for cid in candidate_case_ids if revocation_repository.is_case_revoked(cid)),
-        None,
-    )
+    try:
+        revoked_case_id = next(
+            (cid for cid in candidate_case_ids if revocation_repository.is_case_revoked(cid)),
+            None,
+        )
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
     allowed_cases = normalized_caller.get("allowed_cases")
     if revoked_case_id is not None:
         effective_case_id = revoked_case_id
@@ -983,6 +1302,7 @@ async def export_approved_response(
 
     effective_account_id = getattr(ticket, "account_id", None) or getattr(ticket, "account_key", None)
 
+    # Security & revocation checks run first so revoked user/case/source always return 403/503 (SEC 04).
     try:
         auth_service.verify_export_access(
             normalized_caller,
@@ -992,7 +1312,10 @@ async def export_approved_response(
             approved_by_role=normalized_reviewer_role,
             requires_technical_approval=True,
         )
-    except auth_service.PolicyServiceUnavailableError as exc:
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
@@ -1003,8 +1326,95 @@ async def export_approved_response(
             detail=str(exc),
         ) from exc
 
+    # CRM-92 / REV 07: Explicit invalidation reason check (new reply, changed recipient/device).
+    stored_invalidation = getattr(package, "invalidation_reason", None)
+    if stored_invalidation:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(stored_invalidation))
+
+    if version_drift_detail:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=version_drift_detail)
+
+    # CRM-92 / REV 02: Live 1-business-day expiration enforcement.
+    expired, exp_dt = ticket_repository.is_approval_expired(
+        getattr(package, "approval_expires_at", None),
+        getattr(package, "reviewed_at", None),
+    )
+    if expired:
+        exp_label = exp_dt.isoformat() if exp_dt else "unknown"
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Phê duyệt đã hết hạn sau 1 ngày làm việc (hết hạn lúc {exp_label}) — "
+                "vui lòng phê duyệt lại trước khi xuất PDF (REV 02)."
+            ),
+        )
+
+    # CRM-92 / REV 02 & REV 07: Live intended_recipient binding verification.
+    locked_recipient = getattr(package, "intended_recipient", None)
+    if locked_recipient:
+        if intended_recipient is not None and intended_recipient.strip() != locked_recipient:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Người nhận yêu cầu xuất ('{intended_recipient.strip()}') không khớp với "
+                    f"người nhận đã phê duyệt ('{locked_recipient}') (REV 02)."
+                ),
+            )
+        live_ticket_recipient = ticket_repository.resolve_ticket_recipient(ticket)
+        if live_ticket_recipient and live_ticket_recipient != locked_recipient:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Người nhận trên ticket đã thay đổi ('{live_ticket_recipient}' != '{locked_recipient}') — "
+                    "phê duyệt hiện tại đã mất hiệu lực, vui lòng phê duyệt lại (REV 02/07)."
+                ),
+            )
+
+    # CRM-92 / REV 02 & OPS 07: Live exact customer text SHA-256 hash verification.
+    locked_hash = getattr(package, "approved_text_hash", None)
+    if locked_hash:
+        live_customer_text = _public_text(getattr(package, "draft_response", None) or getattr(package, "draft", None) or "")
+        live_hash = ticket_repository.compute_text_sha256(live_customer_text)
+        if live_hash != locked_hash:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Nội dung phản hồi gửi khách đã thay đổi so với bản được phê duyệt "
+                    "(approved_text_hash mismatch - REV 02/03)."
+                ),
+            )
+
+    # CRM-92 / REV 02 & REV 03: Live policy_version verification.
+    locked_policy = getattr(package, "policy_version", None)
+    if locked_policy:
+        live_policy = ticket_repository.get_current_policy_version()
+        if locked_policy != live_policy:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Phiên bản chính sách đã thay đổi ('{locked_policy}' -> '{live_policy}') — "
+                    "cần phê duyệt lại trước khi xuất PDF (REV 02/03)."
+                ),
+            )
+
     engineer_name = (reviewer or {}).get("full_name") or "Kỹ sư phê duyệt"
     pdf_bytes = _build_customer_pdf(ticket, package, engineer_name)
+
+    # CRM-92 / REV 05: Exporting advances outcome_status to 'exported' (never 'customer_confirmed_resolved').
+    if isinstance(db, AsyncSession) and hasattr(package, "outcome_status"):
+        cur_outcome = ticket_repository.normalize_outcome_status(getattr(package, "outcome_status", None))
+        if cur_outcome in {OutcomeStatusEnum.DRAFT.value, OutcomeStatusEnum.APPROVED.value}:
+            now_dt = datetime.now(timezone.utc)
+            package.outcome_status = OutcomeStatusEnum.EXPORTED.value
+            package.outcome_evidence = ticket_repository.build_outcome_transition_evidence(
+                getattr(package, "outcome_evidence", None),
+                new_status=OutcomeStatusEnum.EXPORTED.value,
+                actor=current_user.get("email") or "system",
+                timestamp=now_dt.isoformat(),
+            )
+            package.updated_at = now_dt
+            await db.commit()
+
     filename = f"SongNhat_Response_{_public_text(ticket.ticket_number or str(ticket.id))}.pdf"
     safe_filename = re.sub(r"[^A-Za-z0-9_.-]", "_", filename)
     return StreamingResponse(

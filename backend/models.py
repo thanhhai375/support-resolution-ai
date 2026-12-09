@@ -2,6 +2,7 @@ import enum
 import uuid
 from typing import Any
 from sqlalchemy import (
+    CheckConstraint,
     Column,
     String,
     Text,
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Integer,
     JSON,
     Enum as SQLEnum,
+    UniqueConstraint,
     Uuid as UUID,
     func,
 )
@@ -51,13 +53,33 @@ class User(Base):
 
 
 class RevokedToken(Base):
-    """Bảng lưu trữ các token đã bị thu hồi (Token Blacklist) phục vụ tính năng Logout / Revoke."""
+    """CRM-91 / SEC-04: Bảng lưu trữ SHA-256 hash các JWT token đã bị thu hồi bền vững."""
     __tablename__ = "revoked_tokens"
     __table_args__ = {"extend_existing": True}
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    token = Column(String(500), unique=True, nullable=False)
+    token_hash = Column(String(128), unique=True, nullable=False, index=True)
     revoked_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class RevokedEntity(Base):
+    """CRM-91 / SEC-04 / OPS-05: Bảng lưu thu hồi quyền bền vững cho user, source và case."""
+    __tablename__ = "revoked_entities"
+    __table_args__ = (
+        UniqueConstraint("target_type", "target_id", name="uq_revoked_entity_target"),
+        CheckConstraint("target_type IN ('user', 'source', 'case')", name="chk_revoked_entity_target_type"),
+        {"extend_existing": True},
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    target_type = Column(String(20), nullable=False, index=True)
+    target_id = Column(String(255), nullable=False, index=True)
+    reason = Column(Text, nullable=False, default="Administrative revocation")
+    revoked_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    cache_cleanup_due_at = Column(DateTime(timezone=True), nullable=False)
+    cache_cleaned = Column(Boolean, nullable=False, default=False)
+    cache_cleaned_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class Product(Base):
@@ -104,6 +126,7 @@ class Ticket(Base):
     priority = Column(String(30), nullable=False, default="MEDIUM")
     created_by = Column(String(150), nullable=True)
     assigned_to = Column(String(150), nullable=True)
+    intended_recipient = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
@@ -218,6 +241,15 @@ class CopilotPackage(Base):
     package_status = Column(String(30), nullable=True, default="COMPLETED")
     hold_reason = Column(Text, nullable=True)
     grounding_score = Column(Float, nullable=True)
+    # CRM-92: Approval binding, 1-business-day expiry, auto-invalidation & 9-state outcome lifecycle
+    intended_recipient = Column(String(255), nullable=True)
+    approved_text_hash = Column(String(128), nullable=True)
+    source_versions = Column(JSON, default=dict, nullable=False)
+    policy_version = Column(String(100), nullable=True)
+    approval_expires_at = Column(DateTime(timezone=True), nullable=True)
+    invalidation_reason = Column(Text, nullable=True)
+    outcome_status = Column(String(50), nullable=False, default="draft")
+    outcome_evidence = Column(JSON, default=dict, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 

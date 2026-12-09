@@ -173,6 +173,7 @@ CREATE TABLE IF NOT EXISTS tickets (
 
     created_by VARCHAR(150),
     assigned_to VARCHAR(150),
+    intended_recipient VARCHAR(255),
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -253,6 +254,16 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
     reviewed_at TIMESTAMPTZ,
     review_note TEXT,
 
+    -- CRM-92 (REV 02, 04, 05, 07): Gắn kết phê duyệt 1 ngày làm việc & 9 trạng thái đầu ra
+    intended_recipient VARCHAR(255),
+    approved_text_hash VARCHAR(128),
+    source_versions JSONB NOT NULL DEFAULT '{}'::JSONB,
+    policy_version VARCHAR(100),
+    approval_expires_at TIMESTAMPTZ,
+    invalidation_reason TEXT,
+    outcome_status VARCHAR(50) NOT NULL DEFAULT 'draft',
+    outcome_evidence JSONB NOT NULL DEFAULT '{}'::JSONB,
+
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -267,6 +278,21 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
                 'PENDING',
                 'APPROVED',
                 'REJECTED'
+            )
+        ),
+
+    CONSTRAINT chk_copilot_outcome_status
+        CHECK (
+            outcome_status IN (
+                'draft',
+                'approved',
+                'exported',
+                'action_reported',
+                'action_verified',
+                'awaiting_customer',
+                'customer_confirmed_resolved',
+                'administratively_closed',
+                'reopened'
             )
         ),
 
@@ -635,6 +661,45 @@ COMMENT ON COLUMN deletion_ledgers.sla_deadline_at IS
 
 COMMENT ON COLUMN deletion_ledgers.invalidated_at IS
 'Thời điểm thực tế hoàn tất invalidation; phải ≤ sla_deadline_at để đạt SLA.';
+
+
+-- ============================================================
+-- 14b. TABLES: revoked_tokens & revoked_entities   (CRM-91 / SEC-04)
+-- Lưu trữ thu hồi bền vững cho token, user, knowledge source và case
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    token_hash  VARCHAR(128) NOT NULL UNIQUE,
+    revoked_at  TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at  TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires_at
+    ON revoked_tokens(expires_at);
+
+CREATE TABLE IF NOT EXISTS revoked_entities (
+    id                   UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    target_type          VARCHAR(20)  NOT NULL,
+    target_id            VARCHAR(255) NOT NULL,
+    reason               TEXT         NOT NULL DEFAULT 'Administrative revocation',
+    revoked_at           TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    cache_cleanup_due_at TIMESTAMPTZ  NOT NULL DEFAULT (CURRENT_TIMESTAMP + INTERVAL '5 minutes'),
+    cache_cleaned        BOOLEAN      NOT NULL DEFAULT FALSE,
+    cache_cleaned_at     TIMESTAMPTZ,
+
+    CONSTRAINT chk_revoked_entity_target_type
+        CHECK (target_type IN ('user', 'source', 'case')),
+
+    CONSTRAINT uq_revoked_entity_target
+        UNIQUE (target_type, target_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_entities_lookup
+    ON revoked_entities(target_type, target_id);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_entities_revoked_at
+    ON revoked_entities(revoked_at);
 
 
 -- ============================================================
