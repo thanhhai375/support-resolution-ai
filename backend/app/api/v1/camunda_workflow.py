@@ -688,6 +688,11 @@ def _export_user(current_user: dict = Depends(get_current_user)) -> dict:
     return _export_access(_normalize_user_for_legacy_guard(current_user))
 
 
+_INTERNAL_PASSAGE_TOKEN = (
+    r"(?:\[(?:passage_id|ref)\s*:\s*[^\]]*\]|\bpassage_id\s*[=:]\s*[A-Za-z0-9._-]+)"
+)
+
+
 def _public_text(value: Any) -> str:
     """Remove internal identifiers and control characters before customer export."""
     text_value = str(value or "")
@@ -697,6 +702,23 @@ def _public_text(value: Any) -> str:
         "[đã ẩn]",
         text_value,
     )
+    # Strip internal passage/reference IDs (CRM-84) without leaving stray punctuation/spaces.
+    text_value = re.sub(
+        rf"[ \t]*(?:[,;]\s*)?\(\s*{_INTERNAL_PASSAGE_TOKEN}(?:\s*[,;]\s*{_INTERNAL_PASSAGE_TOKEN})*\s*\)",
+        "",
+        text_value,
+        flags=re.IGNORECASE,
+    )
+    text_value = re.sub(
+        rf"(\()\s*{_INTERNAL_PASSAGE_TOKEN}\s*[,;]\s*",
+        r"\1",
+        text_value,
+        flags=re.IGNORECASE,
+    )
+    text_value = re.sub(rf"\s*[,;]\s*{_INTERNAL_PASSAGE_TOKEN}", "", text_value, flags=re.IGNORECASE)
+    text_value = re.sub(rf"[ \t]+{_INTERNAL_PASSAGE_TOKEN}", "", text_value, flags=re.IGNORECASE)
+    text_value = re.sub(rf"(?m)^{_INTERNAL_PASSAGE_TOKEN}[ \t]*", "", text_value, flags=re.IGNORECASE)
+    text_value = re.sub(_INTERNAL_PASSAGE_TOKEN, "", text_value, flags=re.IGNORECASE)
     text_value = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text_value)
     return text_value.strip()
 
