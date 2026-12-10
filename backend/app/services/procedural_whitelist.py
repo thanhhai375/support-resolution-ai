@@ -105,20 +105,14 @@ PROCEDURAL_WHITELIST: Dict[str, WhitelistedProcedure] = {
 }
 
 _PROCEDURAL_INTENT_KEYWORDS = (
-    "quy trình",
-    "hướng dẫn",
-    "các bước",
-    "từng bước",
-    "thao tác",
+    "quy trình reset",
+    "hướng dẫn quy trình",
     "cách reset",
-    "cách cài đặt",
-    "cách khắc phục",
-    "troubleshooting",
+    "khôi phục cài đặt gốc",
+    "các bước thao tác",
+    "thao tác từng bước",
     "step-by-step",
-    "procedure",
-    "reset",
     "nạp firmware",
-    "cấu hình",
 )
 
 
