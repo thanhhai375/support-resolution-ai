@@ -197,6 +197,14 @@ class CopilotPackageResponse(BaseModel):
         default=None,
         description="Lý do cách ly an toàn (HOLD) khi vượt Token Budget Cap, vượt số call hoặc lỗi provider",
     )
+    hold_reason_code: Optional[str] = Field(
+        default=None,
+        description="Mã lý do HOLD chuẩn hóa (CONTEXT_CAP_EXCEEDED, BUDGET_EXHAUSTED, PACKAGE_CALL_CAP_EXCEEDED, ...)",
+    )
+    manual_fallback: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="Payload hướng dẫn fallback thủ công (search_keywords, response_template) khi HOLD (SUP 08)",
+    )
     grounding_score: float = Field(
         default=1.0,
         ge=0.0,

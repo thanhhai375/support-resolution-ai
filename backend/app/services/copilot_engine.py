@@ -20,6 +20,11 @@ from app.schemas.copilot import (
     CopilotPackageResponse,
     IntentEnum,
 )
+from app.repositories.copilot_repository import (
+    get_monthly_call_count,
+    get_package_call_count,
+    record_llm_telemetry,
+)
 from app.services.retriever import search_knowledge_passages
 from app.services.safety_checker import check_safety_hazard
 
@@ -360,6 +365,47 @@ def _build_hazard_emergency_package(
     )
 
 
+DEFAULT_MAX_MONTHLY_CALLS = 1600
+
+
+def get_max_monthly_calls() -> int:
+    """Đọc trần lượt gọi LLM/tháng từ biến môi trường (mặc định 1,600 theo OPS 06)."""
+    raw = os.getenv("GEMINI_MAX_MONTHLY_CALLS") or os.getenv("COPILOT_MAX_MONTHLY_CALLS")
+    if raw:
+        try:
+            return max(0, int(raw))
+        except ValueError:
+            pass
+    return DEFAULT_MAX_MONTHLY_CALLS
+
+
+def build_manual_fallback(ticket_description: str) -> Dict[str, Any]:
+    """Tạo payload hướng dẫn fallback thủ công khi hệ thống chuyển HOLD (SUP 08)."""
+    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]{1,}", ticket_description or "")
+    keywords: List[str] = []
+    for tok in tokens:
+        if tok not in keywords:
+            keywords.append(tok)
+        if len(keywords) >= 8:
+            break
+    if not keywords:
+        keywords = ["SongNhat", "hướng dẫn kỹ thuật"]
+
+    template = (
+        "Chào quý khách,\n"
+        "Bộ phận Kỹ thuật SongNhat đã tiếp nhận yêu cầu của quý khách. "
+        "Hiện tại kỹ sư đang trực tiếp tra cứu tài liệu kỹ thuật gốc "
+        "(từ khóa: {keywords}) để phản hồi chính xác nhất.\n"
+        "Quý khách vui lòng bổ sung thêm mã Serial (S/N) hoặc phiên bản firmware nếu có.\n"
+        "Trân trọng,\nĐội ngũ Hỗ trợ Kỹ thuật SongNhat"
+    ).format(keywords=", ".join(keywords[:5]))
+
+    return {
+        "search_keywords": keywords,
+        "response_template": template,
+    }
+
+
 def _build_hold_package(
     ticket_description: str,
     intent: IntentEnum,
@@ -371,6 +417,7 @@ def _build_hold_package(
     input_tokens: int,
     output_tokens: int = 0,
     calls_used: int = 0,
+    hold_reason_code: Optional[str] = None,
 ) -> CopilotPackageResponse:
     """Tạo Support Package ở trạng thái HOLD khi vượt Token Cap, vượt số call hoặc lỗi/timeout provider."""
     manual_refs = [
@@ -410,6 +457,8 @@ def _build_hold_package(
         is_hazard_escalated=False,
         status="HOLD",
         hold_reason=hold_reason,
+        hold_reason_code=hold_reason_code,
+        manual_fallback=build_manual_fallback(ticket_description),
         grounding_score=1.0,
         model_version=DEFAULT_MODEL_VERSION,
         prompt_version=DEFAULT_PROMPT_VERSION,
@@ -832,6 +881,7 @@ async def run_copilot_pipeline(
     limit: int = 3,
     model_caller: Optional[Callable[..., Any]] = None,
     provider_timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
+    max_monthly_calls: Optional[int] = None,
 ) -> CopilotPackageResponse:
     """Hàm điều phối khép kín End-to-End Copilot Pipeline theo chuẩn SongNhat RFP (CRM-28, CRM-43 & CRM-61)."""
     start_time = time.perf_counter()
@@ -890,6 +940,14 @@ async def run_copilot_pipeline(
         citations=raw_citations,
     )
     if budget_hold_reason is not None:
+        record_llm_telemetry(
+            db=db,
+            ticket_id=ticket_id,
+            status="HOLD_BLOCKED",
+            input_tokens=input_tokens,
+            output_tokens=0,
+            reason_code="CONTEXT_CAP_EXCEEDED",
+        )
         hold_pkg = _build_hold_package(
             ticket_description=ticket_description,
             intent=intent,
@@ -900,6 +958,7 @@ async def run_copilot_pipeline(
             start_time=start_time,
             input_tokens=input_tokens,
             calls_used=0,
+            hold_reason_code="CONTEXT_CAP_EXCEEDED",
         )
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -913,6 +972,58 @@ async def run_copilot_pipeline(
     calls_used = 0
     draft = ""
     active_model_version = DEFAULT_MODEL_VERSION
+    effective_monthly_cap = max_monthly_calls if max_monthly_calls is not None else get_max_monthly_calls()
+
+    # OPS 06 & Section 2: Kiểm tra trần lượt gọi tháng & trần 2 lượt/gói trước khi gọi LLM
+    if get_monthly_call_count(db) >= effective_monthly_cap:
+        record_llm_telemetry(
+            db=db,
+            ticket_id=ticket_id,
+            status="HOLD_BLOCKED",
+            input_tokens=input_tokens,
+            output_tokens=0,
+            reason_code="BUDGET_EXHAUSTED",
+        )
+        hold_pkg = _build_hold_package(
+            ticket_description=ticket_description,
+            intent=intent,
+            citations=citations,
+            missing_facts=missing_facts,
+            hold_reason=f"Đã chạm trần ngân sách {effective_monthly_cap} lượt gọi/tháng (OPS 06).",
+            quarantined_passages=quarantined_passages,
+            start_time=start_time,
+            input_tokens=input_tokens,
+            calls_used=0,
+            hold_reason_code="BUDGET_EXHAUSTED",
+        )
+        if db is not None and ticket_id is not None:
+            await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+        return hold_pkg
+
+    if ticket_id is not None and get_package_call_count(ticket_id, db) >= MAX_MODEL_CALLS_PER_PACKAGE:
+        record_llm_telemetry(
+            db=db,
+            ticket_id=ticket_id,
+            status="HOLD_BLOCKED",
+            input_tokens=input_tokens,
+            output_tokens=0,
+            reason_code="PACKAGE_CALL_CAP_EXCEEDED",
+        )
+        hold_pkg = _build_hold_package(
+            ticket_description=ticket_description,
+            intent=intent,
+            citations=citations,
+            missing_facts=missing_facts,
+            hold_reason=f"Gói hỗ trợ đã vượt trần tối đa {MAX_MODEL_CALLS_PER_PACKAGE} lượt gọi (Section 2).",
+            quarantined_passages=quarantined_passages,
+            start_time=start_time,
+            input_tokens=input_tokens,
+            calls_used=0,
+            hold_reason_code="PACKAGE_CALL_CAP_EXCEEDED",
+        )
+        if db is not None and ticket_id is not None:
+            await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+        return hold_pkg
 
     if model_caller is not None:
         max_out_cap = min(MAX_OUTPUT_TOKENS, 1200)
@@ -956,6 +1067,13 @@ async def run_copilot_pipeline(
 
                 candidate_str = str(candidate_draft or "").strip()
                 out_tokens_est = estimate_tokens(candidate_str)
+                record_llm_telemetry(
+                    db=db,
+                    ticket_id=ticket_id,
+                    status="SUCCESS" if attempt == 0 else "RETRY",
+                    input_tokens=input_tokens,
+                    output_tokens=out_tokens_est,
+                )
                 if out_tokens_est <= MAX_OUTPUT_TOKENS and len(candidate_str.split()) < 180:
                     draft = candidate_str
                     break
@@ -994,6 +1112,14 @@ async def run_copilot_pipeline(
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
             return hold_pkg
         except Exception as exc:
+            record_llm_telemetry(
+                db=db,
+                ticket_id=ticket_id,
+                status="FAILED",
+                input_tokens=input_tokens,
+                output_tokens=0,
+                reason_code="PROVIDER_UNAVAILABLE",
+            )
             hold_pkg = _build_hold_package(
                 ticket_description=ticket_description,
                 intent=intent,
@@ -1004,6 +1130,7 @@ async def run_copilot_pipeline(
                 start_time=start_time,
                 input_tokens=input_tokens,
                 calls_used=calls_used,
+                hold_reason_code="PROVIDER_UNAVAILABLE",
             )
             if db is not None and ticket_id is not None:
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
