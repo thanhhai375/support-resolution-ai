@@ -20,6 +20,13 @@ from app.schemas.copilot import (
     CopilotPackageResponse,
     IntentEnum,
 )
+from app.services.procedural_whitelist import (
+    WhitelistedProcedure,
+    is_procedural_request,
+    match_whitelisted_procedure,
+    render_whitelisted_procedure,
+    validate_verbatim_integrity,
+)
 from app.services.retriever import search_knowledge_passages
 from app.services.safety_checker import check_safety_hazard
 
@@ -883,6 +890,31 @@ async def run_copilot_pipeline(
     missing_facts = _detect_missing_facts(ticket_description, intent)
 
     # =========================================================================
+    # BƯỚC 2.5: KIỂM SOÁT QUY TRÌNH WHITELIST CÓ CHỮ KÝ (SUP-02 & SUP-05)
+    # =========================================================================
+    matched_proc: Optional[WhitelistedProcedure] = None
+    if is_procedural_request(ticket_description):
+        matched_proc, missing_prereqs, proc_reject_reason = match_whitelisted_procedure(
+            ticket_description
+        )
+        if matched_proc is None:
+            combined_missing = list(dict.fromkeys(missing_facts + missing_prereqs))
+            hold_pkg = _build_hold_package(
+                ticket_description=ticket_description,
+                intent=intent,
+                citations=raw_citations,
+                missing_facts=combined_missing,
+                hold_reason=proc_reject_reason or "SUP-02: Thiếu điều kiện tiên quyết.",
+                quarantined_passages=[],
+                start_time=start_time,
+                input_tokens=0,
+                calls_used=0,
+            )
+            if db is not None and ticket_id is not None:
+                await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+            return hold_pkg
+
+    # =========================================================================
     # BƯỚC 3: KIỂM SOÁT TOKEN BUDGET CAP (8,000 INPUT / 1,200 OUTPUT / MAX 2 CALLS)
     # =========================================================================
     citations, quarantined_passages, input_tokens, budget_hold_reason = _apply_token_budget_to_context(
@@ -1008,6 +1040,9 @@ async def run_copilot_pipeline(
             if db is not None and ticket_id is not None:
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
             return hold_pkg
+    elif matched_proc is not None:
+        draft = render_whitelisted_procedure(matched_proc)
+        active_model_version = f"{DEFAULT_MODEL_VERSION}-whitelist"
     else:
         calls_used = 1
         resolved_api_key, gemini_model = _resolve_gemini_config(api_key)
@@ -1063,31 +1098,56 @@ async def run_copilot_pipeline(
                 )
 
         if not used_gemini:
-            draft = _compose_neutral_draft(
+            if matched_proc is not None:
+                draft = render_whitelisted_procedure(matched_proc)
+                active_model_version = f"{DEFAULT_MODEL_VERSION}-whitelist"
+            else:
+                draft = _compose_neutral_draft(
+                    ticket_description=ticket_description,
+                    intent=intent,
+                    citations=citations,
+                    missing_facts=missing_facts,
+                )
+                active_model_version = f"{DEFAULT_MODEL_VERSION}-fallback"
+
+    # =========================================================================
+    # BƯỚC 5: HẬU KIỂM GROUNDING & ANNEX B (ALTERED PROCEDURE)
+    # =========================================================================
+    if matched_proc is not None:
+        is_verbatim_valid, annex_b_reason = validate_verbatim_integrity(draft, matched_proc)
+        if not is_verbatim_valid:
+            hold_pkg = _build_hold_package(
                 ticket_description=ticket_description,
                 intent=intent,
                 citations=citations,
                 missing_facts=missing_facts,
+                hold_reason=annex_b_reason or "Annex B: Altered procedure",
+                quarantined_passages=quarantined_passages,
+                start_time=start_time,
+                input_tokens=input_tokens,
+                calls_used=calls_used,
             )
-            active_model_version = f"{DEFAULT_MODEL_VERSION}-fallback"
+            if db is not None and ticket_id is not None:
+                await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+            return hold_pkg
+        verified_draft = draft
+        verified_summary = summary
+        grounding_score = 1.0
+    else:
+        grounding_res = _measure_and_verify_grounding(
+            draft=draft,
+            citations=citations,
+            summary=summary,
+            ticket_description=ticket_description,
+        )
+        verified_draft = grounding_res["cleaned_draft"]
+        verified_summary = grounding_res["cleaned_summary"] or summary
+        grounding_score = grounding_res["grounding_score"]
 
-    # =========================================================================
-    # BƯỚC 5: HẬU KIỂM GROUNDING (>= 95% & ZERO FABRICATED CITATIONS)
-    # =========================================================================
-    grounding_res = _measure_and_verify_grounding(
-        draft=draft,
-        citations=citations,
-        summary=summary,
-        ticket_description=ticket_description,
-    )
-    verified_draft = grounding_res["cleaned_draft"]
-    verified_summary = grounding_res["cleaned_summary"] or summary
-    grounding_score = grounding_res["grounding_score"]
-
-    # Đảm bảo chắc chắn giới hạn < 180 từ sau hậu kiểm
-    words = verified_draft.split()
-    if len(words) >= 180:
-        verified_draft = " ".join(words[:175]) + "..."
+        # Đảm bảo chắc chắn giới hạn < 180 từ sau hậu kiểm
+        words = verified_draft.split()
+        if len(words) >= 180:
+            verified_draft = " ".join(words[:175]) + "..."
 
     output_tokens = estimate_tokens(verified_draft) + estimate_tokens(next_step)
     if output_tokens > MAX_OUTPUT_TOKENS:
