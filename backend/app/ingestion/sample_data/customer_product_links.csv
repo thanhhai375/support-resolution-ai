@@ -3,6 +3,11 @@ LNK-001,ACC-001,MOTORS,SN-MTR-10001,approved,1.0,crm_registration,knowledge_stew
 LNK-002,ACC-001,DRIVES,,approved,1.0,crm_registration,knowledge_steward,2024-01-10T09:05:00+07:00,,BATCH-20240110-001,1,knowledge_steward,INTERNAL,support_agent|technical_approver|knowledge_steward
 LNK-003,ACC-002,DRIVES,SN-DRV-20045,approved,1.0,crm_registration,knowledge_steward,2024-01-10T09:10:00+07:00,,BATCH-20240110-001,1,knowledge_steward,INTERNAL,support_agent|technical_approver|knowledge_steward
 LNK-004,ACC-003,MOTORS,SN-MTR-10087,approved,0.95,field_service,knowledge_steward,2024-01-11T10:00:00+07:00,,BATCH-20240111-001,1,knowledge_steward,INTERNAL,support_agent|technical_approver|knowledge_steward
+LNK-008,ACC-004,DRIVES,SN-DRV-20112,approved,1.0,crm_registration,knowledge_steward,2024-01-20T08:00:00+07:00,,BATCH-20240120-001,1,knowledge_steward,INTERNAL,support_agent|technical_approver|knowledge_steward
+LNK-009,ACC-005,MOTORS,SN-MTR-10120,approved,0.98,warranty_portal,knowledge_steward,2024-01-21T09:00:00+07:00,,BATCH-20240121-001,1,knowledge_steward,INTERNAL,support_agent|technical_approver|knowledge_steward
 LNK-005,ACC-005,MOTORS,SN-MTR-10001,pending_review,0.72,auto_inference,,,Cùng serial SN-MTR-10001 đã link với ACC-001. Cần xác nhận thủ công.,BATCH-20240115-001,1,knowledge_steward,INTERNAL,knowledge_steward
 LNK-006,ACC-006,DRIVES,SN-DRV-99999,conflicted,0.45,auto_inference,,,Conflict: serial không tồn tại trong registry.,BATCH-20240116-001,1,knowledge_steward,INTERNAL,knowledge_steward
 LNK-007,,MOTORS,SN-MTR-10099,pending_review,0.60,import,,,,BATCH-20240117-001,1,knowledge_steward,INTERNAL,knowledge_steward
+LNK-010,ACC-004,DRIVES,SN-DRV-20999,rejected,0.30,field_service,knowledge_steward,2024-01-22T10:00:00+07:00,Khách hàng xác nhận thiết bị không thuộc dây chuyền hiện hữu.,BATCH-20240122-001,1,knowledge_steward,INTERNAL,knowledge_steward
+LNK-BAD-001,ACC-007,MOTORS,SN-MTR-77777,approved,0.92,auto_inference,knowledge_steward,2024-01-24T09:00:00+07:00,Vi phạm DAT 03: auto_inference tự gắn approved,BATCH-20240124-BAD,1,knowledge_steward,INTERNAL,knowledge_steward
+LNK-BAD-002,ACC-008,PUMPS,SN-PMP-88888,approved,1.45,crm_registration,,,Sai product_code và confidence_score > 1.0,BATCH-20240124-BAD,1,knowledge_steward,INTERNAL,knowledge_steward

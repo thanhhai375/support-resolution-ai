@@ -25,6 +25,8 @@ VALID_ACCESS_LABELS = {"INTERNAL", "RESTRICTED", "PUBLIC"}
 
 PRODUCT_CODES = {"MOTORS", "DRIVES"}
 
+MAX_INGESTION_TEXT_CHARS = 8000
+
 
 class ProvenanceMixin(BaseModel):
     """
@@ -67,7 +69,7 @@ class CaseEventRow(ProvenanceMixin):
     serial_number: Optional[str] = None
     event_id: str = Field(..., min_length=1)
     event_author_role: str
-    original_text: str = Field(..., min_length=1)
+    original_text: str = Field(..., min_length=1, max_length=MAX_INGESTION_TEXT_CHARS)
     event_time: datetime
     is_customer_report: bool
 
@@ -198,7 +200,7 @@ class KnowledgePassageRow(BaseModel):
     approved_audience: str
     risk_class: str
     supersession_link: Optional[str] = None
-    passage_content: str = Field(..., min_length=10)
+    passage_content: str = Field(..., min_length=10, max_length=MAX_INGESTION_TEXT_CHARS)
     is_approved: bool
     approved_by: Optional[str] = None
     approved_at: Optional[datetime] = None
