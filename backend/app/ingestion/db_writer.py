@@ -143,6 +143,8 @@ def _insert_knowledge_passages(cur, accepted: List[RowResult]) -> int:
             approved_by     = EXCLUDED.approved_by,
             metadata        = EXCLUDED.metadata,
             updated_at      = CURRENT_TIMESTAMP
+        WHERE COALESCE(NULLIF(knowledge_passages.metadata->>'record_version', ''), '0')::integer
+            < COALESCE(NULLIF(EXCLUDED.metadata->>'record_version', ''), '0')::integer
     """
     local_cache: Dict[str, str] = {}
     inserted = 0
@@ -428,24 +430,84 @@ def db_quarantine_statistics(source_file: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
-def db_add_tombstone(
+def fetch_existing_versions(
+    source_name: str,
+    source_keys: List[str],
+) -> Dict[str, int]:
+    """
+    Query persisted record_version for incoming primary keys from PostgreSQL
+    so stale-version checks remain authoritative across workers and restarts.
+    """
+    if not source_keys:
+        return {}
+
+    conn = _get_conn()
+    if conn is None:
+        return {}
+
+    unique_keys = list(dict.fromkeys(k for k in source_keys if k))
+    if not unique_keys:
+        conn.close()
+        return {}
+
+    sql_map = {
+        "cases_and_events": (
+            "SELECT event_id, record_version FROM case_events WHERE event_id = ANY(%s)"
+        ),
+        "customer_product_links": (
+            "SELECT link_id, record_version FROM customer_product_links WHERE link_id = ANY(%s)"
+        ),
+        "curated_knowledge_passages": (
+            "SELECT metadata->>'passage_key', (metadata->>'record_version')::integer "
+            "FROM knowledge_passages "
+            "WHERE metadata ? 'passage_key' "
+            "AND (metadata->>'passage_key') = ANY(%s) "
+            "AND COALESCE(metadata->>'record_version', '') ~ '^[0-9]+$'"
+        ),
+    }
+    sql = sql_map.get(source_name)
+    if not sql:
+        conn.close()
+        return {}
+
+    versions: Dict[str, int] = {}
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, (unique_keys,))
+                rows = cur.fetchall()
+                if isinstance(rows, (list, tuple)):
+                    for row in rows:
+                        if (
+                            isinstance(row, (list, tuple))
+                            and len(row) == 2
+                            and isinstance(row[0], str)
+                            and isinstance(row[1], int)
+                        ):
+                            versions[row[0]] = max(versions.get(row[0], 0), row[1])
+    except Exception as exc:
+        logger.debug("[CRM-98] fetch_existing_versions skipped (%s)", exc)
+    finally:
+        conn.close()
+    return versions
+
+
+def db_apply_tombstone(
     source_file: str,
     source_key: str,
     reason: str,
     authorized_by: str,
     batch_id: str,
-) -> bool:
+) -> Dict[str, Any]:
     """
-    Ghi tombstone vào bảng import_quarantine (is_tombstone=TRUE).
-    Trả True nếu thành công, False nếu DB không available.
+    DAT 02: Ghi tombstone vào import_quarantine (is_tombstone=TRUE),
+    vô hiệu hóa / xóa logic bản ghi đang hoạt động ở bảng đích và
+    ghi nhận đối soát vào run_ingestion_batches (import_type='tombstone').
     """
     conn = _get_conn()
     if conn is None:
-        return False
+        return {"ok": False, "deactivated_rows": 0}
 
-    # Tombstone dùng row_index=-1 để không xung đột với uq_quarantine_entry
-    # (batch_id + source_file + row_index) — mỗi lần tombstone là unique qua id UUID.
-    # Ta dùng sequence riêng: lấy count hiện tại * -1 để tránh collision.
     sql_insert = """
         INSERT INTO import_quarantine (
             batch_id, source_file, import_type,
@@ -454,6 +516,21 @@ def db_add_tombstone(
             tombstone_reason, authorized_by, is_tombstone
         ) VALUES (%s,%s,'tombstone',%s,%s,'TOMBSTONE','[]'::jsonb,'{}'::jsonb,%s,%s,TRUE)
     """
+    sql_batch = """
+        INSERT INTO run_ingestion_batches (
+            batch_id, source_file, import_type,
+            started_at, finished_at,
+            total_rows, accepted_rows, quarantined_rows, inserted_rows,
+            reconciliation_ok
+        ) VALUES (%s,%s,'tombstone',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1,0,1,0,TRUE)
+        ON CONFLICT (batch_id, source_file) DO UPDATE SET
+            finished_at       = CURRENT_TIMESTAMP,
+            total_rows        = run_ingestion_batches.total_rows + 1,
+            quarantined_rows  = run_ingestion_batches.quarantined_rows + 1,
+            reconciliation_ok = TRUE,
+            updated_at        = CURRENT_TIMESTAMP
+    """
+    deactivated_rows = 0
     try:
         with conn:
             with conn.cursor() as cur:
@@ -464,19 +541,78 @@ def db_add_tombstone(
                     (source_file, batch_id),
                 )
                 row = cur.fetchone()
-                min_idx = row[0] if row and row[0] is not None else 0
+                min_idx = row[0] if row and isinstance(row[0], int) else 0
                 tombstone_idx = min_idx - 1
 
                 cur.execute(sql_insert, (
                     batch_id, source_file, tombstone_idx, source_key,
                     reason, authorized_by,
                 ))
-        return True
+
+                if source_file == "cases_and_events.csv":
+                    cur.execute(
+                        "DELETE FROM case_events WHERE event_id = %s",
+                        (source_key,),
+                    )
+                    deactivated_rows = cur.rowcount if isinstance(cur.rowcount, int) else 0
+                elif source_file == "customer_product_links.csv":
+                    note = f"TOMBSTONED ({authorized_by}): {reason}"
+                    cur.execute(
+                        "UPDATE customer_product_links "
+                        "SET link_status = 'rejected', "
+                        "    conflict_note = CASE WHEN conflict_note IS NULL OR conflict_note = '' "
+                        "        THEN %s ELSE conflict_note || ' | ' || %s END, "
+                        "    updated_at = CURRENT_TIMESTAMP "
+                        "WHERE link_id = %s AND link_status <> 'rejected'",
+                        (note, note, source_key),
+                    )
+                    deactivated_rows = cur.rowcount if isinstance(cur.rowcount, int) else 0
+                elif source_file == "curated_knowledge_passages.csv":
+                    cur.execute(
+                        "UPDATE knowledge_passages "
+                        "SET is_approved = FALSE, "
+                        "    approved_at = NULL, "
+                        "    metadata = metadata || jsonb_build_object("
+                        "        'effective_status', 'withdrawn', "
+                        "        'is_tombstoned', TRUE, "
+                        "        'tombstone_reason', %s, "
+                        "        'tombstone_authorized_by', %s"
+                        "    ), "
+                        "    updated_at = CURRENT_TIMESTAMP "
+                        "WHERE (metadata->>'passage_key' = %s OR id::text = %s) "
+                        "  AND (is_approved = TRUE OR COALESCE(metadata->>'effective_status', '') <> 'withdrawn')",
+                        (reason, authorized_by, source_key, source_key),
+                    )
+                    deactivated_rows = cur.rowcount if isinstance(cur.rowcount, int) else 0
+
+                cur.execute(sql_batch, (batch_id, source_file))
+        return {"ok": True, "deactivated_rows": deactivated_rows}
     except Exception as exc:
-        logger.error("[CRM-42] db_add_tombstone FAILED: %s", exc)
-        return False
+        logger.error("[CRM-42] db_apply_tombstone FAILED: %s", exc)
+        return {"ok": False, "deactivated_rows": 0}
     finally:
         conn.close()
+
+
+def db_add_tombstone(
+    source_file: str,
+    source_key: str,
+    reason: str,
+    authorized_by: str,
+    batch_id: str,
+) -> bool:
+    """
+    Ghi tombstone vào bảng import_quarantine (is_tombstone=TRUE) và vô hiệu hóa logic bản ghi đích.
+    Trả True nếu thành công, False nếu DB không available.
+    """
+    result = db_apply_tombstone(
+        source_file=source_file,
+        source_key=source_key,
+        reason=reason,
+        authorized_by=authorized_by,
+        batch_id=batch_id,
+    )
+    return bool(result.get("ok"))
 
 
 # ---------------------------------------------------------------------------

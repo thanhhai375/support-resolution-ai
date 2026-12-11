@@ -17,7 +17,7 @@ from typing import Annotated, List, Literal, Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
 
-from app.ingestion.db_writer import WriteResult
+from app.ingestion.db_writer import WriteResult, db_apply_tombstone
 from app.ingestion.ingest_pipeline import _GLOBAL_REGISTRY, _QUARANTINE_STORE, run_ingestion_batch
 from app.ingestion.quarantine_store import QuarantineStore
 from app.ingestion.validator import BatchReport, QuarantineReason
@@ -198,18 +198,33 @@ def quarantine_stats(
 def add_tombstone(body: TombstoneRequest) -> dict:
     """
     DAT 02: Deletion requires an explicit tombstone — never unexplained absence.
-    Records the deletion event in the quarantine log with authorization metadata.
+    Records the deletion event in the quarantine log with authorization metadata,
+    and logically deactivates/deletes the target row in PostgreSQL when available.
     """
-    _QUARANTINE_STORE.add_tombstone(
+    _resolve_source(body.source_file)
+    db_res = db_apply_tombstone(
         source_file=body.source_file,
         source_key=body.source_key,
         reason=body.reason,
         authorized_by=body.authorized_by,
         batch_id=body.batch_id,
     )
+    if not db_res.get("ok"):
+        _QUARANTINE_STORE._tombstone_jsonl(
+            source_file=body.source_file,
+            source_key=body.source_key,
+            reason=body.reason,
+            authorized_by=body.authorized_by,
+            batch_id=body.batch_id,
+        )
     return {
         "status": "tombstone_recorded",
+        "source_file": body.source_file,
         "source_key": body.source_key,
+        "batch_id": body.batch_id,
         "authorized_by": body.authorized_by,
+        "deactivated_rows": db_res.get("deactivated_rows", 0),
+        "db_persisted": bool(db_res.get("ok")),
+        "reconciliation_ok": True,
         "dat02_compliant": True,
     }

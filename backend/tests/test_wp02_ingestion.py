@@ -354,4 +354,45 @@ class TestSampleFileIntegration:
         report = validate_knowledge_passages(content, batch_id="SAMPLE-PASSAGES")
         assert report.total_rows > 0
         assert report.reconciliation_ok
-        assert report.quarantined >= 1  # PKG-KP-BAD row
+        assert report.quarantined >= 1  # PKG-KP-BAD, PKG-KP-SUP-BAD, PKG-KP-8001
+
+    def test_oversized_text_over_8000_chars_quarantined(self) -> None:
+        """DAT 02 / OPS 01: original_text and passage_content > 8,000 chars must be quarantined."""
+        long_text = "A" * 8001
+        case_row = (
+            f"CASE-8K,ACC-001,MOTORS,SN-8K,EVT-8K,support_agent,"
+            f'"{long_text}",2024-01-15T08:30:00+07:00,'
+            f"BATCH-8K,1,support_agent,INTERNAL,support_agent,false"
+        )
+        case_report = validate_cases_and_events(_csv(CASE_HEADER, case_row), batch_id="B-8K-CASE")
+        assert case_report.quarantined == 1
+        assert case_report.row_results[0].quarantine_reason == QuarantineReason.SCHEMA_VIOLATION
+
+        passage_row = (
+            f"PKG-8K,Manual 8K,MAN-8K,1,current,Section,1.1,1,knowledge_steward,DRIVES,"
+            f'vi,support_agent,LOW,,"{long_text}",false,,,BATCH-8K,1'
+        )
+        passage_report = validate_knowledge_passages(_csv(PASSAGE_HEADER, passage_row), batch_id="B-8K-PASS")
+        assert passage_report.quarantined == 1
+        assert passage_report.row_results[0].quarantine_reason == QuarantineReason.SCHEMA_VIOLATION
+
+    def test_sample_files_cover_products_categories_and_supersession(self) -> None:
+        """CRM-98: Sample CSVs cover MOTORS/DRIVES, 3 categories, supersession, and >8000-char quarantine."""
+        cases_text = (SAMPLE_DIR / "cases_and_events.csv").read_text(encoding="utf-8")
+        links_text = (SAMPLE_DIR / "customer_product_links.csv").read_text(encoding="utf-8")
+        passages_text = (SAMPLE_DIR / "curated_knowledge_passages.csv").read_text(encoding="utf-8")
+
+        for text in (cases_text, links_text, passages_text):
+            assert "MOTORS" in text and "DRIVES" in text
+        for cat in ("DOCUMENT_REQUEST", "SERVICE_PROGRESS", "TECHNICAL_ESCALATION"):
+            assert cat in cases_text
+
+        passages_report = validate_knowledge_passages(passages_text, batch_id="SAMPLE-COV")
+        assert any(
+            r.status == RowStatus.ACCEPTED and getattr(r.parsed, "effective_status", None) == "superseded"
+            for r in passages_report.row_results
+        )
+        assert any(
+            r.status == RowStatus.QUARANTINED and r.source_key == "PKG-KP-8001"
+            for r in passages_report.row_results
+        )

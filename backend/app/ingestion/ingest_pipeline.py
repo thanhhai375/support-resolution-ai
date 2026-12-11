@@ -18,11 +18,13 @@ Usage (from code):
 """
 from __future__ import annotations
 
+import csv
+import io
 import sys
 from pathlib import Path
 from typing import Optional, Tuple
 
-from app.ingestion.db_writer import WriteResult, write_batch_to_db
+from app.ingestion.db_writer import WriteResult, fetch_existing_versions, write_batch_to_db
 from app.ingestion.quarantine_store import QuarantineStore
 from app.ingestion.validator import (
     BatchReport,
@@ -42,6 +44,25 @@ _VALIDATORS = {
     "customer_product_links": validate_customer_product_links,
     "curated_knowledge_passages": validate_knowledge_passages,
 }
+
+_PK_FIELDS = {
+    "cases_and_events": "event_id",
+    "customer_product_links": "link_id",
+    "curated_knowledge_passages": "passage_key",
+}
+
+
+def _extract_primary_keys(csv_content: str, pk_field: str) -> list[str]:
+    """Extract non-empty primary keys from CSV content for DB version lookup."""
+    try:
+        reader = csv.DictReader(io.StringIO(csv_content))
+        return [
+            val.strip()
+            for row in reader
+            if isinstance(row.get(pk_field), str) and (val := row[pk_field].strip())
+        ]
+    except Exception:
+        return []
 
 
 def run_ingestion_batch(
@@ -82,13 +103,26 @@ def run_ingestion_batch(
     csv_content = csv_path.read_text(encoding="utf-8")
     effective_batch_id = batch_id or csv_path.stem
 
+    base_registry = registry or _GLOBAL_REGISTRY
+    effective_registry = VersionRegistry()
+    for k, v in base_registry._store.items():
+        effective_registry.register(k, v)
+
+    if write_to_db:
+        pk_field = _PK_FIELDS[source_name]
+        keys = _extract_primary_keys(csv_content, pk_field)
+        for k, v in fetch_existing_versions(source_name, keys).items():
+            effective_registry.register(k, v)
+
     validator_fn = _VALIDATORS[source_name]
     report: BatchReport = validator_fn(
         csv_content=csv_content,
-        registry=registry or _GLOBAL_REGISTRY,
+        registry=effective_registry,
         batch_id=effective_batch_id,
         import_type=import_type,
     )
+    for k, v in effective_registry._store.items():
+        base_registry.register(k, v)
 
     # --- CRM-42: DB write (ACCEPTED + QUARANTINED) ---
     write_result = WriteResult(batch_id=report.batch_id, source_file=report.source_file)
