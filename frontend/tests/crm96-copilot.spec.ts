@@ -146,18 +146,38 @@ test('HOLD from POST stays visible when approval is unavailable', async ({ page 
   await expectHoldActionsBlocked(page)
 })
 
-const snippetId = 'TEST-PROC-96'
+const snippetId = 'SN-PROC-INV-001'
 const stepsText = '  Bước 1: Kiểm tra tài liệu. Bước 2: Đối chiếu kết quả.\r\nBước 3: Ghi nhận kết quả.\r\n\r\n'
 const warningsText = 'CẢNH BÁO: Điều kiện an toàn.\r\n  Xác nhận trước khi tiếp tục.\r\nCẢNH BÁO: Dừng khi có sai lệch.  '
 const procedure = `[snippet_id:${snippetId}]\r\n${stepsText}${warningsText}`
+const proceduralMetadata = {
+  snippet_id: snippetId,
+  exact_model: 'SN-VFD-7500',
+  is_whitelisted: true,
+  signature_verified: true,
+  signature_hash: 'ab'.repeat(32),
+  verified_prerequisites: ['firmware >= v2.4.1', 'đã ngắt nguồn hoàn toàn'],
+  editable_boundaries: {
+    allow_edit_intro_outro: true,
+    allow_edit_procedure_body: false,
+    allow_edit_warnings: false,
+  },
+  locked_verbatim_text: `${stepsText}${warningsText}`.trim(),
+  verbatim_text_vi: stepsText,
+  warnings: ['CẢNH BÁO: Điều kiện an toàn.\r\n  Xác nhận trước khi tiếp tục.', 'CẢNH BÁO: Dừng khi có sai lệch.  '],
+}
 
-test('Whitelist locks the exact render and sends the original bytes on approval', async ({ page }) => {
+test('Whitelist keeps Backend metadata through generation, approval, reload and sync', async ({ page }) => {
   await session(page)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   let saved: { draft: string; approval_status: string } | undefined
-  await page.route(`${endpoint}/approval`, route => route.fulfill(saved ? { json: { ...pending, ...saved } } : missing))
+  let primaryMetadata: typeof proceduralMetadata | null = proceduralMetadata
+  await page.route(`${endpoint}/approval`, route => route.fulfill(saved ? { json: {
+    ...pending, ...saved, procedural_metadata: primaryMetadata, whitelist_verification: proceduralMetadata,
+  } } : missing))
   await page.route(`${endpoint}/generate`, route => {
     saved = { draft: procedure, approval_status: 'PENDING' }
-    return route.fulfill({ json: { intent: pending.intent, draft: procedure, status: 'COMPLETED', model_version: 'songnhat-copilot-v2.1-whitelist' } })
+    return route.fulfill({ json: { intent: pending.intent, draft: procedure, status: 'COMPLETED', procedural_metadata: proceduralMetadata } })
   })
   let payload: unknown
   await page.route(`${endpoint}/approve`, route => {
@@ -170,11 +190,32 @@ test('Whitelist locks the exact render and sends the original bytes on approval'
   await expect(panel(page).getByRole('heading', { name: whitelistHeading })).toBeVisible()
   await expect(panel(page).getByText('SongNhat · SUP-05 Whitelist', { exact: true })).toBeVisible()
   await expect(panel(page).getByText(verifiedLabel, { exact: true })).toHaveCSS('color', 'rgb(18, 98, 75)')
-  await expect(panel(page).getByText('Chỉ đọc', { exact: true })).toBeVisible()
-  const metadata = panel(page).locator('dl').filter({ hasText: 'snippet_id' })
-  await expect(metadata.getByText(snippetId, { exact: true })).toBeVisible()
+  await expect(panel(page).getByText('Được bảo vệ', { exact: true })).toBeVisible()
+  const metadata = panel(page).locator('dl[aria-label="Thông tin quy trình"]')
+  const copy = metadata.getByRole('button', { name: 'Sao chép mã SHA-256' })
+  const fullHash = metadata.getByRole('tooltip', { includeHidden: true })
+  const { signature_hash: hash } = proceduralMetadata
+  const prerequisites = panel(page).getByRole('region', { name: 'Điều kiện tiên quyết' })
+  const editScope = panel(page).getByRole('region', { name: 'Phạm vi chỉnh sửa' })
+  async function expectMetadata() {
+    await expect(panel(page).getByText(verifiedLabel, { exact: true })).toBeVisible()
+    await expect(metadata.getByText(snippetId, { exact: true })).toBeVisible()
+    await expect(metadata.getByText(proceduralMetadata.exact_model, { exact: true })).toBeVisible()
+    await expect(metadata.getByText(`${hash.slice(0, 10)}…${hash.slice(-8)}`, { exact: true })).toBeVisible()
+    await expect(fullHash).toHaveText(hash)
+    await expect(prerequisites.getByRole('listitem')).toHaveText(proceduralMetadata.verified_prerequisites)
+    await expect(editScope.locator('dd')).toHaveText(['Cho phép chỉnh sửa', 'Khóa chỉnh sửa', 'Khóa chỉnh sửa'])
+  }
+  await expectMetadata()
+  await expect(fullHash).toBeHidden()
+  await copy.focus()
+  await expect(fullHash).toBeVisible()
+  await copy.press('Escape')
+  await expect(fullHash).toBeHidden()
+  await copy.click()
+  await expect(metadata.getByText('Đã sao chép mã SHA-256.')).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(hash)
   await expect(panel(page).getByText(`[snippet_id:${snippetId}]`, { exact: true })).toHaveCount(0)
-  await expect(panel(page).getByRole('region', { name: 'Điều kiện tiên quyết' })).toContainText('Backend chưa cung cấp danh sách điều kiện tiên quyết đã xác minh.')
   const locked = panel(page).getByRole('region', { name: 'Các bước quy trình' }).getByRole('list')
   await expect(locked.getByRole('listitem')).toHaveCount(3)
   await expect.poll(() => locked.textContent()).toBe(stepsText)
@@ -186,13 +227,18 @@ test('Whitelist locks the exact render and sends the original bytes on approval'
   await panel(page).getByRole('button', { name: 'Phê duyệt', exact: true }).click()
   await expect(panel(page).getByRole('status')).toHaveText('Đã duyệt')
   expect(payload).toEqual({ draft: procedure })
-  await expect(panel(page).getByText(verifiedLabel, { exact: true })).toBeVisible()
+  await expectMetadata()
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  primaryMetadata = null
   await page.reload()
-  await expect(panel(page).getByText(unverifiedLabel, { exact: true })).toHaveCSS('color', 'rgb(118, 81, 0)')
-  await expect(panel(page).getByText(verifiedLabel, { exact: true })).toHaveCount(0)
-  await expect(panel(page).getByText('Thiếu xác nhận nguồn quy trình từ Backend. Phê duyệt bị khóa.')).toBeVisible()
+  await expectMetadata()
+  await copy.hover()
+  await expect(fullHash).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await panel(page).getByRole('button', { name: 'Đồng bộ vòng đời' }).click()
+  await expectMetadata()
+  await expect.poll(() => warningPanel.locator('pre').textContent()).toBe(warningsText)
   expect(await locked.evaluate(element => element instanceof HTMLElement && element.isContentEditable)).toBe(false)
 })
 
@@ -207,10 +253,35 @@ test('marker alone is unverified and untrusted model provenance cannot grant the
   await expect.poll(() => panel(page).getByRole('region', { name: 'Các bước quy trình' }).locator('pre').textContent()).toBe(freeForm)
   await expect(panel(page).getByRole('button', { name: 'Phê duyệt', exact: true })).toBeDisabled()
   await expect(panel(page).getByText(verifiedLabel, { exact: true })).toHaveCount(0)
+  model = 'songnhat-copilot-v2.1-whitelist'
+  await page.reload()
+  await expect(panel(page).getByText(unverifiedLabel, { exact: true })).toBeVisible()
+  await expect(panel(page).getByRole('button', { name: 'Phê duyệt', exact: true })).toBeDisabled()
   model = 'gemini-2.5-flash'
   await page.reload()
   await expect(panel(page).getByLabel('Nội dung phản hồi khách hàng')).toBeEditable()
   await expect(panel(page).getByText(verifiedLabel, { exact: true })).toHaveCount(0)
+})
+
+test('Whitelist rechecks Backend verification before sending approval', async ({ page }) => {
+  await session(page)
+  let signatureVerified = true
+  let approvals = 0
+  await page.route(`${endpoint}/approval`, route => route.fulfill({ json: {
+    ...pending, draft: procedure, model_version: 'songnhat-copilot-v2.1-whitelist',
+    procedural_metadata: { ...proceduralMetadata, signature_verified: signatureVerified },
+  } }))
+  await page.route(`${endpoint}/approve`, route => { approvals++; return route.abort() })
+  await page.goto('/tickets/TK-96')
+  await expect(panel(page).getByText(verifiedLabel, { exact: true })).toBeVisible()
+  signatureVerified = false
+  const approve = panel(page).getByRole('button', { name: 'Phê duyệt', exact: true })
+  await approve.click()
+  await expect(panel(page).getByRole('alert')).toContainText('Quy trình từ Backend đã thay đổi. Vui lòng đồng bộ trước khi gửi xét duyệt.')
+  expect(approvals).toBe(0)
+  await panel(page).getByRole('button', { name: 'Đồng bộ vòng đời' }).click()
+  await expect(panel(page).getByText(unverifiedLabel, { exact: true })).toBeVisible()
+  await expect(approve).toBeDisabled()
 })
 
 test('Whitelist integrity guard blocks changed content before any review request', async ({ page }) => {
