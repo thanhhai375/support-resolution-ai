@@ -26,3 +26,183 @@
 .copilot-reject-dialog form { display: grid; gap: 16px; }
 .copilot-reject-dialog textarea { width: 100%; min-height: 120px; border: 1px solid #cbd5e1; padding: 12px; border-radius: 8px; }
 .crm30-review button:disabled { opacity: .5; cursor: not-allowed; }
+
+.copilot-detail-card {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ui-ink);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.copilot-detail-card :is(h3, h4, p, pre, dl, dd) { margin: 0; }
+.copilot-detail-card :is(h3, h4) { font-weight: 700; line-height: 1.3; }
+.copilot-detail-card h3 { font-size: 18px; }
+.copilot-detail-card h4 { font-size: 16px; }
+.copilot-detail-header { display: flex; gap: 12px; align-items: center; min-width: 0; }
+.copilot-detail-header .copilot-detail-icon { flex: 0 0 38px; width: 38px; height: 38px; }
+.copilot-detail-subtitle { color: var(--ui-muted); font-size: 13px; }
+.copilot-detail-section { display: grid; gap: 8px; min-width: 0; }
+.copilot-detail-card > .copilot-detail-section {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.copilot-detail-muted { color: var(--ui-muted); }
+.copilot-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--ui-soft);
+}
+.copilot-detail-meta div { min-width: 0; }
+.copilot-detail-meta dt { color: var(--ui-muted); font-size: 12px; }
+.copilot-detail-meta dd { font-weight: 650; }
+.copilot-detail-meta code { font-size: 13px; }
+.copilot-detail-badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.copilot-detail-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--ui-soft);
+  color: var(--ui-ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+.copilot-detail-badge.is-verified { border-color: #c9e9dc; background: #e8f6ef; color: #12624b; }
+.copilot-detail-badge.is-unverified { border-color: #ead6a3; background: #fff5d9; color: #765100; }
+.copilot-verification-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid #ead6a3;
+  border-radius: 10px;
+  background: #fffbef;
+  color: #674f1f;
+}
+.copilot-verification-note svg { flex-shrink: 0; }
+.copilot-verification-note svg { margin-top: 2px; }
+.copilot-verbatim { min-width: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.copilot-detail-text {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--ui-soft);
+}
+.copilot-procedure-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.copilot-procedure-steps li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--ui-soft);
+}
+.copilot-step-label {
+  flex-shrink: 0;
+  max-width: 45%;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--ui-accent);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+.copilot-safety-panel {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid #f4d2d7;
+  border-radius: 10px;
+  background: #fff1f3;
+  color: #a9253a;
+}
+.copilot-safety-panel h4 { display: flex; align-items: flex-start; gap: 8px; }
+.copilot-safety-panel svg { flex-shrink: 0; }
+.copilot-hold-alert,
+.copilot-hold-card {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.copilot-hold-alert {
+  border-color: #f4d2d7;
+  border-inline-start: 3px solid #a9253a;
+  background: #fff1f3;
+}
+.copilot-hold-alert h3 { color: #a9253a; }
+.copilot-hold-alert .copilot-detail-meta { border-color: #f4d2d7; background: #fff; }
+.copilot-hold-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.copilot-hold-facts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.copilot-hold-facts li {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--ui-soft);
+}
+.copilot-hold-facts li,
+.copilot-hold-empty,
+.copilot-hold-lock { display: flex; align-items: flex-start; min-width: 0; gap: 8px; }
+.copilot-hold-facts svg,
+.copilot-hold-empty svg,
+.copilot-hold-lock svg { flex-shrink: 0; margin-top: 3px; }
+.copilot-hold-facts svg { color: var(--primary); }
+.copilot-hold-empty { color: var(--ui-muted); font-weight: 400; }
+.copilot-hold-lock {
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--ui-soft);
+  color: var(--ui-muted);
+}
+.copilot-manual-fallback { gap: 16px; }
+.copilot-manual-fallback h5 { margin: 0; font-size: 16px; font-weight: 700; line-height: 1.3; }
+.copilot-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.copilot-keywords li {
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--ui-soft);
+  font-size: 13px;
+}
+.copilot-detail-card.copilot-hold .copilot-kb-link {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  justify-content: stretch;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 14px;
+  line-height: 1.6;
+  text-align: start;
+  white-space: normal;
+  text-decoration: none;
+}

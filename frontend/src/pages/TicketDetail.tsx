@@ -98,6 +98,7 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
   role === 'MANAGER' || role === 'ADMIN'
   const ticket = tickets.find(item => item.id === ticketId)
   const [outcomeRefresh, setOutcomeRefresh] = useState(0)
+  const [suggestionBlocked, setSuggestionBlocked] = useState(true)
   const [reply, setReply] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deletingTicket, setDeletingTicket] = useState(false)
@@ -358,6 +359,7 @@ return <div className="enterprise-page enterprise-detail">
         key={ticket.id}
         ticket={ticket}
         refreshVersion={outcomeRefresh}
+        onSuggestionBlocked={setSuggestionBlocked}
         onApproved={async () => {
           if (!ticket.backendId || dataSource !== 'api') return
           syncTicketDetail(await getTicketDetail(ticket.backendId))
@@ -373,7 +375,11 @@ return <div className="enterprise-page enterprise-detail">
         </ol>
         <button
           className="primary-button"
-          onClick={() => setReply(`Chào bạn, mình đã tiếp nhận yêu cầu "${ticket.title}" và sẽ kiểm tra để hỗ trợ bạn. Bạn vui lòng cung cấp thêm thông tin về tình trạng đang gặp nhé.`)}
+          disabled={suggestionBlocked}
+          onClick={() => {
+            if (suggestionBlocked) return
+            setReply(`Chào bạn, mình đã tiếp nhận yêu cầu "${ticket.title}" và sẽ kiểm tra để hỗ trợ bạn. Bạn vui lòng cung cấp thêm thông tin về tình trạng đang gặp nhé.`)
+          }}
         >
           <Sparkles size={16} aria-hidden="true" /> Dùng gợi ý
         </button>

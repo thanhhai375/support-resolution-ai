@@ -24,6 +24,11 @@ export interface OutcomeUpdate {
   evidence_source?: string
   note?: string
 }
+interface ManualFallback {
+  search_keywords: string[]
+  response_template?: string
+}
+
 export interface CopilotDraft {
   outcome_status?: OutcomeStatus
   outcome_evidence?: OutcomeEvidence
@@ -35,9 +40,12 @@ export interface CopilotDraft {
   intent: string
   draft: string
   citations: KnowledgeExcerpt[]
-  approval_status: 'PENDING' | 'APPROVED' | 'REJECTED'
+  approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED'
   status?: 'COMPLETED' | 'HOLD'
   hold_reason?: string
+  hold_reason_code?: string
+  manual_fallback?: ManualFallback
+  model_version?: string
   missing_facts?: string[]
   next_step?: string
   is_hazard_escalated?: boolean
@@ -50,6 +58,35 @@ const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
 function optionalText(value: unknown) {
   return typeof value === 'string' ? value.trim() || undefined : undefined
+}
+
+function verbatimText(value: unknown) {
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+function textList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === 'string' && Boolean(entry.trim()))
+    : []
+}
+
+function parseManualFallback(value: unknown): ManualFallback | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const item = value as Record<string, unknown>
+  const search_keywords = textList(item.search_keywords)
+  const response_template = verbatimText(item.response_template)
+  if (!search_keywords.length && !response_template) return undefined
+  return { search_keywords, response_template }
+}
+
+export function getWhitelistDraft(data: CopilotDraft) {
+  if (data.status === 'HOLD') return undefined
+  // CRM-94 renders this header before the verbatim content and mandatory warnings.
+  const snippetId = /^\[snippet_id:([^\s\[\]]+)\]\r?\n/.exec(data.draft)?.[1]
+  // The engine marks the whitelist path with this suffix. A header alone only triggers a lock.
+  const fromWhitelist = data.model_version?.endsWith('-whitelist') === true
+  if (!fromWhitelist && (!snippetId || data.model_version)) return undefined
+  return { snippetId, verified: fromWhitelist && Boolean(snippetId) }
 }
 
 function parseOutcome(value: unknown): OutcomeStatus | undefined {
@@ -79,10 +116,11 @@ export class CopilotApiError extends Error {
   }
 }
 
-function parsePackage(value: unknown): CopilotDraft {
+function parsePackage(value: unknown, fromApproval = true): CopilotDraft {
   if (!value || typeof value !== 'object') throw new Error('Support Package không hợp lệ.')
   const item = value as Record<string, unknown>
-  if (typeof item.intent !== 'string' || typeof item.draft !== 'string') throw new Error('Thiếu intent hoặc draft trong Support Package.')
+  const status = item.status === 'HOLD' ? 'HOLD' : 'COMPLETED'
+  if (typeof item.intent !== 'string' || (status !== 'HOLD' && typeof item.draft !== 'string')) throw new Error('Thiếu intent hoặc draft trong Support Package.')
   const citations = Array.isArray(item.citations) ? item.citations.map((raw, index): KnowledgeExcerpt => {
     const c = raw as Record<string, unknown>
     if (!c || typeof c.document_title !== 'string' || typeof c.content_snippet !== 'string' || typeof c.page_number !== 'number') throw new Error('Trích dẫn từ Backend không hợp lệ.')
@@ -103,11 +141,12 @@ function parsePackage(value: unknown): CopilotDraft {
       supersessionRef: optionalText(c.supersession_ref),
     }
   }) : []
-  const decision = optionalText(item.approval_status)?.toUpperCase()
-  if (decision !== 'PENDING' && decision !== 'APPROVED' && decision !== 'REJECTED') {
+  const approvalStatus = optionalText(item.approval_status)?.toUpperCase()
+  const decision = approvalStatus === 'PENDING' || approvalStatus === 'APPROVED' || approvalStatus === 'REJECTED' ? approvalStatus : undefined
+  if (fromApproval && status !== 'HOLD' && !decision) {
     throw new Error('Trạng thái phê duyệt từ Backend không hợp lệ.')
   }
-  return { intent: item.intent, draft: item.draft, citations,
+  return { intent: item.intent, draft: typeof item.draft === 'string' ? item.draft : '', citations,
     approval_status: decision,
     outcome_status: parseOutcome(item.outcome_status),
     outcome_evidence: parseEvidence(item.outcome_evidence),
@@ -116,12 +155,43 @@ function parsePackage(value: unknown): CopilotDraft {
     is_approval_expired: typeof item.is_approval_expired === 'boolean' ? item.is_approval_expired : undefined,
     is_approval_valid: typeof item.is_approval_valid === 'boolean' ? item.is_approval_valid : undefined,
     can_export: typeof item.can_export === 'boolean' ? item.can_export : undefined,
-    status: item.status === 'HOLD' ? 'HOLD' : 'COMPLETED',
-    hold_reason: optionalText(item.hold_reason),
+    status,
+    hold_reason: verbatimText(item.hold_reason),
+    hold_reason_code: optionalText(item.hold_reason_code),
+    manual_fallback: status === 'HOLD' ? parseManualFallback(item.manual_fallback) : undefined,
+    model_version: optionalText(item.model_version),
     rejection_reason: optionalText(item.rejection_reason) ?? null,
-    missing_facts: Array.isArray(item.missing_facts) ? item.missing_facts.filter((v): v is string => typeof v === 'string') : [],
-    next_step: typeof item.next_step === 'string' ? item.next_step : undefined,
+    missing_facts: textList(item.missing_facts),
+    next_step: verbatimText(item.next_step),
     is_hazard_escalated: item.is_hazard_escalated === true }
+}
+
+function mergePackageMetadata(saved: CopilotDraft, previous: CopilotDraft): CopilotDraft {
+  const matchingDraft = saved.intent === previous.intent && saved.draft === previous.draft
+  const sameHold = saved.status === 'HOLD' && previous.status === 'HOLD' &&
+    saved.intent === previous.intent && (!saved.draft || !previous.draft || matchingDraft) &&
+    (!saved.hold_reason || !previous.hold_reason || saved.hold_reason === previous.hold_reason) &&
+    (!saved.hold_reason_code || !previous.hold_reason_code || saved.hold_reason_code === previous.hold_reason_code)
+  if (sameHold) {
+    const keywords = saved.manual_fallback?.search_keywords
+    const fallback = previous.manual_fallback
+    return {
+      ...saved,
+      hold_reason: saved.hold_reason ?? previous.hold_reason,
+      hold_reason_code: saved.hold_reason_code ?? previous.hold_reason_code,
+      manual_fallback: fallback ? {
+        search_keywords: keywords?.length ? keywords : fallback.search_keywords,
+        response_template: saved.manual_fallback?.response_template ?? fallback.response_template,
+      } : saved.manual_fallback,
+      model_version: saved.model_version ?? previous.model_version,
+      missing_facts: saved.missing_facts?.length ? saved.missing_facts : previous.missing_facts,
+      next_step: saved.next_step ?? previous.next_step,
+    }
+  }
+  if (saved.status === 'COMPLETED' && previous.status === 'COMPLETED' && matchingDraft) {
+    return { ...saved, model_version: saved.model_version ?? previous.model_version }
+  }
+  return saved
 }
 const pending = new Map<string, Promise<CopilotDraft>>()
 async function request(path: string, token: string | null, init?: RequestInit) {
@@ -194,20 +264,28 @@ export async function getCopilot(ticket: Ticket, token: string | null, generate 
       throw new Error('Ticket đã xử lý, không thể tạo bản nháp.')
     }
     const response = await request(`${path}/generate`, token, { method: 'POST', body })
-    const generated = await response.json()
+    const generated = parsePackage(await response.json(), false)
     copilotPackageChanges.dispatchEvent(new Event('change'))
     // POST returns SupportPackageOut, not the persisted approval state.
-    const approval = await loadApproval()
+    const approval = await loadApproval().catch((cause: unknown) => {
+      if (generated.status === 'HOLD') return null
+      throw cause
+    })
+    if (generated.status === 'HOLD' && approval?.status !== 'HOLD') return generated
     if (!approval) throw new Error('Backend chưa trả về trạng thái phê duyệt sau khi tạo bản nháp.')
-    return { ...approval, is_hazard_escalated: approval.is_hazard_escalated || generated?.is_hazard_escalated === true }
+    return { ...mergePackageMetadata(approval, generated), is_hazard_escalated: approval.is_hazard_escalated || generated.is_hazard_escalated }
   })().finally(() => pending.delete(key))
   pending.set(key, task)
   return task
 }
 export async function reviewCopilot(ticket: Ticket, token: string | null, current: CopilotDraft, action: 'approve' | 'reject', draft: string, reason: string, serverDeniedApproval = false): Promise<CopilotDraft> {
-  if ((current.approval_status !== 'PENDING' && !(action === 'approve' && current.approval_status === 'APPROVED' && (approvalBlockReason(current) || serverDeniedApproval))) || current.status === 'HOLD' || !draft.trim()) {
+  if (current.status === 'HOLD') throw new Error('Gói Copilot đang tạm giữ xử lý.')
+  if ((current.approval_status !== 'PENDING' && !(action === 'approve' && current.approval_status === 'APPROVED' && (approvalBlockReason(current) || serverDeniedApproval))) || !draft.trim()) {
     throw new Error('Chỉ được xử lý bản nháp đang chờ duyệt và có nội dung.')
   }
+  const whitelist = getWhitelistDraft(current)
+  if (whitelist && draft !== current.draft) throw new Error('Nội dung quy trình và cảnh báo bắt buộc phải giữ nguyên từng ký tự.')
+  if (whitelist && !whitelist.verified && action === 'approve') throw new Error('Thiếu xác nhận nguồn quy trình Whitelist từ Backend.')
   if (action === 'reject' && !reason.trim()) throw new Error('Vui lòng nhập lý do từ chối.')
   if (isCopilotDemo(token)) {
     const updated: CopilotDraft = { ...current, draft, approval_status: action === 'approve' ? 'APPROVED' : 'REJECTED', rejection_reason: action === 'reject' ? reason : null }
@@ -215,6 +293,13 @@ export async function reviewCopilot(ticket: Ticket, token: string | null, curren
     return structuredClone(updated)
   }
   if (!token || !ticket.backendId) throw new Error('Thiếu phiên đăng nhập hoặc UUID ticket.')
+  if (whitelist) {
+    const saved = await getCopilot(ticket, token)
+    if (!saved || saved.status === 'HOLD' || saved.draft !== current.draft || saved.intent !== current.intent ||
+      (saved.model_version && saved.model_version !== current.model_version)) {
+      throw new Error('Quy trình từ Backend đã thay đổi. Vui lòng đồng bộ trước khi gửi xét duyệt.')
+    }
+  }
   if (action === 'reject') {
     const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/reject`, token, {
       method: 'PATCH', body: JSON.stringify({ rejection_reason: reason.trim(), draft }),
@@ -226,7 +311,7 @@ export async function reviewCopilot(ticket: Ticket, token: string | null, curren
     copilotPackageChanges.dispatchEvent(new Event('change'))
     const saved = await getCopilot(ticket, token)
     if (!saved || saved.approval_status !== 'REJECTED') throw new Error('Không thể đồng bộ bản từ chối từ Backend.')
-    return saved
+    return mergePackageMetadata(saved, current)
   }
   const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/approve`, token, { method: 'PATCH', body: JSON.stringify({ draft }) })
   const result = await response.json()
@@ -234,9 +319,10 @@ export async function reviewCopilot(ticket: Ticket, token: string | null, curren
   copilotPackageChanges.dispatchEvent(new Event('change'))
   const saved = await getCopilot(ticket, token)
   if (!saved || saved.approval_status !== 'APPROVED') throw new Error('Không thể đồng bộ bản duyệt từ Backend.')
-  return saved
+  return mergePackageMetadata(saved, current)
 }
 export async function exportCopilotPdf(ticket: Ticket, token: string | null, data: CopilotDraft): Promise<void> {
+  if (data?.status === 'HOLD') throw new Error('Gói Copilot đang tạm giữ xử lý.')
   if (!data || data.approval_status !== 'APPROVED' || !data.draft.trim()) {
     throw new Error('Chỉ được xuất bản nháp đã duyệt.')
   }
@@ -262,7 +348,7 @@ export async function exportCopilotPdf(ticket: Ticket, token: string | null, dat
 
 // Existing development-only preview, never used by the real export API flow.
 export function printDemoCopilotPdf(ticket: Ticket, token: string | null, data: CopilotDraft): void {
-  if (!isCopilotDemo(token) || data.approval_status !== 'APPROVED' || !data.draft.trim()) {
+  if (!isCopilotDemo(token) || data.status === 'HOLD' || data.approval_status !== 'APPROVED' || !data.draft.trim()) {
     throw new Error('Không thể in bản nháp demo.')
   }
   const id = ticket.id

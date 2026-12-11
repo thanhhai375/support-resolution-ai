@@ -634,12 +634,29 @@
   border-right: 1px solid #27314a;
 }
 .crm-shell .sidebar-heading {
+  align-items: center;
   gap: 8px;
-  margin: 0 0 26px;
+  margin: 0 0 22px;
+  padding: 4px 0 12px;
+  border-bottom: 1px solid rgb(189 202 229 / 20%);
 }
-.workspace-brand { gap: 11px; min-width: 0; padding: 0 4px; }
-.workspace-brand .workspace-wordmark { font-size: 17px; line-height: 1.2; letter-spacing: -.025em; }
-.workspace-brand small { margin-top: 4px; color: #bdc7dd; font-size: 10px; font-weight: 500; white-space: nowrap; }
+.crm-shell .workspace-brand {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+  min-width: 0;
+  padding: 0;
+}
+.crm-shell .workspace-logo {
+  display: block;
+  flex: 0 0 auto;
+  object-fit: contain;
+}
+.workspace-brand .workspace-logo { height: auto; flex-shrink: 0; }
+.workspace-brand .workspace-wordmark { font-size: 17px; font-weight: 700; line-height: 1.2; letter-spacing: .025em; white-space: nowrap; }
+.workspace-brand small { margin-top: 4px; color: #bdc7dd; font-size: 11px; font-weight: 500; line-height: 1.4; letter-spacing: normal; white-space: nowrap; }
 .crm-shell .navigation { gap: 23px; }
 .nav-section { display: grid; gap: 3px; }
 .crm-shell .nav-caption {
@@ -994,7 +1011,7 @@
     gap: 7px 8px;
     padding: 9px 12px;
   }
-  .crm-shell .topbar > .brand { --mark-size: 34px; color: var(--ui-ink); }
+  .crm-shell .topbar > .brand { color: var(--ui-ink); }
   .crm-shell .sidebar { width: min(284px, calc(100vw - 35px)); }
   .crm-shell .top-actions { grid-column: 4; grid-row: 1; gap: 6px; }
   .crm-shell .top-search-wrap { display: block; grid-column: 1 / -1; grid-row: 2; width: 100%; max-width: none; min-width: 0; margin: 0; }

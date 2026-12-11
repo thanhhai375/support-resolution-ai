@@ -7,7 +7,7 @@ import { useTickets } from '../context/TicketsProvider'
 import WorkspaceDialog from '../components/WorkspaceDialog'
 import MotionPresence from '../components/MotionPresence'
 import { animateEntrance } from '../components/motionEntrance'
-import songNhatLogo from '../assets/songnhat-logo.png'
+import songNhatLogo from '../assets/songnhat/songnhat-logo.png'
 
 
 const roleLabels = {
@@ -203,7 +203,10 @@ export default function MainLayout() {
     <a className="skip-link" href="#main-content">Bỏ qua điều hướng</a>
     <header className="topbar">
       <button ref={menuButtonRef} className="mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label="Mở menu điều hướng" aria-controls="main-sidebar" aria-expanded={menuOpen}><Menu size={21} aria-hidden="true" /></button>
-      <Link className="brand" to="/dashboard" aria-label="SongNhat · Tổng quan"><span className="songnhat-mark"><img src={songNhatLogo} alt="" width={28} height={24} /></span> SongNhat</Link>
+      <Link className="brand" to="/dashboard" aria-label="SongNhat · Tổng quan">
+        <img className="workspace-logo" src={songNhatLogo} alt="" width={34} height={34} />
+        SongNhat
+      </Link>
       <div className="workspace-location"><span>Không gian làm việc</span><ChevronRight size={14} aria-hidden="true" /><strong>{workspaceLocation}</strong></div>
       <div ref={searchWrap} className="top-search-wrap" onKeyDown={event => { if (event.key === 'Escape' && search) closeSearch() }}>
         <div className="top-search"><Search size={17} aria-hidden="true" /><input ref={searchInput} value={search} onChange={event => setSearch(event.target.value)} placeholder="Tìm mã ticket, tiêu đề, khách hàng…" aria-label="Tìm kiếm ticket toàn hệ thống" />{search && <button className="search-clear" onClick={closeSearch} aria-label="Xóa tìm kiếm"><X size={16} /></button>}</div>
@@ -222,7 +225,13 @@ export default function MainLayout() {
     </header>
     {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
     <aside ref={sidebarRef} id="main-sidebar" className="sidebar" aria-label="Workspace" role={menuOpen ? 'dialog' : undefined} aria-modal={menuOpen ? true : undefined}>
-      <div className="sidebar-heading"><Link className="workspace-brand" to="/dashboard"><span className="songnhat-mark"><img src={songNhatLogo} alt="" width={28} height={24} /></span><span className="workspace-wordmark">SongNhat<small>Support Resolution AI</small></span></Link><button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Đóng menu"><X size={20} aria-hidden="true" /></button></div>
+      <div className="sidebar-heading">
+        <Link className="workspace-brand" to="/dashboard">
+          <img className="workspace-logo" src={songNhatLogo} alt="" width={50} height={44} />
+          <span className="workspace-wordmark">SONG NHẬT<small>Support Resolution AI</small></span>
+        </Link>
+        <button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Đóng menu"><X size={20} aria-hidden="true" /></button>
+      </div>
       <nav className="navigation" aria-label="Điều hướng chính">
         {navigationSections.map(({ label, items }) => {
           const visibleItems = items.filter(item => role !== null && item.roles.includes(role))

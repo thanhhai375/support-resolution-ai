@@ -48,7 +48,7 @@ test('KnowledgeBase renders citation metadata from the API without demo data', a
   const params = new URL(request.url()).searchParams
   expect(Object.fromEntries(params)).toEqual({ page: '0', size: '12', q: 'DOC-76', product: 'Motors' })
   expect(request.headers().authorization).toMatch(/^Bearer /)
-  await expect(page.getByRole('article')).toHaveCount(1)
+  await expect(page.getByRole('article').filter({ hasText: 'Đoạn trích từ kho tri thức.' })).toHaveCount(1)
   await expect(page.getByText(/Bộ dữ liệu minh họa/)).toHaveCount(0)
   await page.getByRole('button', { name: 'Xem nguồn DOC-76' }).click()
   const dialog = page.getByRole('dialog')
@@ -123,8 +123,9 @@ test('a saved HOLD package is read only and does not trigger generation or revie
     json: { intent: 'DOCUMENT_REQUEST', approval_status: 'PENDING', draft: 'Đang tạm giữ.', status: 'HOLD', hold_reason: 'Vượt giới hạn token' },
   }))
   await page.goto('/tickets/TK-62')
-  await expect(page.getByText('Tạm giữ xử lý', { exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'TẠM GIỮ XỬ LÝ — HOLD' })).toBeVisible()
   await expect(page.getByRole('alert')).toContainText('Vượt giới hạn token')
+  await expect(page.getByLabel('Nội dung phản hồi khách hàng')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Phê duyệt', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Từ chối', exact: true })).toHaveCount(0)
   expect(generationRequests).toBe(0)
