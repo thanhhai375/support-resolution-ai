@@ -1,0 +1,9 @@
+   ticket_number    |                                              subject                                               | approval_status
+--------------------+----------------------------------------------------------------------------------------------------+-----------------
+ TK-7EF10AE0        | Kiß╗âm tra API tß║ío ticket mß╗¢i                                                                        | Pending
+ TK-TEST-010        | Ticket thß╗¡ nghiß╗çm sß╗æ 10                                                                            | Pending
+ TK-TEST-006        | Ticket thß╗¡ nghiß╗çm sß╗æ 6                                                                             | Pending
+ TK-20261211-21CD31 | H╞░ß╗¢ng dß║½n quy tr├¼nh reset biß║┐n tß║ºn c├┤ng nghiß╗çp SN-VFD-7500 firmware v2.4.1 ─æ├ú ngß║»t nguß╗ôn ho├án to├án | Pending
+ TK-20261211-A1C2F3 | QA DEMO-01 ΓÇö Tra cß╗⌐u lß╗ùi 2310 Overcurrent biß║┐n tß║ºn ABB ACS580                                      | APPROVED
+ TK-20261211-8E2579 | QA DEMO-04 ΓÇö Y├¬u cß║ºu s╞í ─æß╗ô ─æß║Ñu nß╗æi ABB ACS580                                                      | Pending
+(6 rows)
