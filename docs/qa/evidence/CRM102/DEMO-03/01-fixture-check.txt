@@ -1,0 +1,12 @@
+                   document_name                   |  document_code  | page_number | is_approved |                    metadata
+---------------------------------------------------+-----------------+-------------+-------------+------------------------------------------------
+ ABB ACS580 General Purpose Drives Firmware Manual | 3AXD50000016097 |         312 | t           | {"version": "FW v2.14", "language": "EN"}
+ ABB ACS580 Hardware & Safety Installation Manual  | 3AXD50000018826 |          19 | t           | {"version": "Rev. K (2025)", "language": "EN"}
+ ABB M2BAX Low Voltage Cast Iron Motors Manual     | 3GZF500730-87   |          28 | t           | {"version": "Rev. G (2025)", "language": "EN"}
+ ABB M2BAX Bearing Lubrication & Maintenance Guide | 3GZF500730-92   |          41 | t           | {"version": "Rev. E (2024)", "language": "EN"}
+ Internal Draft Field Notes ΓÇö ACS580 Beta Firmware | DRAFT-ACS-001   |           3 | f           | {"version": "v0.1-draft"}
+(5 rows)
+
+ id | document_name | document_code | is_approved | metadata
+----+---------------+---------------+-------------+----------
+(0 rows)
