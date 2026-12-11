@@ -106,7 +106,7 @@ NEG_FILLER = r"(?:thấy|có|bị|phát\s*hiện|ghi\s*nhận|hề|ai|any|dấu\
 NEG_INTERVENING = r"(?:(?!\b(?:nhưng|song|tuy\s*nhiên|mà|but|yet|however)\b)[^\w\s]*\s*\w+){0,3}?"
 
 NEGATION_HAZARD_PATTERN: Pattern[str] = re.compile(
-    rf"\b{NEG_PREFIX}\s+{NEG_FILLER}\s*{NEG_INTERVENING}\s*(?:{HAZARD_COMBINED})(?:[\s,]*(?:hoặc|hay|or|nor)\s+(?:{HAZARD_COMBINED}))*\b",
+    rf"\b{NEG_PREFIX}\s+{NEG_FILLER}\s*{NEG_INTERVENING}\s*(?:{HAZARD_COMBINED})(?:(?:\s*[/,]\s*|\s*(?:hoặc|hay|và|or|nor)\s+)(?:{HAZARD_COMBINED}))*\b",
     re.IGNORECASE | re.UNICODE,
 )
 
