@@ -1035,6 +1035,36 @@ def _build_customer_pdf(ticket: Any, package: Any, engineer_name: str) -> bytes:
 
     story.append(Paragraph("Trích dẫn chứng cứ công khai", styles["SNHeading"]))
     citations = package.citations if isinstance(package.citations, list) else []
+    ticket_query = " ".join(
+        part.strip()
+        for part in (getattr(ticket, "subject", None) or "", getattr(ticket, "description", None) or "")
+        if isinstance(part, str) and part.strip()
+    )
+    if citations and ticket_query:
+        from app.schemas.copilot import CitationItem
+        from app.services.retriever import extract_fault_and_topic_signals, filter_relevant_citations
+
+        signals = extract_fault_and_topic_signals(ticket_query)
+        if signals["fault_codes"] or signals["fault_symptoms"]:
+            kept_citations = []
+            for raw_cit in citations:
+                if isinstance(raw_cit, CitationItem):
+                    cit_obj = raw_cit
+                elif isinstance(raw_cit, dict):
+                    cit_obj = CitationItem(
+                        document_title=str(raw_cit.get("document_title") or raw_cit.get("document_name") or raw_cit.get("document") or ""),
+                        page_number=int(raw_cit.get("page_number") or raw_cit.get("page") or 1),
+                        content_snippet=str(raw_cit.get("content_snippet") or raw_cit.get("passage_content") or raw_cit.get("evidence") or ""),
+                        section=raw_cit.get("section") or raw_cit.get("section_name") or raw_cit.get("section_number"),
+                        document_code=raw_cit.get("document_code"),
+                        passage_id=raw_cit.get("passage_id") or raw_cit.get("id"),
+                    )
+                else:
+                    kept_citations.append(raw_cit)
+                    continue
+                if filter_relevant_citations(ticket_query, [cit_obj]):
+                    kept_citations.append(raw_cit)
+            citations = kept_citations
     safe_citations = [_citation_public_fields(item) for item in citations]
     safe_citations = [item for item in safe_citations if item]
     if safe_citations:
