@@ -22,18 +22,25 @@
 ## 3. Trích xuất Exit Export OPS 08
 
 1. Dùng ADMIN có thời hạn, xác thực MFA nếu nền tảng hỗ trợ; không dùng tài khoản cá nhân không kiểm soát.
-2. Gọi `GET /api/v1/admin/exit-export?format=zip` và lưu nguyên file ZIP. Có thể gọi `format=json` để kiểm tra/đối chiếu.
+2. Gọi `GET /api/v1/admin/exit-export?format=zip` bằng tài khoản ADMIN được phê duyệt và lưu nguyên file ZIP. Endpoint mặc định cũng trả ZIP nếu không truyền `format`. Có thể gọi `GET /api/v1/admin/exit-export?format=json` để kiểm tra/đối chiếu.
 3. Ghi HTTP status, UTC timestamp, environment/release, người thực hiện, tên file, kích thước và SHA-256. Bảo vệ file theo phân loại dữ liệu; không commit vào Git.
 4. Chạy verifier độc lập và nạp vào SQLite trung lập theo [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md):
 
-```bash
-python scripts/verify_exit_export.py ./songnhat-exit-export.zip \
-  --sqlite ./evidence/exit-export-neutral.sqlite3 \
-  --report ./evidence/ops08-verification.json
+```powershell
+python .\scripts\verify_exit_export.py `
+    .\songnhat-exit-export.zip `
+    --sqlite .\evidence\exit-export-neutral.sqlite3 `
+    --report .\evidence\ops08-verification.json
 ```
 
-5. Chỉ ký nhận OPS 08 khi đủ năm dataset (`cases`, `knowledge_references`, `mappings`, `versions`, `audit_logs`), manifest/count đúng, liên kết ticket/citation hợp lệ, database trung lập mở được và report PASS.
-
+5. Chỉ ký nhận kết quả kiểm chứng OPS 08 khi:
+   - Có đủ năm file dataset: `cases.json`, `knowledge_references.json`, `mappings.json`, `versions.json`, `audit_logs.json`.
+   - Manifest và số lượng bản ghi được đối chiếu với source inventory tại cùng thời điểm; mọi dataset rỗng hoặc chênh lệch phải được giải thích và ghi nhận.
+   - Các quan hệ ID được verifier kiểm tra và báo cáo rõ kết quả.
+   - SQLite trung lập mở được, `PRAGMA integrity_check` trả về `ok`, `PRAGMA foreign_key_check` không có lỗi.
+   - Mọi dataset rỗng đều được đối chiếu với dữ liệu nguồn và ghi nhận là empty dataset nếu nguồn thực sự không có bản ghi tương ứng.
+   - Mọi limitation, orphan hoặc ngoại lệ đều được ghi rõ và có người chịu trách nhiệm đánh giá.
+   - Không coi verifier PASS là bằng chứng rằng dữ liệu nghiệp vụ đã đầy đủ nếu source database không có dữ liệu để kiểm chứng.
 ### Phạm vi cần bổ sung ngoài năm dataset OPS 08
 
 OPS 08 hiện không xuất các bảng `users`, `revoked_tokens`, `products`, `categories`, `ticket_notes`, `deletion_ledgers`, các file đính kèm, hay dữ liệu volume Operaton H2. Do đó “Exit Export OPS 08 thành công” **không đồng nghĩa** “đã bàn giao toàn bộ hệ thống”. Exit Manager phải phân loại từng mục sau và có quyết định rõ ràng (export riêng, tái tạo, chuyển giao có kiểm soát, hoặc không bàn giao kèm lý do):
@@ -59,7 +66,7 @@ Nếu yêu cầu hợp đồng định nghĩa các mục trên là dữ liệu p
 - Đối với bảng ngoài gói, kiểm tra riêng FK: `product_id`, `category_id`, ticket notes, deletion ledger, file metadata. Lập danh sách orphan/exception và người phê duyệt.
 - Tính SHA-256 cho từng artifact; lưu manifest bàn giao có filename, size, hash, timestamp UTC, data owner và classification.
 - Mở gói trên máy sạch/độc lập; nạp JSON vào SQLite trung lập. Không dùng Backend API/model làm công cụ duy nhất xác nhận export của chính Backend.
-- Thử restore backup OPS 04 lên môi trường cô lập theo [`disaster-recovery-drill.md`](./disaster-recovery-drill.md); xác nhận DB query được, app smoke test đạt và Deletion Ledger replay không làm sống lại dữ liệu đã rút/xóa.
+- Thực hiện restore rehearsal backup OPS 04 trên môi trường cô lập, không sử dụng database Production đang hoạt động. Kiểm tra DB query, schema, số lượng bản ghi, foreign key, ứng dụng smoke test và Deletion Ledger replay. Ghi nhận thời gian thực hiện, kết quả và ngoại lệ. Tham khảo [`disaster-recovery-drill.md`](./disaster-recovery-drill.md).
 - Bên nhận xác nhận khả năng đọc, schema/format, checksum và danh sách ngoại lệ trước khi cutover.
 
 ## 5. Chuyển giao an toàn
@@ -97,6 +104,8 @@ Chỉ thực hiện sau khi Data Owner/Legal/Security xác nhận đã nhận đ
 | Secrets/access revocation | Rotation/revocation records, negative access test | OPEN |
 | Provider deletion | Certificate of deletion/destruction, backup expiry statement | OPEN |
 | Final handover | Runbook, architecture/config (sanitized), known issues, acceptance signatures | OPEN |
+
+> **Lưu ý:** Bảng trên là mẫu Exit Acceptance cho một lần bàn giao cụ thể. `OPEN` là trạng thái chưa có bằng chứng hoặc chưa được người có thẩm quyền xác nhận; không thay thế kết quả kiểm chứng kỹ thuật đã ghi trong CRM-99 verification report.
 
 **Exit chỉ được đóng** khi mọi hạng mục bắt buộc đã PASS hoặc có ngoại lệ được Data Owner/Legal/Security phê duyệt bằng văn bản. Ghi rõ các dữ liệu còn lưu theo retention, ngày xóa dự kiến, owner và cơ chế kiểm soát. Không tuyên bố nhà cung cấp đã xóa dữ liệu nếu chưa có bằng chứng xác nhận.
 

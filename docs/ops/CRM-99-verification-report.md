@@ -1,93 +1,167 @@
 # CRM-99 – OPS-08 Exit Export & Disaster Recovery Verification
 
-**Verification date:** 2026-12-07
+**Verification date:** 2026-12-12
 **Project:** Support Resolution Copilot
-**Scope:** OPS-08 Exit Export and PostgreSQL Backup/Restore verification
+**Scope:** OPS-08 Exit Export, PostgreSQL Backup/Restore, Audit Log Recovery and DEL-04 Operational Runbooks
+**Environment:** Docker Compose development/verification environment
+**Status:** Technical verification completed for backup/restore, audit recovery and post-recovery OPS-08 export; DEL-04 final review remains pending.
 
+---
 
 ## 1. Executive Summary
 
-The OPS-08 Exit Export and PostgreSQL backup/restore verification
-were successfully executed in the current development environment.
+CRM-99 verifies the OPS-08 Exit Export workflow, PostgreSQL backup and restore procedures, audit log recovery, and operational documentation required by DEL-04.
 
-The PostgreSQL backup was restored into an isolated database named
-`songnhat_restore_verify`, without overwriting the original
-`songnhat_copilot` database.
+The PostgreSQL backup and isolated restore verification completed successfully on 2026-12-12.
 
-All 14 public tables were restored. Row counts matched between
-the original and restored databases.
+A post-audit-recovery PostgreSQL backup was created and validated. It was restored into an isolated verification database:
 
-**Overall technical verification result: PASS, with documented limitations.**
+`songnhat_crm99_dr_verify_20261212`
 
-This result does not establish full production readiness or prove
-recovery of a populated business dataset.
+The restore completed without errors. All 15 public tables were restored, all five foreign keys were validated, and row counts matched between the source database snapshot and the isolated restore database.
+
+The audit log recovery procedure also completed successfully. Five historical audit log records were recovered and verified in the current database.
+
+A fresh OPS-08 Exit Export was generated after recovery and independently verified using the neutral verifier. The verifier returned `PASS` with exit code `0`. The resulting SQLite database passed `PRAGMA integrity_check` and had no violations reported by `PRAGMA foreign_key_check`.
+
+The fresh export contains seven audit log records: the five previously recovered historical records and two additional login audit records generated during subsequent verification activity.
+
+**Current assessment:**
+
+- PostgreSQL backup archive: PASS
+- PostgreSQL isolated restore: PASS
+- Restore schema and row-count consistency: PASS
+- Historical audit log recovery: PASS
+- Fresh post-recovery OPS-08 export: PASS – technical verification
+- Neutral SQLite integrity and foreign-key checks: PASS
+- DEL-04 operational documentation: Documented – final review required
+- Production readiness: NOT VERIFIED
+- Full business-data recovery and handover completeness: NOT VERIFIED
+- Timed RTO/RPO exercise: NOT VERIFIED
+
+The OPS-08 technical verification PASS does not establish that all expected business data has been exported. Three business datasets are currently empty.
+
+---
 
 ## 2. Environment
 
-- PostgreSQL server: 17.6
-- pg_dump: 17.6
-- pg_restore: 17.6
+- Project: Support Resolution Copilot
+- PostgreSQL server version: 17.6
+- PostgreSQL driver: psycopg2-binary 2.9.13
 - Original database: `songnhat_copilot`
-- Verification database: `songnhat_restore_verify`
+- Isolated restore database: `songnhat_crm99_dr_verify_20261212`
 - Backup format: PostgreSQL custom archive
-- Backup compression: gzip
-- Backup file:
-  `backups/songnhat_copilot_20261207_113045.dump`
+- Deployment method: Docker Compose
+- Backend: FastAPI
+- Workflow engine: Operaton
+- Frontend: React/Nginx
 
-## 3. Backup Verification
+The verification was performed in the current Docker Compose development/verification environment. It does not represent a complete production infrastructure acceptance test.
+
+---
+
+## 3. PostgreSQL Backup Verification
+
+A post-audit-recovery backup was created:
+
+`backups/crm99-post-audit-recovery-20261212.dump`
+
+### 3.1. Backup archive verification
 
 | Check | Result |
 |---|---|
-| Backup file exists | PASS |
-| Backup archive readable by pg_restore --list | PASS |
-| SHA-256 sidecar matches backup | PASS |
-| Backup database version compatibility | PASS |
-| Backup archive TOC entries | 119 |
+| Backup file created | PASS |
+| `pg_restore --list` | PASS |
+| PostgreSQL custom archive readable | PASS |
+| Restore completed with `--exit-on-error` | PASS |
 
-### Backup SHA-256
+### 3.2. Backup SHA-256
 
-`25346A18B1EB118A5B75343874DDCE759A1BD3A7FEAE3C86452CD85F66CF5D7A`
+`30E7B664A234D3451FD1DF1C961363D562092E934BDFB311555CBD5CCAE41CD3`
 
-### Deletion Ledger Export
+The backup was retained as evidence for the 2026-12-12 restore verification.
 
-The backup script generated a CSV export for `deletion_ledgers`.
+---
 
-The CSV contains the header but no data rows.
-This indicates zero deletion ledger records at backup time.
+## 4. Audit Log Recovery Verification
 
-## 4. Restore Verification
+Historical audit log records were recovered from the isolated old PostgreSQL data source.
 
-The backup was restored into a newly created isolated database:
+The recovery procedure used a SQL export and a transaction-based verification process.
 
-`songnhat_restore_verify`
+SQL evidence:
 
-Restore command used:
+`evidence/CRM-99/old-audit-logs.sql`
 
-```bash
-pg_restore --exit-on-error --no-owner --no-privileges \
-  -U songnhat -d songnhat_restore_verify \
-  /tmp/exit-verification.dump
-```
+SHA-256:
 
-Result: PASS. The command completed without errors.
+`49F9A3019CD21B8D6962F7F3C57AFAFC56376520B01DD05565E1B83F144C29F9`
 
-The original database `songnhat_copilot` was not overwritten.
+A pre-recovery database backup was retained:
 
-### 4.1 Schema Verification
+`backups/crm99-pre-audit-recovery-20261212.dump`
+
+SHA-256:
+
+`B2CA3D8DDC6E272C66BACC59AE1D08872C97F4225280CD3F7A3F9ED220E42443`
+
+### 4.1. Recovery result
 
 | Check | Result |
 |---|---:|
-| Public tables in original database | 14 |
-| Public tables in restored database | 14 |
+| Historical audit log records recovered | 5 |
+| Unique audit log IDs | 5 |
+| Login events | 5 |
+| Successful login events | 5 |
+| Duplicate recovered IDs | 0 |
+
+The five recovered historical records were verified in the current database.
+
+### 4.2. Recovery limitations
+
+This verifies recovery of the five historical audit log records identified in the old database.
+
+It does not prove that every historical application record or every item of business data was recovered.
+
+The five-record count refers to the historical recovery operation. It is not the final audit log count in the subsequent OPS-08 export.
+
+---
+
+## 5. PostgreSQL Restore Verification
+
+The post-audit-recovery backup was restored into an isolated database:
+
+`songnhat_crm99_dr_verify_20261212`
+
+Restore command:
+
+```bash
+pg_restore --exit-on-error --single-transaction \
+  --no-owner --no-privileges \
+  -d songnhat_crm99_dr_verify_20261212 \
+  /tmp/crm99-post-audit-recovery-20261212.dump
+```
+
+The restore completed successfully.
+
+The original `songnhat_copilot` database was not overwritten.
+
+### 5.1. Schema and constraint verification
+
+| Check | Result |
+|---|---:|
+| Public tables in restored database | 15 |
 | Foreign keys | 5 |
 | Unvalidated foreign keys | 0 |
-| Unvalidated constraints | 0 |
+| Restore errors | 0 |
 
-### 4.2 Row Count Comparison
+### 5.2. Row count comparison
 
-| Table | Original | Restored |
+The following counts were compared between the source database snapshot used for the backup and the isolated restore database.
+
+| Table | Source snapshot | Restored |
 |---|---:|---:|
-| audit_logs | 2 | 2 |
+| audit_logs | 5 | 5 |
 | case_events | 0 | 0 |
 | categories | 3 | 3 |
 | copilot_packages | 0 | 0 |
@@ -96,44 +170,74 @@ The original database `songnhat_copilot` was not overwritten.
 | import_quarantine | 0 | 0 |
 | knowledge_passages | 0 | 0 |
 | products | 2 | 2 |
+| revoked_entities | 0 | 0 |
 | revoked_tokens | 0 | 0 |
 | run_ingestion_batches | 0 | 0 |
 | ticket_notes | 0 | 0 |
 | tickets | 0 | 0 |
 | users | 0 | 0 |
-| **Total** | **7** | **7** |
+| **Total** | **10** | **10** |
 
-Result: All 14 table row counts matched.
+Result: All 15 table row counts matched.
 
-### 4.3 Sequence and ID Verification
+The total of 10 represents the sum of table-row counts, not the number of unique business entities across the system.
 
-All 14 `id` columns use UUID.
+**Snapshot timing note:** The audit log count of 5 is the count captured for the backup and isolated restore comparison. Two additional login audit records were generated during later verification activity. Therefore, the subsequent OPS-08 export contains 7 audit log records. These figures refer to different verification points and are not contradictory.
 
-Some columns use `gen_random_uuid()` as their default value.
+### 5.3. Restore duration
 
-No SERIAL, BIGSERIAL, IDENTITY columns or PostgreSQL sequences
-were found in the restored public schema.
+Measured `pg_restore` execution time:
 
-Result: No sequence restoration was required.
+`0.4605973 seconds`
 
-## 5. OPS-08 Exit Export Verification
+This is the measured restore command execution time in this environment only. It is not an end-to-end disaster recovery time and must not be presented as an achieved RTO.
+
+### 5.4. Restore verification limitations
+
+Matching row counts establish count consistency, not byte-for-byte equality of all database records.
+
+The verification also does not establish that application services, external dependencies, file attachments, or workflow engine state can all be recovered within an approved recovery objective.
+
+---
+
+## 6. OPS-08 Exit Export Verification
 
 Endpoint:
 
 `GET /api/v1/admin/exit-export?format=zip`
 
-The ADMIN export request completed successfully.
+The endpoint requires ADMIN authentication.
 
-The ZIP contains:
+The export contains the following datasets:
 
-- manifest
-- cases.json
-- knowledge_references.json
-- mappings.json
-- versions.json
-- audit_logs.json
+- `manifest.json`
+- `cases.json`
+- `knowledge_references.json`
+- `mappings.json`
+- `versions.json`
+- `audit_logs.json`
 
-### Export Dataset Counts
+### 6.1. Previous export verification
+
+The previous export verification was performed before the 2026-12-12 audit log recovery.
+
+Its historical audit log count was 2. The previous verification is retained as historical evidence only and is not used as the post-recovery export result.
+
+### 6.2. Fresh post-recovery export
+
+A new export was generated after the audit log recovery using ADMIN authentication.
+
+| Check | Result |
+|---|---|
+| Generate fresh ADMIN Exit Export ZIP | PASS |
+| HTTP export request | Successful |
+| Required manifest and five datasets | PASS |
+| Export file | `evidence/CRM-99/ops08-exit-export-post-recovery.zip` |
+| ZIP SHA-256 | `81AC9A552A954C3A30C73EDD6B30BDBB5C1CE8FA35BCE1157A1DB92DEBF9A92D` |
+
+### 6.3. Neutral verifier result
+
+The independent verifier `scripts/verify_exit_export.py` was executed using Python Standard Library without importing backend modules.
 
 | Dataset | Records |
 |---|---:|
@@ -141,95 +245,212 @@ The ZIP contains:
 | knowledge_references | 0 |
 | mappings | 0 |
 | versions | 1 |
-| audit_logs | 2 |
+| audit_logs | 7 |
 
-The verification script `scripts/verify_exit_export.py`
-returned PASS.
+| Check | Result |
+|---|---|
+| ZIP integrity and required entries | PASS |
+| Case ID uniqueness | PASS |
+| Knowledge ID uniqueness | PASS |
+| Package ID uniqueness | PASS |
+| Mapping to Case ID | PASS |
+| Citation to Knowledge Reference | PASS |
+| Citation ID list consistency | PASS |
+| Knowledge version coverage | PASS |
+| Neutral SQLite import | PASS |
+| Verifier result | `PASS` |
+| Verifier exit code | `0` |
 
-The export passed ZIP/CRC, dataset presence, unique ID,
-mapping reference, citation reference and version checks.
+### 6.4. Independent SQLite verification
 
-A neutral SQLite import was independently reopened and checked.
-`PRAGMA foreign_key_check` returned no violations.
+The generated SQLite database was reopened independently using Python Standard Library.
 
-### Evidence SHA-256
+| Check | Result |
+|---|---|
+| `PRAGMA integrity_check` | `ok` |
+| `PRAGMA foreign_key_check` | No violations |
+| audit_logs | 7 |
+| cases | 0 |
+| knowledge_references | 0 |
+| mappings | 0 |
+| versions | 1 |
 
-Exit Export ZIP:
+The SQLite record counts match the neutral verifier report.
 
-`11154FF7CA14E1F99C8A5E489062772217B1CC3AFCCECFAA6D2EE8B88E9BB5C0`
+### 6.5. Evidence artifacts and SHA-256
 
-Neutral SQLite:
+| Artifact | Path | SHA-256 |
+|---|---|---|
+| Export ZIP | `evidence/CRM-99/ops08-exit-export-post-recovery.zip` | `81AC9A552A954C3A30C73EDD6B30BDBB5C1CE8FA35BCE1157A1DB92DEBF9A92D` |
+| Neutral SQLite | `evidence/CRM-99/ops08-neutral-post-recovery.sqlite3` | `623F3EF8B23B45CA7D8C7C3924BDAD90CE5BE80AD017F4B8992E5818A2EA39AC` |
+| Verifier report | `evidence/CRM-99/ops08-verification-post-recovery.json` | `A6B903E49A30D28476014B528BCF772BCDB74EED05A9151E99427380C6181B16` |
 
-`3063138DB50428C5EFD826E53F1D4F2FE13DF398FD0FD6EEC8EB62448902B868`
+### 6.6. Limitations and acceptance assessment
 
-Verification report JSON:
+The five historical audit log records were recovered before the fresh export. The post-recovery export contains seven audit log records, including two additional records generated by subsequent verification login attempts.
 
-`F231D5355D8111AAC2589E52160160D42B8F13C0973C191309BD4F6FC6591E8D`
+The exported login audit records have an empty `actor_role` field. No role was inferred or backfilled for historical records.
 
-## 6. Limitations and Risks
+The `cases`, `knowledge_references` and `mappings` datasets contain zero records. Therefore, the PASS result confirms the technical export, parsing, independent import and integrity checks for the available data. It does not establish that all expected business data has been handed over.
 
-1. The current business dataset is sparsely populated.
-   Users, tickets and knowledge passages contain zero records.
+The verifier also reports these scope limitations:
 
-2. Matching row counts prove count consistency, not byte-for-byte
-   equality of every database record.
+- `product_id` and `category_id` refer to tables outside the five OPS-08 datasets.
+- `audit_logs.resource_id` is polymorphic and is not validated as a conventional foreign key.
 
-3. The OPS-08 export covers five datasets only.
-   Other data such as products, categories, users, revoked tokens,
-   ticket notes, attachments, deletion ledgers and Operaton process
-   data require separate handling or documented exclusion.
+**Result:** Fresh post-recovery OPS-08 neutral verification achieved technical PASS. Business-data completeness remains subject to the contractual handover scope and evidence from an environment containing the expected business records.
 
-4. The current environment uses `backend/.env.example`.
-   Production secrets and deployment security have not been verified.
+ZIP, SQLite and customer data artifacts must not be committed to Git.
 
-5. The Compose configuration previously referenced
-   `operaton/operaton:latest`.
-   A pinned production image version has not been verified.
+---
 
-6. RTO/RPO targets have not been demonstrated through a timed
-   production-like disaster recovery exercise.
+## 7. Operational Environment and Runbook Verification
 
-7. This verification does not prove recovery of a populated
-   production business dataset.
+The Docker Compose environment was checked using the following endpoints:
 
-## 7. Final Assessment
+| Component | Endpoint | Observed result |
+|---|---|---|
+| Backend Swagger | `http://localhost:8000/docs` | HTTP 200 |
+| Frontend | `http://localhost` | HTTP 200 |
+| Operaton Engine REST | `http://localhost:8088/engine-rest/engine` | HTTP 200 |
+| PostgreSQL | Docker health check | Healthy |
+
+The database initialization service completed successfully with exit code 0.
+
+The PostgreSQL image is configured as `postgres:17`.
+
+The Operaton Compose image uses `operaton/operaton:latest`. A pinned and tested production image version has not yet been established.
+
+The environment was using `backend/.env.example` for verification. Production secret management and production deployment security remain outside the evidence established here.
+
+The operational runbook documents deployment, service health checks, log inspection, backup handling, and operational cautions. Its final review remains pending.
+
+---
+
+## 8. Business Data Coverage and Limitations
+
+The database snapshot used for the backup and restore comparison contained a limited business dataset.
+
+| Table | Records in restore snapshot |
+|---|---:|
+| audit_logs | 5 |
+| tickets | 0 |
+| knowledge_passages | 0 |
+| copilot_packages | 0 |
+| case_events | 0 |
+| ticket_notes | 0 |
+| products | 2 |
+| categories | 3 |
+| users | 0 |
+
+The later OPS-08 export contains 7 audit log records because two additional verification login events were generated after the restore snapshot.
+
+The PostgreSQL restore verification demonstrates that the available database records in the snapshot were restored with matching table row counts.
+
+It does not demonstrate recovery of a fully populated production business dataset.
+
+The OPS-08 Exit Export covers five JSON datasets only. Other information, including users, revoked tokens, products, categories, ticket notes, deletion ledgers, file attachments and Operaton process data, requires separate handling or documented exclusion.
+
+The database restore and OPS-08 Exit Export are separate recovery and handover mechanisms and must be assessed independently.
+
+The three empty OPS-08 business datasets (`cases`, `knowledge_references` and `mappings`) mean that technical export success must not be interpreted as proof of complete business-data handover.
+
+---
+
+## 9. RTO/RPO and Production Readiness
+
+The current evidence does not establish approved RTO/RPO targets or demonstrate that they were achieved in a timed production-like disaster recovery exercise.
 
 | Area | Assessment |
 |---|---|
-| OPS-08 Exit Export | PASS |
-| ZIP integrity and neutral import | PASS |
+| Backup archive creation | PASS |
+| Backup archive readability | PASS |
+| Isolated PostgreSQL restore | PASS |
+| Restore schema and constraints | PASS |
+| Row-count consistency | PASS |
+| Historical audit log recovery | PASS |
+| Fresh post-recovery OPS-08 export | PASS – technical |
+| Neutral SQLite integrity checks | PASS |
+| Production secret management | NOT VERIFIED |
+| Pinned Operaton production image | NOT VERIFIED |
+| Full business-data recovery | NOT VERIFIED |
+| Timed RTO/RPO exercise | NOT VERIFIED |
+
+No production RTO or RPO compliance claim should be made based solely on the restore command execution time.
+
+---
+
+## 10. Final Assessment
+
+| Verification area | Result |
+|---|---|
 | PostgreSQL backup archive | PASS |
 | Backup checksum | PASS |
-| Isolated database restore | PASS |
-| Schema and constraints | PASS |
-| Row count consistency | PASS |
-| UUID/sequence verification | PASS |
+| Isolated PostgreSQL restore | PASS |
+| 15-table schema restoration | PASS |
+| Foreign key validation | PASS |
+| Row count comparison | PASS |
+| Historical audit log recovery | PASS |
+| Historical OPS-08 export | PASS – historical evidence |
+| Fresh post-recovery OPS-08 export | PASS – technical verification |
+| Neutral SQLite integrity and foreign-key checks | PASS |
+| DEL-04 operational documentation | DOCUMENTED – final review required |
 | Production readiness | NOT VERIFIED |
 | Full business-data recovery | NOT VERIFIED |
 | Timed RTO/RPO exercise | NOT VERIFIED |
 
-**Conclusion:**
+**Conclusion**
 
-CRM-99 technical verification of the current OPS-08 Exit Export
-and PostgreSQL backup/restore workflow passed.
+The PostgreSQL backup and isolated restore workflow passed technical verification on 2026-12-12. The five historical audit log records were also recovered and verified.
 
-Production readiness and full business-data recovery remain
-subject to the limitations above and further operational testing.
+The fresh post-recovery OPS-08 Exit Export was independently verified. The neutral verifier returned `PASS` with exit code `0`, and the generated SQLite database passed its integrity and foreign-key checks.
 
-## 8. Retained Evidence
+The fresh export contains seven audit log records, reflecting the five recovered historical records and two subsequent verification login records.
 
-- `backups/songnhat_copilot_20261207_113045.dump`
-- `backups/songnhat_copilot_20261207_113045.dump.sha256`
-- `backups/songnhat_copilot_20261207_113045.ledger.csv`
-- `evidence/exit-export-neutral.sqlite3`
-- `docs/ops/ops08-exit-export-verification.md`
-- `docs/ops/deployment-and-operations-runbook.md`
-- `docs/ops/exit-playbook.md`
-- `docs/ops/disaster-recovery-drill.md`
+However, the `cases`, `knowledge_references` and `mappings` datasets are empty. The technical PASS therefore does not prove complete business-data handover.
 
-The isolated verification database `songnhat_restore_verify`
-is retained for inspection.
+CRM-99 has completed the documented technical verification activities for PostgreSQL backup/restore, audit log recovery and post-recovery OPS-08 export. It should not be considered fully closed until the DEL-04 operational documentation receives final review and the remaining business-data, production-readiness and RTO/RPO limitations are formally accepted or addressed.
 
 ---
 
-**Report status:** Completed based on command outputs observed on 2026-12-07.
+## 11. Retained Evidence
+
+### PostgreSQL backup and recovery
+
+- `backups/crm99-pre-audit-recovery-20261212.dump`
+- `backups/crm99-post-audit-recovery-20261212.dump`
+- `evidence/CRM-99/old-audit-logs.sql`
+
+### OPS-08 post-recovery verification
+
+- `scripts/verify_exit_export.py`
+- `evidence/CRM-99/ops08-exit-export-post-recovery.zip`
+- `evidence/CRM-99/ops08-neutral-post-recovery.sqlite3`
+- `evidence/CRM-99/ops08-verification-post-recovery.json`
+
+### Previous OPS-08 verification
+
+- `evidence/exit-export-neutral.sqlite3`
+- Previous OPS-08 verification report and export evidence, retained as historical evidence only and subject to their original date and scope.
+
+### Operational documentation
+
+- `docs/ops/ops08-exit-export-verification.md`
+- `docs/ops/deployment-and-operations-runbook.md`
+- `docs/ops/exit-playbook.md`
+
+`docs/ops/disaster-recovery-drill.md` is outside the assigned documentation scope and was not modified as part of this report.
+
+### Retained verification database
+
+`songnhat_crm99_dr_verify_20261212`
+
+The isolated database is retained for further inspection.
+
+### Evidence handling
+
+The backup archives, export ZIP, SQLite database and other files containing real or potentially sensitive data must not be committed to Git unless explicitly approved under the project's evidence-retention and data-handling policy.
+
+---
+
+**Report status:** Updated using verification results observed on 2026-12-12. PostgreSQL backup/restore, historical audit recovery and fresh post-recovery OPS-08 technical verification are recorded as PASS. DEL-04 final review and formal acceptance of the documented limitations remain outstanding.
