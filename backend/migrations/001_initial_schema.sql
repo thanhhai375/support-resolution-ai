@@ -254,6 +254,18 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
     reviewed_at TIMESTAMPTZ,
     review_note TEXT,
 
+    -- CRM-61 / CRM-96: Telemetry, Grounding, HOLD & Procedural Whitelist metadata
+    model_version VARCHAR(100),
+    prompt_version VARCHAR(100),
+    token_usage JSONB DEFAULT '{}'::JSONB,
+    latency_ms DOUBLE PRECISION,
+    package_status VARCHAR(30) DEFAULT 'COMPLETED',
+    hold_reason TEXT,
+    hold_reason_code VARCHAR(100),
+    manual_fallback JSONB,
+    procedural_metadata JSONB,
+    grounding_score DOUBLE PRECISION,
+
     -- CRM-92 (REV 02, 04, 05, 07): Gắn kết phê duyệt 1 ngày làm việc & 9 trạng thái đầu ra
     intended_recipient VARCHAR(255),
     approved_text_hash VARCHAR(128),

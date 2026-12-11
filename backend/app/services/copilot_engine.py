@@ -27,6 +27,7 @@ from app.repositories.copilot_repository import (
 )
 from app.services.procedural_whitelist import (
     WhitelistedProcedure,
+    build_procedural_metadata,
     is_procedural_request,
     match_whitelisted_procedure,
     render_whitelisted_procedure,
@@ -388,15 +389,118 @@ def get_max_monthly_calls() -> int:
     return DEFAULT_MAX_MONTHLY_CALLS
 
 
+_MANUAL_FALLBACK_STOPWORDS = {
+    "là", "và", "của", "có", "cho", "với", "trong", "các", "những", "khi",
+    "này", "đó", "thì", "bị", "được", "xin", "giúp", "tôi", "mình", "nhé",
+    "ạ", "vui", "lòng", "như", "thế", "nào", "gì", "sao", "ở", "tại", "về",
+    "hay", "hoặc", "cần", "phải", "đang", "đã", "sẽ", "ra", "vào", "từ",
+    "đến", "tới", "trên", "dưới", "sau", "trước", "cùng", "theo", "qua",
+    "lại", "nếu", "vì", "do", "nên", "mà", "nhưng", "tuy", "để", "cũng",
+    "rất", "quá", "nhiều", "ít", "chưa", "không", "chỉ", "còn", "bằng",
+    "bởi", "vẫn", "mới", "vừa", "hãy", "hỏi", "cách", "làm", "gặp", "thấy",
+    "biết", "rõ", "thêm", "nữa", "nha", "quý", "khách", "anh", "chị", "bạn",
+    "em", "chúng", "ta", "báo", "the", "and", "for", "with", "that", "this",
+    "from", "when", "after", "into", "please", "help", "how", "what", "is",
+    "are", "was", "were", "to", "of", "in", "on", "at",
+}
+
+_MANUAL_FALLBACK_PHRASES = (
+    "khôi phục cài đặt gốc",
+    "biến tần công nghiệp",
+    "bộ điều khiển plc",
+    "sơ đồ đấu nối",
+    "cài đặt thông số",
+    "đã ngắt nguồn",
+    "mất tín hiệu",
+    "truyền thông",
+    "nạp firmware",
+    "điện trở xả",
+    "biến tần",
+    "động cơ",
+    "quá dòng",
+    "quá nhiệt",
+    "quá áp",
+    "tăng tốc",
+    "cài đặt",
+    "quy trình",
+    "hướng dẫn",
+    "ngắn mạch",
+    "chạm đất",
+    "cách điện",
+    "đấu nối",
+    "vòng bi",
+    "bạc đạn",
+    "khởi động",
+    "bảo trì",
+    "bảo hành",
+    "tiến độ",
+    "sửa chữa",
+    "điện áp",
+    "dòng điện",
+    "ngắt nguồn",
+    "tài liệu",
+    "mã lỗi",
+    "phần mềm",
+    "công suất",
+    "tải nặng",
+)
+
+
 def build_manual_fallback(ticket_description: str) -> Dict[str, Any]:
-    """Tạo payload hướng dẫn fallback thủ công khi hệ thống chuyển HOLD (SUP 08)."""
-    tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9._-]{1,}", ticket_description or "")
+    """Tạo payload hướng dẫn fallback thủ công khi hệ thống chuyển HOLD (SUP 08, CRM-96)."""
+    text = unicodedata.normalize("NFC", ticket_description or "").strip()
     keywords: List[str] = []
-    for tok in tokens:
-        if tok not in keywords:
-            keywords.append(tok)
+    seen_lower: set[str] = set()
+
+    def _add_kw(candidate: str) -> None:
+        clean = candidate.strip(".,;:!?\"'()[]{}")
+        if not clean or len(clean) < 2 or len(clean) > 40:
+            return
+        low = clean.lower()
+        if len(set(low)) == 1 and len(low) > 4:
+            return
+        if low in _MANUAL_FALLBACK_STOPWORDS:
+            return
+        if low not in seen_lower:
+            seen_lower.add(low)
+            keywords.append(clean)
+
+    # 1. Ưu tiên mã model, mã lỗi, phiên bản (VD: SN-VFD-7500, SN-G120, F0022, v2.4.1)
+    code_matches = re.findall(
+        r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+|\bv?\d+(?:\.\d+){1,2}\b|\b[A-Za-z]{1,5}\d{1,5}[A-Za-z]?\b|\b\d{3,5}\b",
+        text,
+    )
+    for tok in code_matches:
+        _add_kw(tok)
         if len(keywords) >= 8:
             break
+
+    # 2. Trích xuất cụm từ khóa kỹ thuật tiếng Việt có nghĩa (giữ nguyên dấu)
+    remaining_text = text
+    lowered_text = text.lower()
+    for phrase in _MANUAL_FALLBACK_PHRASES:
+        if len(keywords) >= 8:
+            break
+        if re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", lowered_text, re.UNICODE):
+            _add_kw(phrase)
+            remaining_text = re.sub(
+                rf"(?<!\w){re.escape(phrase)}(?!\w)",
+                " ",
+                remaining_text,
+                flags=re.IGNORECASE | re.UNICODE,
+            )
+            lowered_text = remaining_text.lower()
+
+    # 3. Trích xuất các từ Unicode đầy đủ còn lại (không cắt vụn tiếng Việt có dấu)
+    if len(keywords) < 8:
+        word_tokens = re.findall(r"[^\W_]+(?:[._-][^\W_]+)*", remaining_text, re.UNICODE)
+        for tok in word_tokens:
+            if tok.isdigit() and len(tok) < 3:
+                continue
+            _add_kw(tok)
+            if len(keywords) >= 8:
+                break
+
     if not keywords:
         keywords = ["SongNhat", "hướng dẫn kỹ thuật"]
 
@@ -704,7 +808,22 @@ async def _save_copilot_package_to_db(
             try:
                 pkg_ticket_id = uuid.UUID(ticket_id)
             except Exception:
-                pkg_ticket_id = uuid.uuid5(uuid.NAMESPACE_DNS, ticket_id)
+                pkg_ticket_id = None
+                try:
+                    try:
+                        from models import Ticket
+                    except ImportError:
+                        from backend.models import Ticket
+                    t_res = db.execute(select(Ticket).where(Ticket.ticket_number == str(ticket_id)))
+                    if inspect.isawaitable(t_res):
+                        t_res = await t_res
+                    t_obj = t_res.scalars().first() if hasattr(t_res, "scalars") else None
+                    if t_obj is not None:
+                        pkg_ticket_id = t_obj.id
+                except Exception:
+                    pkg_ticket_id = None
+                if pkg_ticket_id is None:
+                    pkg_ticket_id = uuid.uuid5(uuid.NAMESPACE_DNS, ticket_id)
         else:
             pkg_ticket_id = ticket_id
 
@@ -748,6 +867,9 @@ async def _save_copilot_package_to_db(
             existing.latency_ms = package.latency_ms
             existing.package_status = package.status
             existing.hold_reason = package.hold_reason
+            existing.hold_reason_code = package.hold_reason_code
+            existing.manual_fallback = package.manual_fallback
+            existing.procedural_metadata = package.procedural_metadata
             existing.grounding_score = package.grounding_score
             existing.approval_expires_at = None
             existing.approved_text_hash = None
@@ -770,6 +892,9 @@ async def _save_copilot_package_to_db(
                 latency_ms=package.latency_ms,
                 package_status=package.status,
                 hold_reason=package.hold_reason,
+                hold_reason_code=package.hold_reason_code,
+                manual_fallback=package.manual_fallback,
+                procedural_metadata=package.procedural_metadata,
                 grounding_score=package.grounding_score,
                 outcome_status="draft",
             )
@@ -921,8 +1046,11 @@ async def run_copilot_pipeline(
             except ImportError:
                 from backend.models import Ticket
             from sqlalchemy import select
-            parsed_tid = ticket_id if isinstance(ticket_id, uuid.UUID) else uuid.UUID(str(ticket_id))
-            t_stmt = select(Ticket).where(Ticket.id == parsed_tid)
+            try:
+                parsed_tid = ticket_id if isinstance(ticket_id, uuid.UUID) else uuid.UUID(str(ticket_id))
+                t_stmt = select(Ticket).where(Ticket.id == parsed_tid)
+            except ValueError:
+                t_stmt = select(Ticket).where(Ticket.ticket_number == str(ticket_id))
             t_res = db.execute(t_stmt)
             if inspect.isawaitable(t_res):
                 t_res = await t_res
@@ -967,6 +1095,7 @@ async def run_copilot_pipeline(
                 start_time=start_time,
                 input_tokens=0,
                 calls_used=0,
+                hold_reason_code="SUP_02_MISSING_PREREQUISITES",
             )
             if db is not None and ticket_id is not None:
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1089,6 +1218,7 @@ async def run_copilot_pipeline(
                         start_time=start_time,
                         input_tokens=input_tokens,
                         calls_used=calls_used,
+                        hold_reason_code="PACKAGE_CALL_CAP_EXCEEDED",
                     )
                     if db is not None and ticket_id is not None:
                         await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1132,6 +1262,7 @@ async def run_copilot_pipeline(
                     start_time=start_time,
                     input_tokens=input_tokens,
                     calls_used=calls_used,
+                    hold_reason_code="OUTPUT_CAP_EXCEEDED",
                 )
                 if db is not None and ticket_id is not None:
                     await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1147,6 +1278,7 @@ async def run_copilot_pipeline(
                 start_time=start_time,
                 input_tokens=input_tokens,
                 calls_used=calls_used,
+                hold_reason_code="PROVIDER_TIMEOUT",
             )
             if db is not None and ticket_id is not None:
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1248,6 +1380,7 @@ async def run_copilot_pipeline(
     # =========================================================================
     # BƯỚC 5: HẬU KIỂM GROUNDING & ANNEX B (ALTERED PROCEDURE)
     # =========================================================================
+    procedural_metadata: Optional[Dict[str, Any]] = None
     if matched_proc is not None:
         is_verbatim_valid, annex_b_reason = validate_verbatim_integrity(draft, matched_proc)
         if not is_verbatim_valid:
@@ -1261,6 +1394,7 @@ async def run_copilot_pipeline(
                 start_time=start_time,
                 input_tokens=input_tokens,
                 calls_used=calls_used,
+                hold_reason_code="ANNEX_B_ALTERED_PROCEDURE",
             )
             if db is not None and ticket_id is not None:
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1268,6 +1402,7 @@ async def run_copilot_pipeline(
         verified_draft = draft
         verified_summary = summary
         grounding_score = 1.0
+        procedural_metadata = build_procedural_metadata(matched_proc, signature_verified=True)
     else:
         grounding_res = _measure_and_verify_grounding(
             draft=draft,
@@ -1297,6 +1432,7 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             calls_used=calls_used,
+            hold_reason_code="OUTPUT_CAP_EXCEEDED",
         )
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1327,6 +1463,8 @@ async def run_copilot_pipeline(
         },
         latency_ms=latency_ms,
         quarantined_passages=quarantined_passages,
+        procedural_metadata=procedural_metadata,
+        whitelist_verification=procedural_metadata,
     )
 
     # =========================================================================

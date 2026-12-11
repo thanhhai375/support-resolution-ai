@@ -580,6 +580,7 @@ async def approve_ticket_response(
     from app.api.v1.camunda_workflow import _APPROVAL_CACHE, _public_text, _review
     from app.camunda.worker import ProcessAlreadyReviewedError, complete_human_approval, get_process_status
     from app.schemas.copilot import OutcomeStatusEnum
+    from app.services.procedural_whitelist import enforce_whitelist_approval_integrity
     from models import KnowledgePassage
 
     approver_val = None
@@ -593,7 +594,18 @@ async def approve_ticket_response(
             or payload.get("approver_id")
             or payload.get("approverId")
         )
-        edited_draft = payload.get("draft") or payload.get("approved_text") or payload.get("approvedText")
+        for draft_key in (
+            "draft",
+            "edited_draft",
+            "editedDraft",
+            "approved_text",
+            "approvedText",
+            "draft_response",
+            "draftResponse",
+        ):
+            if draft_key in payload and payload[draft_key] is not None:
+                edited_draft = str(payload[draft_key])
+                break
         recipient_val = (
             payload.get("intended_recipient")
             or payload.get("intendedRecipient")
@@ -611,9 +623,13 @@ async def approve_ticket_response(
         parsed_uuid = None
 
     ticket = None
-    if parsed_uuid is not None and db is not None:
-        result = await db.execute(select(Ticket).where(Ticket.id == parsed_uuid))
-        ticket = result.scalars().first()
+    if db is not None:
+        if parsed_uuid is not None:
+            result = await db.execute(select(Ticket).where(Ticket.id == parsed_uuid))
+            ticket = result.scalars().first()
+        if ticket is None:
+            result = await db.execute(select(Ticket).where(Ticket.ticket_number == str(ticket_id)))
+            ticket = result.scalars().first()
 
     if ticket is None:
         # Fallback for non-DB / string business keys routed via alias
@@ -640,6 +656,14 @@ async def approve_ticket_response(
     pkg = pkg_res.scalars().first()
     if pkg is not None and pkg.package_status == "HOLD":
         raise HTTPException(status_code=409, detail="Copilot package is on hold")
+    if pkg is not None:
+        existing_draft_text = pkg.draft_response or pkg.draft or ""
+        final_draft_text = edited_draft if edited_draft is not None else existing_draft_text
+        enforce_whitelist_approval_integrity(
+            final_draft=final_draft_text,
+            procedural_metadata=getattr(pkg, "procedural_metadata", None),
+            existing_draft=existing_draft_text,
+        )
 
     was_invalidated_or_expired = False
     if pkg is not None:
@@ -684,7 +708,7 @@ async def approve_ticket_response(
         pkg.reviewed_by = approver_str
         pkg.reviewed_at = now_dt
         pkg.review_note = None
-        if edited_draft:
+        if edited_draft is not None:
             pkg.draft = edited_draft
             pkg.draft_response = edited_draft
 
@@ -961,6 +985,16 @@ async def generate_ticket_copilot_package(
         description = payload.ticket_description
     else:
         description = f"{ticket.subject}\n{ticket.description}" if ticket.description else ticket.subject
+        extra_parts: list[str] = []
+        fw = (getattr(ticket, "firmware_version", None) or "").strip()
+        sn = (getattr(ticket, "serial_number", None) or "").strip()
+        desc_lower = description.lower()
+        if fw and fw.lower() != "string" and fw.lower() not in desc_lower:
+            extra_parts.append(f"Firmware: {fw}")
+        if sn and sn.lower() != "string" and sn.lower() not in desc_lower:
+            extra_parts.append(f"Serial: {sn}")
+        if extra_parts:
+            description = f"{description}\n" + "\n".join(extra_parts)
 
     try:
         package = await run_copilot_pipeline(

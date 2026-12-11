@@ -240,6 +240,9 @@ class CopilotPackage(Base):
     latency_ms = Column(Float, nullable=True)
     package_status = Column(String(30), nullable=True, default="COMPLETED")
     hold_reason = Column(Text, nullable=True)
+    hold_reason_code = Column(String(100), nullable=True)
+    manual_fallback = Column(JSON, default=None, nullable=True)
+    procedural_metadata = Column(JSON, default=None, nullable=True)
     grounding_score = Column(Float, nullable=True)
     # CRM-92: Approval binding, 1-business-day expiry, auto-invalidation & 9-state outcome lifecycle
     intended_recipient = Column(String(255), nullable=True)
