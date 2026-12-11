@@ -497,14 +497,37 @@ async def run_migrations(engine: Any) -> None:
                 await conn.execute(text(
                     "CREATE INDEX IF NOT EXISTS idx_copilot_approval_expires_at ON copilot_packages(approval_expires_at);"
                 ))
+
+                # CRM-96: Migration 008 — persist HOLD reason code, manual fallback, and procedural whitelist metadata
+                logger.info("Thực thi migration 008: hold_reason_code, manual_fallback & procedural_metadata...")
+                for ddl_008 in (
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS hold_reason_code VARCHAR(100)",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS manual_fallback JSONB",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS procedural_metadata JSONB",
+                ):
+                    await conn.execute(text(ddl_008))
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
             logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")
             logger.info("Hoàn tất migration 006: revoked_tokens & revoked_entities thành công!")
             logger.info("Hoàn tất migration 007: approval lifecycle & outcome_status thành công!")
+            logger.info("Hoàn tất migration 008: hold_reason_code, manual_fallback & procedural_metadata thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
+                if dialect_name == "sqlite":
+                    pragma_res = await conn.execute(text("PRAGMA table_info(copilot_packages)"))
+                    existing_cols = {row[1] for row in pragma_res.fetchall()}
+                    sqlite_additions = {
+                        "hold_reason_code": "VARCHAR(100)",
+                        "manual_fallback": "JSON",
+                        "procedural_metadata": "JSON",
+                    }
+                    for col_name, col_type in sqlite_additions.items():
+                        if col_name not in existing_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE copilot_packages ADD COLUMN {col_name} {col_type}")
+                            )
             logger.info("Khởi tạo cấu trúc bảng CSDL (%s) thành công.", dialect_name)
 
     except Exception as exc:

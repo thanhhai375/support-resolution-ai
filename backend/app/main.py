@@ -11,8 +11,9 @@ from typing import Optional
 from uuid import UUID
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app.middleware.audit_logging import AuditLoggingMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
@@ -76,6 +77,10 @@ if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = "postgresql+asyncpg://" + DATABASE_URL[len("postgres://"):]
 elif DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = "postgresql+asyncpg://" + DATABASE_URL[len("postgresql://"):]
+elif DATABASE_URL == "sqlite://":
+    DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+elif DATABASE_URL.startswith("sqlite:///"):
+    DATABASE_URL = "sqlite+aiosqlite:///" + DATABASE_URL[len("sqlite:///"):]
 
 # The one canonical SQLAlchemy metadata registry for all backend models.
 Base = declarative_base()
@@ -83,11 +88,10 @@ Base = declarative_base()
 
 def _create_engine(url: str):
     kwargs = {"echo": False, "future": True}
-    if url.startswith("sqlite") and ":memory:" in url:
-        kwargs.update(
-            connect_args={"check_same_thread": False},
-            poolclass=StaticPool,
-        )
+    if url.startswith("sqlite"):
+        kwargs["connect_args"] = {"check_same_thread": False}
+        if ":memory:" in url:
+            kwargs["poolclass"] = StaticPool
     return create_async_engine(url, **kwargs)
 
 
@@ -182,6 +186,22 @@ app = FastAPI(
     version="2.0.0",
     lifespan=lifespan,
 )
+
+
+from app.services.procedural_whitelist import AnnexBAlteredProcedureError
+
+
+@app.exception_handler(AnnexBAlteredProcedureError)
+async def annex_b_exception_handler(request: Request, exc: AnnexBAlteredProcedureError):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "detail": exc.detail,
+            "error_code": exc.error_code,
+            "code": exc.error_code,
+            "message": exc.detail,
+        },
+    )
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

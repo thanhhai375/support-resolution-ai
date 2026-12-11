@@ -4,7 +4,20 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import re
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import HTTPException, status
+
+
+class AnnexBAlteredProcedureError(HTTPException):
+    """Lỗi 422 khi nội dung quy trình Whitelist hoặc cảnh báo an toàn bị sửa đổi (Annex B)."""
+
+    def __init__(self, detail: str, error_code: str = "ANNEX_B_ALTERED_PROCEDURE") -> None:
+        super().__init__(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=detail,
+        )
+        self.error_code = error_code
 
 
 @dataclass(frozen=True)
@@ -237,3 +250,136 @@ def validate_verbatim_integrity(
             )
 
     return True, None
+
+
+def build_procedural_metadata(
+    entry: WhitelistedProcedure,
+    *,
+    signature_verified: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """Tạo object metadata xác minh Whitelist đầy đủ cho API generate và GET /approval sau F5."""
+    verified = verify_snippet_signature(entry) if signature_verified is None else bool(signature_verified)
+    warnings_list = list(entry.warnings)
+    locked_parts = [entry.verbatim_text_vi, *warnings_list]
+    locked_verbatim_text = "\n".join(part for part in locked_parts if part).strip()
+    return {
+        "is_whitelisted": True,
+        "snippet_id": entry.snippet_id,
+        "signature_hash": entry.signature_hash,
+        "signature_verified": verified,
+        "product_family": entry.product_family,
+        "exact_model": entry.exact_model,
+        "verified_prerequisites": list(entry.required_prerequisites),
+        "locked_verbatim_text": locked_verbatim_text,
+        "verbatim_text_vi": entry.verbatim_text_vi,
+        "warnings": warnings_list,
+        "editable_boundaries": {
+            "allow_edit_intro_outro": True,
+            "allow_edit_procedure_body": False,
+            "allow_edit_warnings": False,
+        },
+    }
+
+
+def _resolve_whitelist_entry_for_verification(
+    procedural_metadata: Optional[Dict[str, Any]],
+    existing_draft: Optional[str] = None,
+) -> Tuple[bool, Optional[WhitelistedProcedure], Optional[str]]:
+    """Nhận diện gói Whitelist và trả về (is_whitelisted, entry_or_none, error_reason)."""
+    meta = procedural_metadata if isinstance(procedural_metadata, dict) else {}
+    snippet_id = str(meta.get("snippet_id") or "").strip()
+    sig_hash = str(meta.get("signature_hash") or "").strip()
+    explicit_flag = meta.get("is_whitelisted")
+
+    if not snippet_id and existing_draft:
+        tag_match = re.search(r"\[snippet_id\s*:\s*([A-Za-z0-9._-]+)\]", existing_draft, re.IGNORECASE)
+        if tag_match:
+            candidate_id = tag_match.group(1).strip()
+            if candidate_id in PROCEDURAL_WHITELIST:
+                snippet_id = candidate_id
+
+    is_whitelisted = bool(explicit_flag is True or snippet_id or sig_hash)
+    if not is_whitelisted:
+        return False, None, None
+
+    catalog_entry = PROCEDURAL_WHITELIST.get(snippet_id) if snippet_id else None
+    if catalog_entry is not None:
+        if sig_hash and sig_hash != catalog_entry.signature_hash:
+            return (
+                True,
+                None,
+                f"Annex B: Altered procedure - chữ ký signature_hash của {snippet_id} không khớp với bản gốc đã ký.",
+            )
+        if not verify_snippet_signature(catalog_entry):
+            return (
+                True,
+                None,
+                f"Annex B: Altered procedure - chữ ký signature_hash của {catalog_entry.snippet_id} không hợp lệ.",
+            )
+        return True, catalog_entry, None
+
+    # Hỗ trợ entry tùy biến được lưu kèm verbatim_text_vi + signature_hash trong metadata
+    verbatim_text = meta.get("verbatim_text_vi")
+    warnings_raw = meta.get("warnings")
+    if isinstance(verbatim_text, str) and verbatim_text.strip() and sig_hash:
+        warnings_tuple = tuple(str(w) for w in (warnings_raw or ()) if str(w).strip())
+        custom_entry = WhitelistedProcedure(
+            snippet_id=snippet_id or "CUSTOM-WHITELIST",
+            signature_hash=sig_hash,
+            product_family=str(meta.get("product_family") or ""),
+            exact_model=str(meta.get("exact_model") or ""),
+            required_prerequisites=tuple(str(p) for p in (meta.get("verified_prerequisites") or ())),
+            verbatim_text_vi=verbatim_text,
+            warnings=warnings_tuple,
+        )
+        if not verify_snippet_signature(custom_entry):
+            return (
+                True,
+                None,
+                f"Annex B: Altered procedure - chữ ký signature_hash của {custom_entry.snippet_id} không khớp.",
+            )
+        return True, custom_entry, None
+
+    return (
+        True,
+        None,
+        f"Annex B: Altered procedure - không tìm thấy quy trình Whitelist hợp lệ cho snippet '{snippet_id or 'unknown'}'.",
+    )
+
+
+def verify_whitelist_approval_integrity(
+    final_draft: str,
+    procedural_metadata: Optional[Dict[str, Any]] = None,
+    existing_draft: Optional[str] = None,
+) -> Tuple[bool, Optional[str]]:
+    """Hậu kiểm bắt buộc trước khi phê duyệt: xác minh chữ ký số và tính nguyên vẹn của quy trình/cảnh báo."""
+    is_whitelisted, entry, resolve_err = _resolve_whitelist_entry_for_verification(
+        procedural_metadata=procedural_metadata,
+        existing_draft=existing_draft,
+    )
+    if not is_whitelisted:
+        return True, None
+    if resolve_err or entry is None:
+        return False, resolve_err or "Annex B: Altered procedure - không thể xác minh chữ ký Whitelist."
+
+    return validate_verbatim_integrity(final_draft, entry)
+
+
+def enforce_whitelist_approval_integrity(
+    final_draft: str,
+    procedural_metadata: Optional[Dict[str, Any]] = None,
+    existing_draft: Optional[str] = None,
+) -> None:
+    """Xác minh chữ ký và nguyên vẹn quy trình/cảnh báo khi Approve; ném 422 ANNEX_B_ALTERED_PROCEDURE nếu vi phạm."""
+    is_valid, reason = verify_whitelist_approval_integrity(
+        final_draft=final_draft,
+        procedural_metadata=procedural_metadata,
+        existing_draft=existing_draft,
+    )
+    if not is_valid:
+        raise AnnexBAlteredProcedureError(
+            detail=(
+                "ANNEX_B_ALTERED_PROCEDURE: Không được phép chỉnh sửa nội dung quy trình "
+                f"hoặc cảnh báo đã ký ({reason})."
+            )
+        )

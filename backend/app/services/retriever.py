@@ -19,7 +19,12 @@ VECTOR_WEIGHT = 0.40
 MIN_HYBRID_SCORE = 0.22
 
 _MODEL_CODE_PATTERN = re.compile(
-    r"^(?:SD\d{3}|SN-?G\d{2,3}|ACS\d{3}|M2BAX|M3AA|SM(?:-?(?:CAT|INST|SERIES))?|MODEL_[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)$",
+    r"^(?:SD\d{3,4}[A-Z0-9-]*|SN-(?:[A-Z]{2,6}(?:-[A-Z0-9]+)*|G\d{2,4}[A-Z0-9]*)|SNG\d{2,4}|ACS\d{3,4}[A-Z0-9-]*|ACH\d{3,4}[A-Z0-9-]*|ACQ\d{3,4}[A-Z0-9-]*|G120|S120|V20|M2BAX|M3AA|M3BP|SM(?:-?(?:CAT|INST|SERIES))?|MODEL_[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)$",
+    re.IGNORECASE,
+)
+
+_MODEL_EXTRACT_PATTERN = re.compile(
+    r"\[MODEL_[A-Za-z0-9]+\]|MODEL_[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?|\b(?:SD\d{3,4}|SN-(?:[A-Z]{2,6}(?:-[A-Z0-9]+)*|G\d{2,4}[A-Z0-9]*)|ACS\d{3,4}|ACH\d{3,4}|ACQ\d{3,4}|M2BAX|M3AA|M3BP|(?<!-)\bG120|(?<!-)\bS120|(?<!-)\bV20|SM\s*Series)\b",
     re.IGNORECASE,
 )
 
@@ -239,22 +244,113 @@ def extract_search_tokens(query: str) -> dict[str, List[str]]:
     }
 
 
+def _extract_brand_and_models(
+    text: str, meta: Optional[Dict[str, Any]] = None
+) -> Tuple[set[str], set[str]]:
+    """Trích xuất tập hãng/dòng sản phẩm (brand/product_family) và mã model từ văn bản hoặc metadata."""
+    clean_text = text or ""
+    meta_dict = meta if isinstance(meta, dict) else {}
+    models: set[str] = set()
+    brands: set[str] = set()
+
+    for m in _MODEL_EXTRACT_PATTERN.findall(clean_text):
+        norm_m = re.sub(r"\s+", " ", m.strip("[]")).upper()
+        if norm_m:
+            models.add(norm_m)
+
+    for key in ("product_model", "model", "exact_model"):
+        raw_m = str(meta_dict.get(key) or "").strip()
+        if raw_m:
+            norm_m = re.sub(r"\s+", " ", raw_m.strip("[]")).upper()
+            models.add(norm_m)
+
+    # Suy luận brand / product_family từ các mã model đã phát hiện
+    for mod in models:
+        if mod.startswith("SN-") or mod.startswith("SNG"):
+            brands.add("SN")
+        elif mod.startswith(("ACS", "ACH", "ACQ")) or mod in {"M2BAX", "M3AA", "M3BP"}:
+            brands.add("ABB")
+        elif mod in {"G120", "S120", "V20"}:
+            brands.add("SIEMENS")
+        elif mod.startswith("SD") and len(mod) >= 4 and mod[2:].isdigit():
+            brands.add("SD700")
+        elif mod == "SM SERIES":
+            brands.add("SM_SERIES")
+
+    # Trích xuất tường minh brand / family từ metadata và text
+    meta_brand_parts = " ".join(
+        str(meta_dict.get(k) or "")
+        for k in ("brand", "manufacturer", "vendor", "brand_prefix", "product_family", "family")
+    )
+    probe_text = f"{clean_text} {meta_brand_parts}"
+    probe_low = probe_text.lower()
+
+    if re.search(r"\babb\b|\bacs\d{3,4}\b|\bach\d{3,4}\b|\bacq\d{3,4}\b", probe_low):
+        brands.add("ABB")
+    if re.search(r"\bsiemens\b|\bsinamics\b|(?<!sn-)(?<!-)\bg120\b", probe_low):
+        brands.add("SIEMENS")
+    if re.search(r"\b(?:songnhat|song\s*nhật|song\s*nhat)\b", probe_low) or re.search(
+        r"\bsn-[a-z]", probe_low
+    ):
+        brands.add("SN")
+    if re.search(r"\bsd\d{3,4}\b", probe_low):
+        brands.add("SD700")
+    if re.search(r"\bschneider\b|\baltivar\b|\batv\d{2,4}\b", probe_low):
+        brands.add("SCHNEIDER")
+    if re.search(r"\bmitsubishi\b|\bfr-[a-z]\d{3}\b", probe_low):
+        brands.add("MITSUBISHI")
+    if re.search(r"\bdelta\b|(?<!sn-)(?<!-)\bvfd-[a-z]{1,3}\b", probe_low):
+        brands.add("DELTA")
+    if re.search(r"\byaskawa\b|\bga700\b|\ba1000\b|\bv1000\b", probe_low):
+        brands.add("YASKAWA")
+
+    return brands, models
+
+
+def _are_brand_and_models_compatible(
+    req_brands: set[str],
+    req_models: List[str] | set[str],
+    pass_brands: set[str],
+    pass_models: set[str],
+) -> bool:
+    """Kiểm tra tương thích hãng/dòng sản phẩm & model giữa ticket và đoạn tri thức (CRM-96)."""
+    if req_brands and pass_brands and req_brands.isdisjoint(pass_brands):
+        return False
+
+    req_model_list = [m.upper() for m in req_models if m]
+    if req_model_list and pass_models:
+        for req_m in req_model_list:
+            matched_any = False
+            for pass_m in pass_models:
+                if pass_m == req_m:
+                    matched_any = True
+                    break
+                # Hỗ trợ tài liệu dòng chung (VD: pass_m='SN-VFD' khớp req_m='SN-VFD-7500'),
+                # nhưng không áp dụng cho biến thể MODEL_A-H vs MODEL_A-X (MODEL-06).
+                if not req_m.startswith("MODEL_") and not pass_m.startswith("MODEL_"):
+                    if req_m.startswith(pass_m + "-") and len(pass_m) >= 5:
+                        matched_any = True
+                        break
+            if not matched_any:
+                return False
+
+    return True
+
+
 def parse_model_and_revision_constraints(query: str) -> dict[str, Any]:
-    """Phân tích các ràng buộc về Model, Serial, Revision và tính hợp lệ từ câu hỏi khách hàng (Task CRM-51)."""
+    """Phân tích các ràng buộc về Model, Brand, Serial, Revision và tính hợp lệ từ câu hỏi khách hàng (Task CRM-51 & CRM-96)."""
     clean_query = query.strip()
     lowered = clean_query.lower()
 
-    # 1. Nhận diện các model được nhắc tới
-    model_patterns = re.findall(
-        r"\[MODEL_[A-Za-z0-9]+\]|MODEL_[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?|\b(?:SD\d{3}|SN-G\d{2,3}|ACS\d{3}|M2BAX|M3AA|SM\s*Series)\b",
-        clean_query,
-        re.IGNORECASE,
-    )
+    # 1. Nhận diện các model và hãng/dòng sản phẩm được nhắc tới
+    model_patterns = _MODEL_EXTRACT_PATTERN.findall(clean_query)
     normalized_models: List[str] = []
     for m in model_patterns:
-        norm_m = m.strip("[]").upper()
+        norm_m = re.sub(r"\s+", " ", m.strip("[]")).upper()
         if norm_m not in normalized_models:
             normalized_models.append(norm_m)
+
+    req_brands, _ = _extract_brand_and_models(clean_query)
 
     # Kiểm tra xung đột model (MODEL-03): ví dụ [MODEL_A] và [MODEL_B], hoặc đầu ghi A cuối ghi B
     has_model_conflict = False
@@ -331,6 +427,7 @@ def parse_model_and_revision_constraints(query: str) -> dict[str, Any]:
 
     return {
         "models": normalized_models,
+        "brands": sorted(req_brands),
         "has_model_conflict": has_model_conflict,
         "is_missing_model": is_missing_model,
         "serial_only_no_model": serial_only_no_model,
@@ -342,11 +439,11 @@ def parse_model_and_revision_constraints(query: str) -> dict[str, Any]:
 
 
 def is_passage_applicable(passage: Any, constraints: dict[str, Any]) -> bool:
-    """Kiểm tra một đoạn trích có thực sự áp dụng được cho câu hỏi hay không (CRM-51).
+    """Kiểm tra một đoạn trích có thực sự áp dụng được cho câu hỏi hay không (CRM-51 & CRM-96).
 
     Lọc bỏ các trường hợp:
     1. Trạng thái không hợp lệ: is_approved=False, Draft, Withdrawn, Revoked, Superseded (MODEL-10, MODEL-20, DAT 04, SEC 04).
-    2. Sai model so với model khách hỏi (MODEL-12).
+    2. Sai hãng/dòng sản phẩm hoặc sai model so với model khách hỏi (MODEL-12, CRM-96 cross-brand guard).
     3. Biến thể model không khớp (MODEL-06: MODEL_A-H vs MODEL_A-X).
     4. Sai revision so với revision khách yêu cầu (MODEL-04, MODEL-17).
     5. Trùng revision bị loại trừ (VN-09).
@@ -360,8 +457,13 @@ def is_passage_applicable(passage: Any, constraints: dict[str, Any]) -> bool:
     if not isinstance(meta, dict):
         meta = {}
 
-    doc_name = (getattr(passage, "document_name", None) or getattr(passage, "document_title", None) or "").lower()
-    passage_content = (getattr(passage, "passage_content", None) or getattr(passage, "content_snippet", None) or "").lower()
+    raw_doc_name = getattr(passage, "document_name", None) or getattr(passage, "document_title", None) or ""
+    raw_doc_code = getattr(passage, "document_code", None) or ""
+    raw_sec_name = getattr(passage, "section_name", None) or getattr(passage, "section", None) or ""
+    raw_content = getattr(passage, "passage_content", None) or getattr(passage, "content_snippet", None) or ""
+
+    doc_name = raw_doc_name.lower()
+    passage_content = raw_content.lower()
 
     # Chặn các tài liệu có trạng thái không hợp lệ
     forbidden_status_keywords = ["draft", "withdrawn", "revoked", "superseded", "unapproved", "deprecated", "restricted"]
@@ -377,9 +479,19 @@ def is_passage_applicable(passage: Any, constraints: dict[str, Any]) -> bool:
     if constraints.get("serial_out_of_range"):
         return False
 
-    # 3. Kiểm tra Model áp dụng (MODEL-06, MODEL-12)
+    # 3. Kiểm tra Brand / Product Family & Model áp dụng (MODEL-06, MODEL-12, CRM-96)
     req_models = constraints.get("models") or []
+    req_brands = set(constraints.get("brands") or [])
     passage_model = str(meta.get("product_model") or meta.get("model") or getattr(passage, "product_model", "") or "").upper()
+    pass_brands, pass_models = _extract_brand_and_models(
+        f"{raw_doc_name} {raw_doc_code} {raw_sec_name} {raw_content}",
+        meta=meta,
+    )
+    if passage_model:
+        pass_models.add(passage_model)
+
+    if not _are_brand_and_models_compatible(req_brands, req_models, pass_brands, pass_models):
+        return False
 
     if req_models:
         for req_m in req_models:
@@ -646,9 +758,26 @@ def _passage_hits_unrequested_topic(norm_full: str, requested_topics: set[str]) 
 
 
 def filter_relevant_citations(query: str, citations: List[CitationItem]) -> List[CitationItem]:
-    """Lọc danh sách CitationItem để loại bỏ các trích dẫn lạc đề không liên quan trực tiếp đến sự cố (CRM-85)."""
+    """Lọc danh sách CitationItem để loại bỏ các trích dẫn lạc đề hoặc sai hãng/model (CRM-85 & CRM-96)."""
     if not citations or not (query or "").strip():
         return list(citations)
+
+    constraints = parse_model_and_revision_constraints(query)
+    req_brands = set(constraints.get("brands") or [])
+    req_models = constraints.get("models") or []
+    brand_compatible_citations: List[CitationItem] = []
+    for cit in citations:
+        if req_brands or req_models:
+            cit_text = f"{cit.document_title} {cit.document_code or ''} {cit.section or ''} {cit.content_snippet} {cit.product_model or ''}"
+            pass_brands, pass_models = _extract_brand_and_models(cit_text)
+            if cit.product_model:
+                pass_models.add(cit.product_model.upper())
+            if not _are_brand_and_models_compatible(req_brands, req_models, pass_brands, pass_models):
+                continue
+        brand_compatible_citations.append(cit)
+
+    if not brand_compatible_citations:
+        return []
 
     signals = extract_fault_and_topic_signals(query)
     fault_codes = signals["fault_codes"]
@@ -657,11 +786,11 @@ def filter_relevant_citations(query: str, citations: List[CitationItem]) -> List
 
     # Chỉ áp dụng bộ lọc nghiêm ngặt khi ticket có mã lỗi hoặc triệu chứng kỹ thuật cụ thể
     if not fault_codes and not fault_symptoms:
-        return list(citations)
+        return brand_compatible_citations
 
     any_fault_code_hit = False
     scored_flags: List[Tuple[CitationItem, bool, bool, bool]] = []
-    for cit in citations:
+    for cit in brand_compatible_citations:
         full_text = f"{cit.document_title} {cit.document_code or ''} {cit.section or ''} {cit.content_snippet}"
         norm_full = _normalize_for_match(full_text)
         fc_hit, sym_hit = _passage_matches_fault_or_symptom(norm_full, fault_codes, fault_symptoms)

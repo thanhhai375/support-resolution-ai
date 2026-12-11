@@ -41,7 +41,17 @@ from app.camunda.worker import (  # noqa: E402
     get_process_status,
     start_ticket_triage_process,
 )
-from app.services.copilot_engine import run_copilot_pipeline  # noqa: E402
+from app.services.copilot_engine import (  # noqa: E402
+    DEFAULT_MODEL_VERSION,
+    DEFAULT_PROMPT_VERSION,
+    build_manual_fallback,
+    run_copilot_pipeline,
+)
+from app.services.procedural_whitelist import (  # noqa: E402
+    PROCEDURAL_WHITELIST,
+    build_procedural_metadata,
+    enforce_whitelist_approval_integrity,
+)
 
 # In-memory fallback cache for approval packages when running without DB (e.g. standalone unit tests)
 _APPROVAL_CACHE: dict[str, dict[str, Any]] = {}
@@ -56,6 +66,7 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
     """Record a newly generated Copilot Support Package as PENDING in the fallback cache."""
     key = str(ticket_id)
     draft_text = package_dict.get("draft") or package_dict.get("draft_response") or ""
+    proc_meta = package_dict.get("procedural_metadata") or package_dict.get("whitelist_verification")
     _APPROVAL_CACHE[key] = {
         "ticket_id": key,
         "intent": package_dict.get("intent") or "TECHNICAL_ESCALATION",
@@ -66,6 +77,16 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
         "next_step": package_dict.get("next_step"),
         "status": package_dict.get("status", "COMPLETED"),
         "hold_reason": package_dict.get("hold_reason"),
+        "hold_reason_code": package_dict.get("hold_reason_code"),
+        "manual_fallback": package_dict.get("manual_fallback"),
+        "model_version": package_dict.get("model_version") or DEFAULT_MODEL_VERSION,
+        "prompt_version": package_dict.get("prompt_version") or DEFAULT_PROMPT_VERSION,
+        "token_usage": dict(package_dict.get("token_usage") or {}),
+        "latency_ms": package_dict.get("latency_ms"),
+        "grounding_score": package_dict.get("grounding_score"),
+        "quarantined_passages": list(package_dict.get("quarantined_passages") or []),
+        "procedural_metadata": dict(proc_meta) if isinstance(proc_meta, dict) else None,
+        "whitelist_verification": dict(proc_meta) if isinstance(proc_meta, dict) else None,
         "is_hazard_escalated": bool(package_dict.get("is_hazard_escalated", False)),
         "approval_status": "PENDING",
         "rejection_reason": None,
@@ -356,7 +377,15 @@ class ApproveRequest(BaseModel):
     draft: Optional[str] = Field(
         default=None,
         min_length=1,
-        validation_alias=AliasChoices("draft", "approved_text", "approvedText"),
+        validation_alias=AliasChoices(
+            "draft",
+            "edited_draft",
+            "editedDraft",
+            "approved_text",
+            "approvedText",
+            "draft_response",
+            "draftResponse",
+        ),
     )
     intended_recipient: Optional[str] = Field(
         default=None,
@@ -402,6 +431,74 @@ def _to_uuid(ticket_id: str) -> uuid.UUID:
         return uuid.uuid5(uuid.NAMESPACE_DNS, str(ticket_id))
 
 
+async def _resolve_ticket_uuid_in_session(session: AsyncSession, ticket_id: str) -> uuid.UUID:
+    """Resolve `ticket_id` whether it is a UUID string, a Ticket.ticket_number, or a business key."""
+    try:
+        return uuid.UUID(str(ticket_id))
+    except ValueError:
+        try:
+            from models import Ticket
+
+            t_obj = (
+                await session.execute(select(Ticket).where(Ticket.ticket_number == str(ticket_id)))
+            ).scalars().first()
+            if t_obj is not None:
+                return t_obj.id
+        except Exception:
+            pass
+        return uuid.uuid5(uuid.NAMESPACE_DNS, str(ticket_id))
+
+
+def _infer_hold_reason_code(hold_reason: Optional[str]) -> Optional[str]:
+    if not hold_reason:
+        return None
+    low = hold_reason.lower()
+    if "sup-02" in low or "tiên quyết" in low or "exact_model" in low:
+        return "SUP_02_MISSING_PREREQUISITES"
+    if "annex b" in low or "altered procedure" in low:
+        return "ANNEX_B_ALTERED_PROCEDURE"
+    if "ngân sách" in low or "budget" in low:
+        return "BUDGET_EXHAUSTED"
+    if "2 lượt gọi" in low or "model calls" in low:
+        return "PACKAGE_CALL_CAP_EXCEEDED"
+    if "8,000" in low or "8000" in low or "ngữ cảnh" in low or "context" in low:
+        return "CONTEXT_CAP_EXCEEDED"
+    if "1,200" in low or "output" in low:
+        return "OUTPUT_CAP_EXCEEDED"
+    if "timeout" in low:
+        return "PROVIDER_TIMEOUT"
+    if "provider" in low:
+        return "PROVIDER_UNAVAILABLE"
+    return "HOLD_POLICY_TRIGGERED"
+
+
+def _resolve_package_procedural_metadata(
+    pkg_proc_meta: Any, draft_text: str
+) -> Optional[dict[str, Any]]:
+    """Return complete procedural_metadata dict from persisted JSON or signed snippet tag."""
+    if isinstance(pkg_proc_meta, dict) and pkg_proc_meta:
+        meta = dict(pkg_proc_meta)
+        snippet_id = str(meta.get("snippet_id") or "").strip()
+        if snippet_id and snippet_id in PROCEDURAL_WHITELIST:
+            canonical = build_procedural_metadata(PROCEDURAL_WHITELIST[snippet_id])
+            # Preserve persisted signature_hash if tampered/custom, otherwise hydrate missing fields
+            for key, val in canonical.items():
+                meta.setdefault(key, val)
+            if meta.get("signature_hash") == canonical["signature_hash"]:
+                meta["signature_verified"] = canonical["signature_verified"]
+            else:
+                meta["signature_verified"] = False
+        return meta
+
+    tag_match = re.search(r"\[snippet_id\s*:\s*([A-Za-z0-9._-]+)\]", draft_text or "", re.IGNORECASE)
+    if tag_match:
+        snippet_id = tag_match.group(1).strip()
+        entry = PROCEDURAL_WHITELIST.get(snippet_id)
+        if entry is not None:
+            return build_procedural_metadata(entry)
+    return None
+
+
 def _normalize_approval_status(raw_status: Optional[str]) -> str:
     upper = (raw_status or "PENDING").strip().upper()
     if upper in {"PENDING", "APPROVED", "REJECTED"}:
@@ -417,26 +514,27 @@ async def _load_approval_from_db(
 ) -> Optional[dict[str, Any]]:
     """Fetch the latest `CopilotPackage` row for `ticket_id` if available."""
     try:
-        from models import CopilotPackage
+        from models import CopilotPackage, Ticket
 
-        pkg_id = _to_uuid(ticket_id)
-
-        async def _query(session: AsyncSession) -> Optional[CopilotPackage]:
+        async def _query(session: AsyncSession) -> tuple[Optional[CopilotPackage], Optional[Ticket]]:
+            pkg_id = await _resolve_ticket_uuid_in_session(session, ticket_id)
             stmt = (
                 select(CopilotPackage)
                 .where(CopilotPackage.ticket_id == pkg_id)
                 .order_by(CopilotPackage.updated_at.desc(), CopilotPackage.created_at.desc())
             )
-            return (await session.execute(stmt)).scalars().first()
+            pkg_row = (await session.execute(stmt)).scalars().first()
+            ticket_row = (await session.execute(select(Ticket).where(Ticket.id == pkg_id))).scalars().first()
+            return pkg_row, ticket_row
 
         if db is not None:
-            pkg = await _query(db)
+            pkg, ticket_row = await _query(db)
         else:
             import app.main as app_main
 
             await app_main.ensure_db_initialized()
             async with app_main.AsyncSessionLocal() as session:
-                pkg = await _query(session)
+                pkg, ticket_row = await _query(session)
 
         if pkg is None:
             return None
@@ -444,6 +542,31 @@ async def _load_approval_from_db(
         status_upper = _normalize_approval_status(pkg.approval_status)
         reviewed_iso = pkg.reviewed_at.isoformat() if pkg.reviewed_at else None
         draft_text = pkg.draft or pkg.draft_response or ""
+        pkg_status_upper = str(pkg.package_status or "COMPLETED").strip().upper()
+
+        hold_reason_code = getattr(pkg, "hold_reason_code", None)
+        if pkg_status_upper == "HOLD" and not hold_reason_code:
+            hold_reason_code = _infer_hold_reason_code(pkg.hold_reason)
+
+        manual_fallback = getattr(pkg, "manual_fallback", None)
+        if pkg_status_upper == "HOLD" and not manual_fallback:
+            fallback_source = ""
+            if ticket_row is not None:
+                fallback_source = " ".join(
+                    part.strip()
+                    for part in (getattr(ticket_row, "subject", None) or "", getattr(ticket_row, "description", None) or "")
+                    if part and part.strip()
+                )
+            if not fallback_source:
+                fallback_source = pkg.case_summary or ""
+            manual_fallback = build_manual_fallback(fallback_source)
+
+        model_version = getattr(pkg, "model_version", None) or DEFAULT_MODEL_VERSION
+        prompt_version = getattr(pkg, "prompt_version", None) or DEFAULT_PROMPT_VERSION
+        proc_meta = _resolve_package_procedural_metadata(
+            getattr(pkg, "procedural_metadata", None), draft_text
+        )
+
         expired, exp_dt = (
             ticket_repository.is_approval_expired(
                 getattr(pkg, "approval_expires_at", None),
@@ -484,6 +607,16 @@ async def _load_approval_from_db(
             "next_step": pkg.next_step,
             "status": pkg.package_status or "COMPLETED",
             "hold_reason": pkg.hold_reason,
+            "hold_reason_code": hold_reason_code,
+            "manual_fallback": manual_fallback,
+            "model_version": model_version,
+            "prompt_version": prompt_version,
+            "token_usage": dict(getattr(pkg, "token_usage", None) or {}),
+            "latency_ms": getattr(pkg, "latency_ms", None),
+            "grounding_score": getattr(pkg, "grounding_score", None),
+            "procedural_metadata": proc_meta,
+            "whitelist_verification": proc_meta,
+            "is_hazard_escalated": bool(getattr(ticket_row, "is_hazard_escalated", False)) if ticket_row is not None else False,
             "approval_status": status_upper,
             "rejection_reason": pkg.review_note if status_upper == "REJECTED" else None,
             "approved_by": pkg.reviewed_by if status_upper == "APPROVED" else None,
@@ -559,9 +692,9 @@ async def _persist_decision_inner(
         from models import CopilotPackage, KnowledgePassage, Ticket
 
         ts = reviewed_at or datetime.now(timezone.utc)
-        pkg_id = _to_uuid(ticket_id)
 
         async def _apply(session: AsyncSession) -> tuple[bool, dict[str, Any]]:
+            pkg_id = await _resolve_ticket_uuid_in_session(session, ticket_id)
             pkg = (
                 await session.execute(
                     select(CopilotPackage)
@@ -714,6 +847,14 @@ async def _review(
     record = await _load_approval_from_db(ticket_id, db=db) or _APPROVAL_CACHE.get(str(ticket_id))
     if record and record.get("status") == "HOLD":
         raise HTTPException(status_code=409, detail="Copilot package is on hold")
+    if approved and record:
+        existing_draft_text = record.get("draft_response") or record.get("draft") or ""
+        final_draft_text = draft if draft is not None else existing_draft_text
+        enforce_whitelist_approval_integrity(
+            final_draft=final_draft_text,
+            procedural_metadata=record.get("procedural_metadata") or record.get("whitelist_verification"),
+            existing_draft=existing_draft_text,
+        )
     reviewed_dt = datetime.now(timezone.utc)
     reviewed_iso = reviewed_dt.isoformat()
 

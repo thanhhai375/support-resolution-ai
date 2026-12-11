@@ -232,11 +232,19 @@ class CopilotPackageResponse(BaseModel):
         default_factory=list,
         description="Danh sách các passage bị cách ly kèm lý do (vượt giới hạn ký tự hoặc token budget)",
     )
+    procedural_metadata: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="Metadata xác minh quy trình Whitelist đã ký (CRM-94 / CRM-96)",
+    )
+    whitelist_verification: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="Alias tương thích của procedural_metadata cho Frontend (CRM-96)",
+    )
 
     @model_validator(mode="before")
     @classmethod
     def sync_draft_fields(cls, data: Any) -> Any:
-        """Đồng bộ các thuộc tính draft, draft_response và draft_reply."""
+        """Đồng bộ các thuộc tính draft, draft_response, draft_reply và procedural_metadata."""
         if isinstance(data, dict):
             # Lấy nội dung draft từ bất kỳ trường nào có sẵn
             content = data.get("draft") or data.get("draft_response") or data.get("draft_reply") or ""
@@ -250,6 +258,10 @@ class CopilotPackageResponse(BaseModel):
                     data["draft_reply"] = ""
                 else:
                     data["draft_reply"] = content
+            proc_meta = data.get("procedural_metadata") or data.get("whitelist_verification")
+            if proc_meta is not None:
+                data["procedural_metadata"] = proc_meta
+                data["whitelist_verification"] = proc_meta
         return data
 
     @field_validator("draft", "draft_response")
