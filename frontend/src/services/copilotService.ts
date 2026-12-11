@@ -29,6 +29,23 @@ interface ManualFallback {
   response_template?: string
 }
 
+interface ProceduralMetadata {
+  is_whitelisted: boolean
+  signature_verified: boolean
+  snippet_id?: string
+  exact_model?: string
+  signature_hash?: string
+  verified_prerequisites: string[]
+  locked_verbatim_text?: string
+  verbatim_text_vi?: string
+  warnings?: string[]
+  editable_boundaries?: {
+    allow_edit_intro_outro?: boolean
+    allow_edit_procedure_body?: boolean
+    allow_edit_warnings?: boolean
+  }
+}
+
 export interface CopilotDraft {
   outcome_status?: OutcomeStatus
   outcome_evidence?: OutcomeEvidence
@@ -45,6 +62,7 @@ export interface CopilotDraft {
   hold_reason?: string
   hold_reason_code?: string
   manual_fallback?: ManualFallback
+  procedural_metadata?: ProceduralMetadata
   model_version?: string
   missing_facts?: string[]
   next_step?: string
@@ -79,14 +97,48 @@ function parseManualFallback(value: unknown): ManualFallback | undefined {
   return { search_keywords, response_template }
 }
 
+function parseProceduralMetadata(value: unknown): ProceduralMetadata | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const item = value as Record<string, unknown>
+  const rawBoundaries = item.editable_boundaries
+  const boundaries = rawBoundaries && typeof rawBoundaries === 'object' && !Array.isArray(rawBoundaries)
+    ? rawBoundaries as Record<string, unknown> : undefined
+  const boundary = (key: string) => typeof boundaries?.[key] === 'boolean' ? boundaries[key] : undefined
+  const warnings = textList(item.warnings)
+  return {
+    is_whitelisted: item.is_whitelisted === true,
+    signature_verified: item.signature_verified === true,
+    snippet_id: optionalText(item.snippet_id),
+    exact_model: optionalText(item.exact_model),
+    signature_hash: optionalText(item.signature_hash),
+    verified_prerequisites: textList(item.verified_prerequisites),
+    locked_verbatim_text: verbatimText(item.locked_verbatim_text),
+    verbatim_text_vi: verbatimText(item.verbatim_text_vi),
+    warnings: Array.isArray(item.warnings) && item.warnings.length === warnings.length ? warnings : undefined,
+    editable_boundaries: boundaries ? {
+      allow_edit_intro_outro: boundary('allow_edit_intro_outro'),
+      allow_edit_procedure_body: boundary('allow_edit_procedure_body'),
+      allow_edit_warnings: boundary('allow_edit_warnings'),
+    } : undefined,
+  }
+}
+
 export function getWhitelistDraft(data: CopilotDraft) {
   if (data.status === 'HOLD') return undefined
-  // CRM-94 renders this header before the verbatim content and mandatory warnings.
-  const snippetId = /^\[snippet_id:([^\s\[\]]+)\]\r?\n/.exec(data.draft)?.[1]
-  // The engine marks the whitelist path with this suffix. A header alone only triggers a lock.
-  const fromWhitelist = data.model_version?.endsWith('-whitelist') === true
-  if (!fromWhitelist && (!snippetId || data.model_version)) return undefined
-  return { snippetId, verified: fromWhitelist && Boolean(snippetId) }
+  const metadata = data.procedural_metadata
+  const header = /^\[snippet_id[ \t]*:[ \t]*([^\s\[\]]+)\]\r?\n/i.exec(data.draft)
+  const legacyLock = data.model_version?.endsWith('-whitelist') || (header && !data.model_version)
+  const metadataLock = metadata && (metadata.is_whitelisted || metadata.snippet_id || metadata.signature_hash || metadata.signature_verified)
+  if (!legacyLock && !metadataLock) return undefined
+
+  const content = data.draft.slice(header?.[0].length ?? 0)
+  const verbatim = metadata?.verbatim_text_vi
+  const contentMatches = Boolean(verbatim && content.includes(verbatim) &&
+    metadata?.warnings?.every(warning => content.includes(warning)))
+  const verified = Boolean(metadata?.is_whitelisted && metadata.signature_verified &&
+    metadata.snippet_id && metadata.exact_model && /^[0-9a-f]{64}$/i.test(metadata.signature_hash ?? '') &&
+    (!header || header[1] === metadata.snippet_id) && contentMatches)
+  return { snippetId: metadata?.snippet_id ?? header?.[1], metadata, content, contentMatches, verified }
 }
 
 function parseOutcome(value: unknown): OutcomeStatus | undefined {
@@ -159,6 +211,9 @@ function parsePackage(value: unknown, fromApproval = true): CopilotDraft {
     hold_reason: verbatimText(item.hold_reason),
     hold_reason_code: optionalText(item.hold_reason_code),
     manual_fallback: status === 'HOLD' ? parseManualFallback(item.manual_fallback) : undefined,
+    // The approval GET is authoritative for verification and uses the same schema as generate.
+    procedural_metadata: status === 'COMPLETED'
+      ? parseProceduralMetadata(item.procedural_metadata ?? item.whitelist_verification) : undefined,
     model_version: optionalText(item.model_version),
     rejection_reason: optionalText(item.rejection_reason) ?? null,
     missing_facts: textList(item.missing_facts),
@@ -295,8 +350,12 @@ export async function reviewCopilot(ticket: Ticket, token: string | null, curren
   if (!token || !ticket.backendId) throw new Error('Thiếu phiên đăng nhập hoặc UUID ticket.')
   if (whitelist) {
     const saved = await getCopilot(ticket, token)
+    const freshWhitelist = saved && getWhitelistDraft(saved)
     if (!saved || saved.status === 'HOLD' || saved.draft !== current.draft || saved.intent !== current.intent ||
-      (saved.model_version && saved.model_version !== current.model_version)) {
+      (saved.model_version && saved.model_version !== current.model_version) ||
+      (action === 'approve' && (!freshWhitelist?.verified ||
+        freshWhitelist.snippetId !== whitelist.snippetId ||
+        freshWhitelist.metadata?.signature_hash !== whitelist.metadata?.signature_hash))) {
       throw new Error('Quy trình từ Backend đã thay đổi. Vui lòng đồng bộ trước khi gửi xét duyệt.')
     }
   }

@@ -1,8 +1,8 @@
-import { ArrowRight, ArrowUpRight, BookOpen, Check, CircleHelp, ClipboardList, Download, FileText, Info, LoaderCircle, Lock, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, BookOpen, Check, CircleCheck, CircleHelp, ClipboardList, Copy, Download, FileText, Info, LoaderCircle, Lock, Pencil, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { createDemoToken, DEMO_EMAIL, DEMO_PASSWORD } from '../auth/demo'
 import type { UserRole } from '../auth/token'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { Ticket } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
 import { approvalBlockReason, CopilotApiError, outcomeLabels, getCopilotOutcome, updateCopilotOutcome, exportCopilotPdf, getCopilot, getWhitelistDraft, isCopilotDemo, printDemoCopilotPdf, reviewCopilot, type CopilotDraft, type OutcomeStatus } from '../services/copilotService'
@@ -112,12 +112,56 @@ function ProcedureContent({ text }: { text: string }) {
   </ol>
 }
 
-function WhitelistDetails({ data, whitelist }: { data: CopilotDraft; whitelist: NonNullable<ReturnType<typeof getWhitelistDraft>> }) {
+function WhitelistSignature({ hash }: { hash: string }) {
+  const tooltipId = useId()
+  const [copyMessage, setCopyMessage] = useState('')
+  const [tooltipDismissed, setTooltipDismissed] = useState(false)
+  const displayHash = hash.length > 18 ? `${hash.slice(0, 10)}…${hash.slice(-8)}` : hash
+
+  async function copyHash() {
+    try {
+      await navigator.clipboard.writeText(hash)
+      setCopyMessage('Đã sao chép mã SHA-256.')
+    } catch {
+      setCopyMessage('Không sao chép được mã SHA-256.')
+    }
+  }
+
+  return <div className="copilot-whitelist-signature">
+    <dt>Mã băm SHA-256</dt>
+    <dd>
+      <div className="copilot-whitelist-hash" data-tooltip-dismissed={tooltipDismissed} onMouseLeave={() => setTooltipDismissed(false)}>
+        <code>{displayHash}</code>
+        <button type="button" className="copilot-whitelist-copy" aria-label="Sao chép mã SHA-256" aria-describedby={tooltipId}
+          onClick={() => void copyHash()} onBlur={() => setTooltipDismissed(false)}
+          onKeyDown={event => { if (event.key === 'Escape') setTooltipDismissed(true) }}>
+          <Copy size={16} aria-hidden="true" /> <span>Sao chép</span>
+        </button>
+        <code id={tooltipId} className="copilot-whitelist-tooltip" role="tooltip">{hash}</code>
+      </div>
+      <p className="copilot-whitelist-copy-message" aria-live="polite">{copyMessage}</p>
+    </dd>
+  </div>
+}
+
+function WhitelistDetails({ whitelist }: { whitelist: NonNullable<ReturnType<typeof getWhitelistDraft>> }) {
   // Split presentation only. Review continues to send the original draft.
-  const text = whitelist.snippetId ? data.draft.slice(data.draft.indexOf('\n') + 1) : data.draft
-  const warningStart = text.search(/^[ \t]*CẢNH BÁO:/m)
+  const { content: text, metadata } = whitelist
+  const body = metadata?.verbatim_text_vi
+  const firstWarning = metadata?.warnings?.[0]
+  const warningOffset = whitelist.contentMatches && body && firstWarning
+    ? text.indexOf(firstWarning, text.indexOf(body) + body.length) : -1
+  const warningStart = warningOffset < 0 ? text.search(/^[ \t]*CẢNH BÁO:/m) : warningOffset
   const procedure = warningStart < 0 ? text : text.slice(0, warningStart)
   const warning = warningStart < 0 ? undefined : text.slice(warningStart)
+  const prerequisites = metadata?.verified_prerequisites ?? []
+  const PrerequisiteIcon = whitelist.verified ? CircleCheck : Info
+  const boundaries = metadata?.editable_boundaries
+  const editScope = [
+    { label: 'Mở đầu và kết thúc', allowed: boundaries?.allow_edit_intro_outro },
+    { label: 'Nội dung quy trình', allowed: boundaries?.allow_edit_procedure_body },
+    { label: 'Cảnh báo bắt buộc', allowed: boundaries?.allow_edit_warnings },
+  ].filter(({ allowed }) => allowed !== undefined)
   return <section className="copilot-detail-card copilot-whitelist" aria-labelledby="copilot-whitelist-title">
     <header className="copilot-detail-header">
       <span className="enterprise-icon copilot-detail-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
@@ -128,20 +172,39 @@ function WhitelistDetails({ data, whitelist }: { data: CopilotDraft; whitelist: 
     </header>
     <div className="copilot-detail-badges">
       <span className={`copilot-detail-badge ${whitelist.verified ? 'is-verified' : 'is-unverified'}`}>
+        {whitelist.verified && <Check size={14} aria-hidden="true" />}
         {whitelist.verified ? 'Đã xác minh' : 'Chưa xác minh'}
       </span>
-      <span className="copilot-detail-badge"><Lock size={14} aria-hidden="true" /> Chỉ đọc</span>
+      <span className="copilot-detail-badge copilot-whitelist-protected"><Lock size={14} aria-hidden="true" /> Được bảo vệ</span>
     </div>
-    {whitelist.snippetId && <dl className="copilot-detail-meta">
-      <div><dt>snippet_id</dt><dd><code>{whitelist.snippetId}</code></dd></div>
+    {(whitelist.snippetId || metadata?.exact_model || metadata?.signature_hash) && <dl className="copilot-whitelist-meta" aria-label="Thông tin quy trình">
+      {whitelist.snippetId && <div><dt>Mã quy trình</dt><dd><code>{whitelist.snippetId}</code></dd></div>}
+      {metadata?.exact_model && <div><dt>Model áp dụng</dt><dd><code>{metadata.exact_model}</code></dd></div>}
+      {metadata?.signature_hash && <WhitelistSignature key={metadata.signature_hash} hash={metadata.signature_hash} />}
     </dl>}
     {!whitelist.verified && <p className="copilot-verification-note">
       <Info size={18} aria-hidden="true" /> Thiếu xác nhận nguồn quy trình từ Backend. Phê duyệt bị khóa.
     </p>}
     <section className="copilot-detail-section" aria-labelledby="copilot-prerequisites-title">
       <h4 id="copilot-prerequisites-title">Điều kiện tiên quyết</h4>
-      <p className="copilot-detail-muted">Backend chưa cung cấp danh sách điều kiện tiên quyết đã xác minh.</p>
+      {prerequisites.length > 0
+        ? <>
+          <p className="copilot-whitelist-source">Theo dữ liệu Backend cung cấp.</p>
+          <ul className="copilot-whitelist-checklist" role="list">{prerequisites.map((fact, index) => <li key={index}>
+            <PrerequisiteIcon size={17} aria-hidden="true" /><span>{fact}</span>
+          </li>)}</ul>
+        </>
+        : <p className="copilot-detail-muted">Backend chưa cung cấp danh sách điều kiện tiên quyết đã xác minh.</p>}
     </section>
+    {editScope.length > 0 && <section className="copilot-detail-section" aria-labelledby="copilot-edit-scope-title">
+      <h4 id="copilot-edit-scope-title">Phạm vi chỉnh sửa</h4>
+      <dl className="copilot-whitelist-scope">
+        {editScope.map(({ label, allowed }) => <div key={label}>
+          <dt>{allowed ? <Pencil size={16} aria-hidden="true" /> : <Lock size={16} aria-hidden="true" />}<span>{label}</span></dt>
+          <dd>{allowed ? 'Cho phép chỉnh sửa' : 'Khóa chỉnh sửa'}</dd>
+        </div>)}
+      </dl>
+    </section>}
     {procedure.trim() && <section className="copilot-detail-section" aria-labelledby="copilot-procedure-title">
       <h4 id="copilot-procedure-title">Các bước quy trình</h4>
       <ProcedureContent text={procedure} />
@@ -365,7 +428,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
       {data.is_hazard_escalated && <p role="alert" className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> Cảnh báo an toàn: cần chuyển xử lý chuyên trách.</p>}
       {!isHold && data.missing_facts && data.missing_facts.length > 0 && <div className="copilot-facts"><strong className="enterprise-icon-title"><ClipboardList size={16} aria-hidden="true" /> Thông tin AI cần bổ sung</strong><ul>{data.missing_facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div>}
       {isCopilotDemo(token) && <p className="crm30-helper">Dữ liệu demo. Phê duyệt được giữ trong phiên chạy; xuất PDF mở hộp thoại in, chọn Lưu dưới dạng PDF.</p>}
-      {!isHold && (whitelist ? <WhitelistDetails data={data} whitelist={whitelist} /> : <>
+      {!isHold && (whitelist ? <WhitelistDetails whitelist={whitelist} /> : <>
         <label className="crm30-label" htmlFor="copilot-draft">Nội dung phản hồi khách hàng</label>
         <textarea id="copilot-draft" className="crm30-editor motion-content-ready" rows={8} value={draft} readOnly={!canReview || busy || !(reviewable || reapproval)} onChange={event => setDraft(event.target.value)} />
         {dirty && <p className="crm30-helper">Có chỉnh sửa chưa lưu. Nội dung sẽ được gửi kèm khi phê duyệt hoặc từ chối.</p>}
