@@ -3,7 +3,35 @@ import { DEMO_AUTH_ENABLED } from '../auth/demo'
 import { knowledgeExcerpts, type KnowledgeExcerpt } from '../data/knowledge'
 import type { Ticket } from '../types/ticket'
 
+export const outcomeLabels = {
+  draft: 'Bản nháp', approved: 'Đã duyệt', exported: 'Đã xuất PDF',
+  action_reported: 'Đã báo cáo thực hiện', action_verified: 'Đã xác minh hành động',
+  awaiting_customer: 'Chờ khách hàng', customer_confirmed_resolved: 'Khách xác nhận đã xử lý',
+  administratively_closed: 'Đóng hành chính', reopened: 'Mở lại',
+} as const
+export type OutcomeStatus = keyof typeof outcomeLabels
+export interface OutcomeEvidence {
+  actor?: string
+  timestamp?: string
+  evidence_source?: string
+  note?: string
+  history?: Array<Omit<OutcomeEvidence, 'history'> & { outcome_status?: OutcomeStatus }>
+}
+export interface OutcomeUpdate {
+  outcome_status: OutcomeStatus
+  actor?: string
+  timestamp?: string
+  evidence_source?: string
+  note?: string
+}
 export interface CopilotDraft {
+  outcome_status?: OutcomeStatus
+  outcome_evidence?: OutcomeEvidence
+  approval_expires_at?: string | null
+  invalidation_reason?: string | null
+  is_approval_expired?: boolean
+  is_approval_valid?: boolean
+  can_export?: boolean
   intent: string
   draft: string
   citations: KnowledgeExcerpt[]
@@ -22,6 +50,33 @@ const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
 function optionalText(value: unknown) {
   return typeof value === 'string' ? value.trim() || undefined : undefined
+}
+
+function parseOutcome(value: unknown): OutcomeStatus | undefined {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(outcomeLabels, value) ? value as OutcomeStatus : undefined
+}
+function parseEvidence(value: unknown): OutcomeEvidence | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const item = value as Record<string, unknown>
+  const entry = (raw: Record<string, unknown>) => ({
+    actor: optionalText(raw.actor), timestamp: optionalText(raw.timestamp),
+    evidence_source: optionalText(raw.evidence_source), note: optionalText(raw.note),
+    outcome_status: parseOutcome(raw.outcome_status),
+  })
+  return { ...entry(item), history: Array.isArray(item.history) ? item.history.filter(v => v && typeof v === 'object' && !Array.isArray(v)).map(entry) : [] }
+}
+export function approvalBlockReason(data: CopilotDraft, now = Date.now()): string {
+  if (data.invalidation_reason) return `Phê duyệt bị vô hiệu hóa: ${data.invalidation_reason}`
+  if (data.is_approval_expired || (data.approval_status === 'APPROVED' && data.approval_expires_at && Date.parse(data.approval_expires_at) <= now)) return 'Phê duyệt đã hết hạn sau 1 ngày làm việc. Vui lòng duyệt lại trước khi xuất PDF.'
+  if (data.approval_status === 'APPROVED' && data.approval_expires_at && !Number.isFinite(Date.parse(data.approval_expires_at))) return 'Mốc hết hạn phê duyệt từ Backend không hợp lệ. Cần đồng bộ lại trước khi xuất PDF.'
+  if (data.approval_status === 'APPROVED' && (data.is_approval_valid === false || data.can_export === false)) return 'Phê duyệt không còn hiệu lực hoặc Backend không cho phép xuất PDF. Cần kiểm tra và duyệt lại.'
+  return ''
+}
+export class CopilotApiError extends Error {
+  constructor(public status: number, public detail: string) {
+    super(`Copilot API: HTTP ${status}. ${detail}`)
+    this.name = 'CopilotApiError'
+  }
 }
 
 function parsePackage(value: unknown): CopilotDraft {
@@ -54,6 +109,13 @@ function parsePackage(value: unknown): CopilotDraft {
   }
   return { intent: item.intent, draft: item.draft, citations,
     approval_status: decision,
+    outcome_status: parseOutcome(item.outcome_status),
+    outcome_evidence: parseEvidence(item.outcome_evidence),
+    approval_expires_at: optionalText(item.approval_expires_at) ?? null,
+    invalidation_reason: optionalText(item.invalidation_reason) ?? null,
+    is_approval_expired: typeof item.is_approval_expired === 'boolean' ? item.is_approval_expired : undefined,
+    is_approval_valid: typeof item.is_approval_valid === 'boolean' ? item.is_approval_valid : undefined,
+    can_export: typeof item.can_export === 'boolean' ? item.can_export : undefined,
     status: item.status === 'HOLD' ? 'HOLD' : 'COMPLETED',
     hold_reason: optionalText(item.hold_reason),
     rejection_reason: optionalText(item.rejection_reason) ?? null,
@@ -68,10 +130,28 @@ async function request(path: string, token: string | null, init?: RequestInit) {
     signal: AbortSignal.timeout(90000) })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    const detail = optionalText(body?.detail)
-    throw new Error(`Copilot API: HTTP ${response.status}. ${detail ?? (response.status === 403 ? 'Bạn không có quyền thực hiện thao tác này.' : 'Vui lòng kiểm tra Network.')}`)
+    const detail = optionalText(body?.invalidation_reason) ?? optionalText(body?.detail)
+    throw new CopilotApiError(response.status, detail ?? (response.status === 403 ? 'Bạn không có quyền thực hiện thao tác này.' : response.status === 422 ? 'Dữ liệu gửi lên không hợp lệ.' : 'Vui lòng kiểm tra Network.'))
   }
   return response
+}
+export async function getCopilotOutcome(ticket: Ticket, token: string | null): Promise<Pick<CopilotDraft, 'outcome_status' | 'outcome_evidence'>> {
+  if (!token || !ticket.backendId || isCopilotDemo(token)) throw new Error('Cần kết nối Backend để tải vòng đời đầu ra.')
+  const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/outcome`, token, { cache: 'no-store' })
+  const result = await response.json()
+  const status = parseOutcome(result.outcome_status)
+  if (!status) throw new Error('Trạng thái đầu ra từ Backend không hợp lệ.')
+  return { outcome_status: status, outcome_evidence: parseEvidence(result.outcome_evidence) }
+}
+export async function updateCopilotOutcome(ticket: Ticket, token: string | null, input: OutcomeUpdate): Promise<void> {
+  if (!token || !ticket.backendId || isCopilotDemo(token)) throw new Error('Cần kết nối Backend để ghi nhận kết quả.')
+  if (input.outcome_status === 'action_reported' || input.outcome_status === 'customer_confirmed_resolved') {
+    if (!input.actor?.trim() || !input.timestamp || !Number.isFinite(Date.parse(input.timestamp)) || !input.evidence_source?.trim()) throw new Error('Vui lòng nhập đủ người ghi nhận, thời điểm và nguồn chứng cứ.')
+  }
+  const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/outcome`, token, { method: 'PATCH', body: JSON.stringify(input) })
+  const result = await response.json()
+  if (result.outcome_status !== input.outcome_status) throw new Error('Backend chưa xác nhận trạng thái đầu ra mới.')
+  copilotPackageChanges.dispatchEvent(new Event('change'))
 }
 export async function getCopilot(ticket: Ticket, token: string | null, generate = false): Promise<CopilotDraft | null> {
   if (isCopilotDemo(token)) {
@@ -124,8 +204,8 @@ export async function getCopilot(ticket: Ticket, token: string | null, generate 
   pending.set(key, task)
   return task
 }
-export async function reviewCopilot(ticket: Ticket, token: string | null, current: CopilotDraft, action: 'approve' | 'reject', draft: string, reason: string): Promise<CopilotDraft> {
-  if (current.approval_status !== 'PENDING' || current.status === 'HOLD' || !draft.trim()) {
+export async function reviewCopilot(ticket: Ticket, token: string | null, current: CopilotDraft, action: 'approve' | 'reject', draft: string, reason: string, serverDeniedApproval = false): Promise<CopilotDraft> {
+  if ((current.approval_status !== 'PENDING' && !(action === 'approve' && current.approval_status === 'APPROVED' && (approvalBlockReason(current) || serverDeniedApproval))) || current.status === 'HOLD' || !draft.trim()) {
     throw new Error('Chỉ được xử lý bản nháp đang chờ duyệt và có nội dung.')
   }
   if (action === 'reject' && !reason.trim()) throw new Error('Vui lòng nhập lý do từ chối.')
@@ -144,18 +224,24 @@ export async function reviewCopilot(ticket: Ticket, token: string | null, curren
       throw new Error('Backend chưa xác nhận lưu trạng thái từ chối. Vui lòng liên hệ đội Backend.')
     }
     copilotPackageChanges.dispatchEvent(new Event('change'))
-    return { ...current, draft, approval_status: 'REJECTED', rejection_reason: reason.trim() }
+    const saved = await getCopilot(ticket, token)
+    if (!saved || saved.approval_status !== 'REJECTED') throw new Error('Không thể đồng bộ bản từ chối từ Backend.')
+    return saved
   }
   const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/approve`, token, { method: 'PATCH', body: JSON.stringify({ draft }) })
   const result = await response.json()
   if (result.persisted !== true || result.approval_status !== 'APPROVED') throw new Error('Backend chưa xác nhận đã lưu bản duyệt.')
   copilotPackageChanges.dispatchEvent(new Event('change'))
-  return { ...current, draft, approval_status: 'APPROVED', rejection_reason: null }
+  const saved = await getCopilot(ticket, token)
+  if (!saved || saved.approval_status !== 'APPROVED') throw new Error('Không thể đồng bộ bản duyệt từ Backend.')
+  return saved
 }
 export async function exportCopilotPdf(ticket: Ticket, token: string | null, data: CopilotDraft): Promise<void> {
   if (!data || data.approval_status !== 'APPROVED' || !data.draft.trim()) {
     throw new Error('Chỉ được xuất bản nháp đã duyệt.')
   }
+  const blocked = approvalBlockReason(data)
+  if (blocked) throw new Error(blocked)
   if (isCopilotDemo(token)) throw new Error('Chế độ demo không có tài liệu PDF thật từ Backend.')
   if (!ticket.backendId || !token) throw new Error('Thiếu phiên đăng nhập hoặc UUID ticket.')
   const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/export`, token)

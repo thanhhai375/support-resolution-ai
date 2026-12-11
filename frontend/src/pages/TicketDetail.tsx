@@ -97,6 +97,7 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
   const canDelete =
   role === 'MANAGER' || role === 'ADMIN'
   const ticket = tickets.find(item => item.id === ticketId)
+  const [outcomeRefresh, setOutcomeRefresh] = useState(0)
   const [reply, setReply] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deletingTicket, setDeletingTicket] = useState(false)
@@ -237,6 +238,7 @@ function toggleFact(fact: string) {
       )
 
       syncTicketDetail(updated)
+      setOutcomeRefresh(value => value + 1)
 
       setSaveSuccess('Đã lưu thay đổi ticket vào Backend.')
     } catch (error) {
@@ -285,6 +287,7 @@ function toggleFact(fact: string) {
         if (!backendId) throw new Error('Ticket thiếu UUID từ Backend.')
         const note = await createTicketNote(backendId, reply.trim())
         setNotes(current => [...current, note])
+        setOutcomeRefresh(value => value + 1)
       }
       setReply('')
     } catch (cause) {
@@ -354,12 +357,11 @@ return <div className="enterprise-page enterprise-detail">
       <ReviewApprovalPanel
         key={ticket.id}
         ticket={ticket}
-        onApproved={() =>
-          updateTicket({
-            ...ticket,
-            status: 'RESOLVED'
-          })
-        }
+        refreshVersion={outcomeRefresh}
+        onApproved={async () => {
+          if (!ticket.backendId || dataSource !== 'api') return
+          syncTicketDetail(await getTicketDetail(ticket.backendId))
+        }}
       />
       <section className="panel ticket-suggestion">
         <h2 className="enterprise-icon-title"><Bot size={18} aria-hidden="true" /> Đề xuất xử lý</h2>
