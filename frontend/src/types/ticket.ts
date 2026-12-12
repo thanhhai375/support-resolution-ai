@@ -10,6 +10,23 @@ export type TicketStatus =
 
 export type TicketPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT'
 
+export const ticketStatusLabels: Record<TicketStatus, string> = {
+  PENDING_REVIEW: 'Chờ duyệt',
+  PROCESSING: 'Đang xử lý',
+  HAZARD_ESCALATED: 'Đã chuyển cấp',
+  RESOLVED: 'Đã giải quyết',
+  AI_SOLVED: 'Đã giải quyết',
+  ESCALATED: 'Đã chuyển cấp',
+  CLOSED: 'Đã đóng',
+}
+
+export const ticketPriorityLabels: Record<TicketPriority, string> = {
+  LOW: 'Thấp',
+  MEDIUM: 'Trung bình',
+  HIGH: 'Cao',
+  URGENT: 'Khẩn cấp',
+}
+
 export interface TicketNote {
   id: string
   content: string

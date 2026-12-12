@@ -57,6 +57,8 @@ function normalizePriority(value: unknown): TicketPriority {
 function normalizeTicket(raw: unknown, index: number): Ticket {
   if (!isRecord(raw)) throw new Error(`Ticket tại vị trí ${index} không hợp lệ`)
   const responseTime = raw.responseTimeMinutes
+  const createdValue = raw.created_at ?? raw.createdAt
+  const createdTime = typeof createdValue === 'string' ? Date.parse(createdValue) : NaN
   const safetyLabel = raw.is_hazard_escalated ?? raw.safetyLabel ?? raw.safety_label
   const device = [raw.product_name, raw.productName, raw.device, raw.equipment]
     .find((value): value is string => typeof value === 'string' && Boolean(value.trim()))
@@ -75,13 +77,7 @@ function normalizeTicket(raw: unknown, index: number): Ticket {
 ),
     status: normalizeStatus(raw.status),
     priority: normalizePriority(raw.priority),
-    createdAt: String(
-  raw.created_at
-  ?? raw.createdAt
-  ?? raw.updated_at
-  ?? raw.updatedAt
-  ?? new Date().toISOString()
-),
+    createdAt: Number.isFinite(createdTime) ? new Date(createdTime).toISOString() : '',
     responseTimeMinutes: typeof responseTime === 'number' && Number.isFinite(responseTime) && responseTime >= 0 ? responseTime : null,
     device: device?.trim() ?? UNKNOWN_TICKET_DEVICE,
 
@@ -301,7 +297,6 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
     ...ticket,
     productId: ticket.productId ?? input.productId,
     customerName: input.customerName,
-    createdAt: String(raw.created_at ?? raw.createdAt ?? new Date().toISOString()),
     priority: input.priority,
   }
 }

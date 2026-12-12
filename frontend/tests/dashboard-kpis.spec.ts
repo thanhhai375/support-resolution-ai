@@ -2,7 +2,6 @@ import { expect, test, type Page } from '@playwright/test'
 
 const endpoint = '**/api/v1/admin/dashboard/kpis'
 const usefulLabel = 'Tỷ lệ hỗ trợ hữu ích'
-const escalationLabel = 'Tỷ lệ chuyển tuyến kỹ sư'
 const { CRM79_LIVE_ADMIN_EMAIL: liveEmail, CRM79_LIVE_ADMIN_PASSWORD: livePassword } = process.env
 
 // Live runs use a real access token, so keep it out of test traces.
@@ -29,12 +28,13 @@ async function mockWorkspace(page: Page, role = 'administrator') {
   await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'crm79', email, full_name: 'CRM-79', role } }))
   await page.route('**/api/tickets?*', route => route.fulfill({ json: { items: [ticket] } }))
   await page.route('**/api/tickets/options', route => route.fulfill({ json: { products: [], categories: [] } }))
+  await page.route('**/api/v1/dashboard/summary', route => route.fulfill({ status: 404 }))
   await page.route('**/api/tickets/ticket-kpi', route => route.fulfill({ json: ticket }))
   await page.route('**/api/tickets/ticket-kpi/notes', route => route.fulfill({ json: [] }))
   return token
 }
 
-test('loads both rates and shares the result with Analytics under reduced motion', async ({ page }) => {
+test('loads the useful rate and shares the result with Analytics under reduced motion', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   const token = await mockWorkspace(page)
   let requests = 0
@@ -49,13 +49,10 @@ test('loads both rates and shares the result with Analytics under reduced motion
 
   await page.goto('/dashboard')
   await expect(card(page, usefulLabel).locator('.stat-value--loading')).toBeVisible()
-  await expect(card(page, escalationLabel).locator('.stat-value--loading')).toBeVisible()
   release()
   await expect(value(page, usefulLabel)).toHaveText('100%')
-  await expect(value(page, escalationLabel)).toHaveText('100%')
   await expect(card(page, usefulLabel)).toContainText('Mục tiêu ≥ 80% · 5/5 gói')
-  await expect(card(page, escalationLabel)).toContainText('5/5 gói')
-  await expect(page.locator('.rfp-kpi-section .stat-value--counting')).toHaveCount(0)
+  await expect(card(page, usefulLabel).locator('.stat-value--counting')).toHaveCount(0)
 
   await page.getByRole('link', { name: 'Analytics', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Hiệu quả hỗ trợ AI' }).getByText('100%', { exact: true })).toBeVisible()
@@ -65,18 +62,16 @@ test('loads both rates and shares the result with Analytics under reduced motion
 })
 
 for (const scenario of [
-  { name: 'packages with zero rates', data: { ...empty, total_packages: 5, total_tickets: 19 }, useful: '0%', escalation: '0%', hint: '0/5 gói' },
-  { name: 'only tickets', data: { ...empty, total_tickets: 19 }, useful: '—', escalation: '0%', hint: 'trên 19 ticket' },
-  { name: 'no packages or tickets', data: empty, useful: '—', escalation: '—', hint: 'Chưa có gói Copilot hoặc ticket' },
+  { name: 'packages with zero rates', data: { ...empty, total_packages: 5, total_tickets: 19 }, useful: '0%', hint: '0/5 gói' },
+  { name: 'only tickets', data: { ...empty, total_tickets: 19 }, useful: '—', hint: 'Chưa có gói Copilot' },
+  { name: 'no packages or tickets', data: empty, useful: '—', hint: 'Chưa có gói Copilot' },
 ]) {
   test(`renders the correct denominators for ${scenario.name}`, async ({ page }) => {
     await mockWorkspace(page)
     await page.route(endpoint, route => route.fulfill({ json: scenario.data }))
     await page.goto('/dashboard')
-    await expect(card(page, escalationLabel)).toContainText(scenario.hint)
+    await expect(card(page, usefulLabel)).toContainText(scenario.hint)
     await expect(value(page, usefulLabel)).toHaveText(scenario.useful)
-    await expect(value(page, escalationLabel)).toHaveText(scenario.escalation)
-    if (scenario.useful === '—') await expect(card(page, usefulLabel)).toContainText('Chưa có gói Copilot')
   })
 }
 
@@ -90,10 +85,8 @@ for (const [status, message] of [
     await page.route(endpoint, route => route.fulfill({ status }))
     await page.goto('/dashboard')
     await expect(card(page, usefulLabel)).toContainText(message)
-    await expect(card(page, escalationLabel)).toContainText(message)
     await expect(value(page, usefulLabel)).toHaveText('—')
-    await expect(value(page, escalationLabel)).toHaveText('—')
-    await expect(value(page, 'Tổng số ticket')).toHaveText('1')
+    await expect(value(page, 'Tổng ticket đang mở')).toHaveText('1')
   })
 }
 
@@ -137,12 +130,10 @@ test('refreshes after returning to Dashboard, a late package save and F5', async
   expect(requests).toBe(2)
   finishGeneration()
   await expect(value(page, usefulLabel)).toHaveText('83,33%')
-  await expect(value(page, escalationLabel)).toHaveText('83,33%')
   expect(requests).toBe(3)
   data = { ...data, useful_assistance_rate: 66.67, useful_packages: 4 }
   await page.reload()
   await expect(value(page, usefulLabel)).toHaveText('66,67%')
-  await expect(value(page, escalationLabel)).toHaveText('83,33%')
   expect(requests).toBe(4)
 })
 
@@ -161,9 +152,7 @@ test('renders Dashboard and Analytics from the live administrator endpoint', asy
   const data = await response.json()
   const percent = (rate: number) => `${rate.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`
   const useful = data.total_packages > 0 ? percent(data.useful_assistance_rate) : '—'
-  const escalation = data.total_packages > 0 || data.total_tickets > 0 ? percent(data.escalation_rate) : '—'
   await expect(value(page, usefulLabel)).toHaveText(useful)
-  await expect(value(page, escalationLabel)).toHaveText(escalation)
   await page.getByRole('link', { name: 'Analytics', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Hiệu quả hỗ trợ AI' }).locator('.analytics-detail-list strong').first()).toHaveText(useful)
 })

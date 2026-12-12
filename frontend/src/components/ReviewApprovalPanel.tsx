@@ -1,4 +1,4 @@
-import { ArrowRight, ArrowUpRight, BookOpen, Check, CircleCheck, CircleHelp, ClipboardList, Copy, Download, FileText, Info, LoaderCircle, Lock, Pencil, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, BookOpen, Check, CircleCheck, CircleHelp, ClipboardList, Copy, Download, FileText, Info, LoaderCircle, Lock, PauseCircle, Pencil, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { createDemoToken, DEMO_EMAIL, DEMO_PASSWORD } from '../auth/demo'
 import type { UserRole } from '../auth/token'
@@ -30,7 +30,7 @@ function HoldDetails({ data }: { data: CopilotDraft }) {
   return <section className="copilot-detail-card copilot-hold" aria-labelledby="copilot-hold-title">
     <div className="copilot-hold-alert" role="alert">
       <header className="copilot-detail-header">
-        <span className="enterprise-icon copilot-detail-icon is-error"><ShieldAlert size={22} aria-hidden="true" /></span>
+        <span className="enterprise-icon copilot-detail-icon copilot-hold-icon"><PauseCircle size={22} aria-hidden="true" /></span>
         <h3 id="copilot-hold-title">TẠM GIỮ XỬ LÝ — HOLD</h3>
       </header>
       <section className="copilot-detail-section" aria-labelledby="copilot-hold-reason">

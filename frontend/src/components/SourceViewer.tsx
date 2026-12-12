@@ -53,21 +53,25 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
               <strong>Tài liệu đã hết hiệu lực</strong>
             </p>
           )}
-          <div className="kb-tags">
-            <span>{excerpt.productLine}</span>
-            {illustrative && <span>Đã phê duyệt · mẫu</span>}
+          <div className="workspace-source-layout">
+            <aside className="workspace-source-meta" aria-label="Thông tin tài liệu nguồn">
+              <div className="kb-tags">
+                <span>{excerpt.productLine}</span>
+                {illustrative && <span>Đã phê duyệt · mẫu</span>}
+              </div>
+              <dl className="kb-source-meta">
+                <div><dt>Mã hiệu</dt><dd>{excerpt.documentCode ?? 'Chưa có thông tin'}</dd></div>
+                <div><dt>Số trang</dt><dd>Trang {excerpt.page}</dd></div>
+                <div><dt>Chương mục</dt><dd>{excerpt.section ?? 'Chưa có thông tin'}</dd></div>
+                {excerpt.supersessionRef && <div><dt>Tài liệu thay thế</dt><dd>{excerpt.supersessionRef}</dd></div>}
+                {excerpt.revision && <div><dt>Phiên bản</dt><dd>{excerpt.revision}</dd></div>}
+              </dl>
+            </aside>
+            <section ref={passage} tabIndex={focusExcerpt ? -1 : undefined} data-initial-focus={focusExcerpt || undefined} className="kb-source-page" aria-label="Đoạn trích nguồn">
+              <small>ĐOẠN TRÍCH · TRANG {excerpt.page}</small>
+              <blockquote>{focusExcerpt ? <mark>{excerpt.content}</mark> : excerpt.content}</blockquote>
+            </section>
           </div>
-          <dl className="kb-source-meta">
-            <div><dt>Mã hiệu</dt><dd>{excerpt.documentCode ?? 'Chưa có thông tin'}</dd></div>
-            <div><dt>Số trang</dt><dd>Trang {excerpt.page}</dd></div>
-            <div><dt>Chương mục</dt><dd>{excerpt.section ?? 'Chưa có thông tin'}</dd></div>
-            {excerpt.supersessionRef && <div><dt>Tài liệu thay thế</dt><dd>{excerpt.supersessionRef}</dd></div>}
-            {excerpt.revision && <div><dt>Phiên bản</dt><dd>{excerpt.revision}</dd></div>}
-          </dl>
-          <section ref={passage} tabIndex={focusExcerpt ? -1 : undefined} data-initial-focus={focusExcerpt || undefined} className="kb-source-page" aria-label="Đoạn trích nguồn">
-            <small>ĐOẠN TRÍCH · TRANG {excerpt.page}</small>
-            <blockquote>{focusExcerpt ? <mark>{excerpt.content}</mark> : excerpt.content}</blockquote>
-          </section>
           <footer>
             {originalUrl
               ? <a className="primary-button kb-original-link" href={originalUrl} target="_blank" rel="noopener noreferrer">Mở tài liệu gốc</a>

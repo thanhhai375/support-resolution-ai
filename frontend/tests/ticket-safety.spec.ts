@@ -25,15 +25,13 @@ function safetyKpi(page: Page) {
     .locator('.stat-value > span:first-child')
 }
 
-async function expectProgress(page: Page, pending: number, resolved: number) {
-  const stats = page.getByRole('region', { name: 'Tiến độ xử lý' })
-  const expected = [['Chờ duyệt', pending], ['Đã giải quyết', resolved], ['Đã chuyển cấp', 1]] as const
-  for (const [name, count] of expected) {
-    const metrics = stats.locator('.status-progress-card').filter({ hasText: name }).locator('.status-progress-metrics')
-    await expect(metrics.locator('b')).toHaveText(String(count))
-    await expect(metrics.locator('span')).toHaveText(`${count * 25}%`)
-  }
-  await expect(stats.getByText('Trạng thái khác')).toContainText('1 ticket')
+async function expectDashboardSafety(page: Page, danger: number, pending: number) {
+  const stats = page.getByRole('region', { name: 'Chỉ số tổng quan' })
+  await expect(stats.locator('.stat-card').filter({ hasText: 'Cảnh báo an toàn / HOLD' })).toContainText(`Nguy hiểm: ${danger}`)
+  await expect(stats.locator('.stat-card').filter({ hasText: 'Chờ duyệt & thẩm định' }).locator('.stat-value')).toHaveText(String(pending))
+  const queue = page.getByRole('region', { name: 'Hàng đợi cần xử lý ưu tiên' })
+  await queue.getByRole('button', { name: 'Nguy hiểm', exact: true }).click()
+  await expect(queue.getByRole('link')).toHaveCount(danger)
 }
 
 test('the API safety flag stays independent of priority and workflow after creation, reload and update', async ({ page }) => {
@@ -42,6 +40,7 @@ test('the API safety flag stays independent of priority and workflow after creat
   await page.addInitScript(token => localStorage.setItem('access_token', token), `e30.${claims}.test`)
   await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'tester', email, full_name: 'Tester', role: 'administrator' } }))
   await page.route('**/api/tickets/options', route => route.fulfill({ json: { products: [product], categories: [category] } }))
+  await page.route('**/api/v1/dashboard/summary', route => route.fulfill({ status: 404 }))
 
   const rows = [
     {
@@ -106,12 +105,9 @@ test('the API safety flag stays independent of priority and workflow after creat
   await expect(row('Ticket chuyển cấp từ dữ liệu cũ')).toBeVisible()
 
   await page.getByRole('link', { name: 'Live Dashboard' }).click()
-  await expect(safetyKpi(page)).toHaveText('1')
-  await expectProgress(page, 2, 0)
-  await expect(page.locator('.rfp-kpi-grid .stat-card').filter({ hasText: 'Tỷ lệ cảnh báo an toàn' })).toContainText('25.0%')
+  await expectDashboardSafety(page, 1, 2)
   await page.reload()
-  await expect(safetyKpi(page)).toHaveText('1')
-  await expectProgress(page, 2, 0)
+  await expectDashboardSafety(page, 1, 2)
   await page.getByRole('link', { name: 'Analytics', exact: true }).click()
   await expect(safetyKpi(page)).toHaveText('1')
 
@@ -122,8 +118,7 @@ test('the API safety flag stays independent of priority and workflow after creat
   await expect(page.getByText('Đã lưu thay đổi ticket vào Backend.')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Cảnh báo an toàn khẩn cấp' })).toContainText(reason)
   await page.getByRole('link', { name: 'Live Dashboard' }).click()
-  await expect(safetyKpi(page)).toHaveText('1')
-  await expectProgress(page, 1, 1)
+  await expectDashboardSafety(page, 0, 1)
   await page.getByRole('link', { name: 'Analytics', exact: true }).click()
   await expect(safetyKpi(page)).toHaveText('1')
 })
