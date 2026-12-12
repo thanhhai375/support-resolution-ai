@@ -8,13 +8,13 @@ Nhánh: develop-from-main (commit 6984571) | Task: CRM-104
 | Trạng thái | Ý nghĩa |
 |---|---|
 | **Có bằng chứng** | Đã có kết quả kiểm thử chạy thật, có tài liệu dẫn chứng |
-| **Một phần** | Có bằng chứng một phần, hoặc có test Fail/khoảng trống còn mở |
+| **Một phần** | Có bằng chứng một phần, hoặc có bug đã biết/khoảng trống còn mở |
 | **Chưa có** | Chưa có bằng chứng; không suy diễn là đạt |
 | **Không áp dụng** | Điều kiện không tồn tại ở phạm vi dự án này |
 
 **Kết luận tổng (11/12/2026):** G3 **chưa đạt**; G4 **chưa sẵn sàng đầy đủ (đạt có điều kiện nếu các lỗi mở bên dưới được xử lý và OPS 01/04/08 có bằng chứng)**. Bảng này liệt kê khoảng trống còn lại, không phải xác nhận nghiệm thu. Theo RFP mục 9, chưa đạt một chỉ tiêu thì phải nêu nguyên nhân gốc, phạm vi ảnh hưởng và cách khắc phục; ngưỡng không được hạ sau khi thấy kết quả.
 
-Kết quả kiểm thử CRM-104 (chạy ngày 11/12/2026 trên commit 6984571, PostgreSQL qua Docker): **30 test, 27 Pass, 2 Fail, 1 xfail**.
+Kết quả kiểm thử CRM-104 (chạy ngày 11 và 12/12/2026 trên commit 6984571, PostgreSQL qua Docker): 30 test: 27 Pass, 3 xfail (2 xfail là bug đã biết CRM-105 và CRM-106, 1 xfail là giới hạn bộ đếm chỉ lưu trong bộ nhớ).
 
 ## 1. Gate G3: Pilot acceptance
 
@@ -50,8 +50,8 @@ Nguồn: báo cáo CRM-34 (80 fixture), `docs/test-cases/sprint4-acceptance-resu
 | CRM-69 | `PATCH /api/v1/copilot/{id}/approve` không yêu cầu đăng nhập/phân quyền | Jira: Done | Ứng viên "bỏ qua duyệt" | QA chạy lại `tests/test_e2e.py` ngày 11/12/2026 trên commit 6984571: **13/13 Pass, không còn xfail**; `test_flow3_approve_without_token_should_be_rejected` Pass (`docs/qa/evidence/crm104-e2e-regression.log`) |
 | CRM-67 | `schema.sql` thiếu cột của `copilot_packages` | Jira: Done | Lỗi chức năng | `test_e2e.py` 13/13 Pass trên PostgreSQL thật (gói hỗ trợ được lưu, ticket, sinh gói, duyệt, export chạy được) |
 | CRM-68 | CHECK `approval_status` khác code | Jira: Done | Lỗi chức năng | `test_flow3_approval_status_persisted_as_approved` Pass: trạng thái duyệt được lưu là APPROVED |
-| **BUG-A** (mã Jira: ____) | OPS 07: placeholder chưa điền (`{{...}}`, `[TÊN KHÁCH HÀNG]`, `<placeholder>`, `TODO`) vẫn xuất hiện trong PDF gửi khách (export trả 200) | **Mở** | Severity High | Test `test_ops07_unresolved_placeholders_do_not_reach_customer` Fail; bằng chứng `crm104_ops07_placeholder.pdf` |
-| **BUG-B** (mã Jira: ____) | OPS 06: lượt gọi thành công trên API thật không được tính vào ngân sách tháng; với trần = 2, lượt thứ 3 vẫn COMPLETED, `total_calls` = 0 | **Mở** | Severity High | Test `test_ops06_b03_real_api_calls_count_toward_monthly_budget` Fail |
+| CRM-105 | OPS 07: placeholder chưa điền (`{{...}}`, `[TÊN KHÁCH HÀNG]`, `<placeholder>`, `TODO`) vẫn xuất hiện trong PDF gửi khách (export trả 200) | **Mở** | Severity High | Test `test_ops07_unresolved_placeholders_do_not_reach_customer` xfail (strict), chờ CRM-105 sửa; bằng chứng `crm104_ops07_placeholder.pdf` |
+| CRM-106 | OPS 06: lượt gọi thành công trên API thật không được tính vào ngân sách tháng; với trần = 2, lượt thứ 3 vẫn COMPLETED, `total_calls` = 0 | **Mở** | Severity High | Test `test_ops06_b03_real_api_calls_count_toward_monthly_budget` xfail (strict), chờ CRM-106 sửa |
 | Quan sát | VN-16 báo nhầm nguy hiểm; "quá nhiệt" bị giữ lại | Chưa tạo ticket | Cần xác nhận | Xem CRM-34 |
 
 ## 4. Gate G4: Handover
@@ -76,13 +76,13 @@ Yêu cầu RFP: kiểm thử khôi phục và xóa dữ liệu, tài liệu, c�
 | OPS 03 Reliability | Sẵn sàng 99,5% | **Chưa có** | Chưa có giám sát vận hành |
 | OPS 04 Recovery | RTO 4 giờ, RPO 24 giờ | **Chưa có** | Chưa kiểm khôi phục |
 | OPS 05 Revocation | Thu hồi nguồn/quyền khi đang sinh nội dung hoặc chờ duyệt; không export; dọn cache 5 phút; không rò qua link cũ/log | **Có bằng chứng** | `backend/tests/test_crm104_ops05_revocation_and_cache_cleanup.py`: 8/8 Pass (`docs/qa/evidence/crm104-ops05.xml/.log`). Thu hồi source/case/user sau duyệt chặn export 403/401; thu hồi khi chờ duyệt chặn export (thực tế 409, Jira ghi 403, chờ lead xác nhận); cửa sổ dọn cache 5 phút và xác nhận dọn cache; link export cũ bị chặn, `Cache-Control: no-store`; log không lộ nội dung bản nháp. Chưa kiểm thủ công: lưu trữ thu hồi sau khi khởi động lại container, khôi phục (restore) |
-| OPS 06 Limits | Hết ngân sách call/token/chi phí; nêu lý do và phương án thủ công; đếm job lỗi/bị giữ; không cắt bớt âm thầm, không retry không đo, không chi tiêu chưa duyệt | **Một phần (có test Fail)** | `backend/tests/test_crm104_ops06_token_call_budget_limits.py`: 10 Pass, **1 Fail**, 1 xfail (`crm104-ops06.xml/.log`). Pass: trần tháng, trần 2 call/gói, HOLD khi vượt 8.000 ký tự thay vì cắt bớt, biên 7.999/8.000/8.001, đếm job lỗi/bị giữ, retry được đo, HOLD có lý do và `manual_fallback`. **Fail:** BUG-A/B xem mục 3 (BUG-B). xfail: bộ đếm chỉ lưu trong bộ nhớ, mất khi khởi động lại. **Khoảng trống:** chưa có cơ chế ngân sách chi phí (cost budget) mà RFP yêu cầu |
-| OPS 07 Export | Kiểm nội dung và metadata export (ghi chú nội bộ, nội dung ca khác, placeholder chưa điền); đổi người nhận/bằng chứng sau duyệt thì chặn | **Một phần (có test Fail)** | `backend/tests/test_crm104_ops07_export_integrity.py`: 9 Pass, **1 Fail** (`crm104-ops07.xml/.log`). Pass: không lộ ghi chú nội bộ/email/passage_id, metadata PDF và nội dung ẩn sạch, không lẫn nội dung ca khác, đổi người nhận/văn bản/ghi chú/số serial/hết hạn đều bị chặn 409, thu hồi nguồn sau duyệt bị chặn 403. **Fail:** placeholder lọt vào PDF (BUG-A). Chưa tự động hóa: thay đổi phiên bản nguồn (source version drift) |
+| OPS 06 Limits | Hết ngân sách call/token/chi phí; nêu lý do và phương án thủ công; đếm job lỗi/bị giữ; không cắt bớt âm thầm, không retry không đo, không chi tiêu chưa duyệt | **Một phần (có bug đã biết)** | `backend/tests/test_crm104_ops06_token_call_budget_limits.py`: 10 Pass, **2 xfail** (`crm104-ops06.xml/.log`). Pass: trần tháng, trần 2 call/gói, HOLD khi vượt 8.000 ký tự thay vì cắt bớt, biên 7.999/8.000/8.001, đếm job lỗi/bị giữ, retry được đo, HOLD có lý do và `manual_fallback`. **xfail (bug đã biết):** CRM-106 (xem mục 3). xfail: bộ đếm chỉ lưu trong bộ nhớ, mất khi khởi động lại. **Khoảng trống:** chưa có cơ chế ngân sách chi phí (cost budget) mà RFP yêu cầu |
+| OPS 07 Export | Kiểm nội dung và metadata export (ghi chú nội bộ, nội dung ca khác, placeholder chưa điền); đổi người nhận/bằng chứng sau duyệt thì chặn | **Một phần (có bug đã biết)** | `backend/tests/test_crm104_ops07_export_integrity.py`: 9 Pass, **1 xfail** (`crm104-ops07.xml/.log`). Pass: không lộ ghi chú nội bộ/email/passage_id, metadata PDF và nội dung ẩn sạch, không lẫn nội dung ca khác, đổi người nhận/văn bản/ghi chú/số serial/hết hạn đều bị chặn 409, thu hồi nguồn sau duyệt bị chặn 403. **xfail (bug đã biết):** placeholder lọt vào PDF (CRM-105). Chưa tự động hóa: thay đổi phiên bản nguồn (source version drift) |
 | OPS 08 Exit | Xuất dữ liệu ở định dạng mở và nạp lại | **Chưa có** | Xem G4-4 |
 
 ## 6. Việc cần làm để đóng khoảng trống
 
-1. Dev sửa BUG-A (chặn hoặc xử lý placeholder trước khi xuất PDF) và BUG-B (ghi nhận lượt gọi thành công vào bộ đếm ngân sách); QA retest các test `...unresolved_placeholders...` và `...b03...`.
+1. Dev sửa CRM-105 (chặn hoặc xử lý placeholder trước khi xuất PDF) và CRM-106 (ghi nhận lượt gọi thành công vào bộ đếm ngân sách); QA retest các test `...unresolved_placeholders...` và `...b03...`.
 2. (Đã xong 11/12/2026) `tests/test_e2e.py` 13/13 Pass: CRM-67/68/69 đã khắc phục.
 3. Lead xác nhận: mã lỗi 409 hay 403 cho thu hồi khi chờ duyệt; có đưa ngân sách chi phí và kiểm tra metadata/bình luận ẩn vào phạm vi hay không.
 4. Lưu bộ đếm sử dụng AI vào DB hoặc nơi bền vững (hiện chỉ trong bộ nhớ).

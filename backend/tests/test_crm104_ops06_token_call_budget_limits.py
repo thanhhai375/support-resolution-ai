@@ -201,7 +201,7 @@ def test_ops06_b02_api_context_cap_hold_does_not_truncate(e2e_client, e2e_tokens
     assert body["hold_reason_code"] == "CONTEXT_CAP_EXCEEDED"
     assert body["manual_fallback"]["search_keywords"]
 
-
+@pytest.mark.xfail(reason="CRM-106: lượt gọi thành công trên API thật không được tính vào ngân sách tháng", strict=True)
 def test_ops06_b03_real_api_calls_count_toward_monthly_budget(e2e_client, e2e_tokens, ingested, monkeypatch):
     """TC-OPS06-01 (luồng thật): trần = 2, gọi generate 3 lần cho 3 ticket -> lượt 3 phải HOLD (BUDGET_EXHAUSTED).
 

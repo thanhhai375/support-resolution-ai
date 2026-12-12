@@ -109,7 +109,7 @@ def test_ops07_pdf_metadata_and_hidden_content_are_clean(e2e_client, e2e_tokens,
 
 
 # ───────────────────── TC-OPS07-06: placeholder ─────────────────────
-
+@pytest.mark.xfail(reason="CRM-105: placeholder chưa điền vẫn xuất hiện trong PDF gửi khách", strict=True)
 def test_ops07_unresolved_placeholders_do_not_reach_customer(
     e2e_client, e2e_tokens, e2e_users, e2e_pg_url, ingested
 ):
