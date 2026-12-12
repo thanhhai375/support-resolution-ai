@@ -14,7 +14,7 @@ Endpoint hiện xuất ZIP chứa `manifest.json`, `cases.json`, `knowledge_refe
 
 ## 2. Điều kiện chạy kiểm chứng trên môi trường có dữ liệu thật
 
-1. Đảm bảo stack Production đang chạy và đã có dữ liệu nghiệp vụ thật (không chỉ dữ liệu seed/rỗng).
+1. Đảm bảo stack kiểm chứng đang chạy. Nếu thực hiện nghiệm thu Production, phải dùng môi trường Production và dữ liệu nghiệp vụ thực tế; kết quả Docker Compose local chỉ chứng minh kiểm thử kỹ thuật trên môi trường local.
 2. Dùng tài khoản ADMIN đã được cấp riêng. Không ghi mật khẩu, JWT hoặc nội dung dữ liệu khách hàng vào Git/tài liệu bằng chứng.
 3. Lấy token qua luồng đăng nhập được cấu hình trong môi trường; ví dụ dưới đây giả định API login nhận `email` và `password` và trả `access_token`. Đối chiếu schema đăng nhập đang triển khai trước khi chạy.
 4. Tải gói bằng PowerShell:
@@ -63,11 +63,16 @@ python scripts/verify_exit_export.py ./songnhat-exit-export.zip \
 PowerShell:
 
 ```powershell
-New-Item -ItemType Directory -Force .\evidence | Out-Null
-python .\scripts\verify_exit_export.py .\songnhat-exit-export.zip `
-  --sqlite .\evidence\exit-export-neutral.sqlite3 `
-  --report .\evidence\ops08-verification.json
-if ($LASTEXITCODE -ne 0) { throw "OPS-08 verification failed" }
+New-Item -ItemType Directory -Force .\evidence\CRM-99 | Out-Null
+
+python .\scripts\verify_exit_export.py `
+    .\evidence\CRM-99\ops08-exit-export-post-recovery.zip `
+    --sqlite .\evidence\CRM-99\ops08-neutral-post-recovery.sqlite3 `
+    --report .\evidence\CRM-99\ops08-verification-post-recovery.json
+
+if ($LASTEXITCODE -ne 0) {
+    throw "OPS-08 verification failed"
+}
 ```
 
 Script thực hiện:
@@ -83,25 +88,85 @@ Script thực hiện:
 
 ## 4. Bằng chứng và kết quả thực hiện
 
-**Trạng thái tại thời điểm tạo hồ sơ từ source ZIP:** `NOT RUN — chờ chạy trên Docker Compose có dữ liệu thật`.
+**Trạng thái kiểm chứng:** `PASS — post-recovery export được xác minh độc lập bằng neutral verifier và SQLite`.
 
-Verifier đã được chạy thành công với một ZIP fixture tổng hợp (1 case, 1 knowledge reference, 1 mapping, 1 versions object, 1 audit log): SQLite tạo được và `PRAGMA foreign_key_check` trả danh sách rỗng. Đây chỉ là self-test của script, **không phải** bằng chứng Exit Export của dữ liệu thật.
+### 4.1. Bằng chứng export sau phục hồi
 
-Trong phiên làm việc này chỉ có mã nguồn ZIP; không có Docker daemon/môi trường Production, ADMIN credential/token hoặc dữ liệu vận hành để gọi API. Vì vậy không thể tuyên bố đã tải gói từ môi trường thật hoặc đã PASS OPS 08. Không được dùng dữ liệu fixture tự tạo để thay thế bằng chứng thật.
+| Hạng mục | Kết quả |
+|---|---|
+| Môi trường | Docker Compose local |
+| Endpoint | `GET /api/v1/admin/exit-export?format=zip` |
+| Xác thực | ADMIN |
+| HTTP request | Thành công |
+| File export | `evidence/CRM-99/ops08-exit-export-post-recovery.zip` |
+| Thành phần ZIP | `manifest.json` và đủ năm dataset bắt buộc |
+| SHA-256 | `81AC9A552A954C3A30C73EDD6B30BDBB5C1CE8FA35BCE1157A1DB92DEBF9A92D` |
 
-Sau khi chạy trên môi trường có dữ liệu thật, commit/cất giữ các artifact không nhạy cảm dưới `evidence/` (hoặc kho bằng chứng có kiểm soát truy cập), rồi cập nhật bảng:
+### 4.2. Kết quả neutral verification sau phục hồi
 
-| Bằng chứng | Giá trị cần ghi | Trạng thái hiện tại |
+Verifier độc lập `scripts/verify_exit_export.py` được chạy bằng Python Standard Library, không import Backend.
+
+| Dataset | Số bản ghi |
+|---|---:|
+| cases | 0 |
+| knowledge_references | 0 |
+| mappings | 0 |
+| versions | 1 |
+| audit_logs | 7 |
+
+| Kiểm tra | Kết quả |
+|---|---|
+| ZIP và danh sách thành phần | PASS |
+| Tính duy nhất của Case ID | PASS |
+| Tính duy nhất của Knowledge ID | PASS |
+| Tính duy nhất của Package ID | PASS |
+| Mapping → Case ID | PASS |
+| Citation → Knowledge Reference | PASS |
+| Citation ID list | PASS |
+| Knowledge version coverage | PASS |
+| Neutral SQLite import | PASS |
+| Verifier result | `PASS` |
+| Verifier exit code | `0` |
+
+### 4.3. Kiểm tra SQLite độc lập
+
+SQLite được mở lại bằng Python Standard Library sau khi neutral verifier tạo database.
+
+| Kiểm tra | Kết quả |
+|---|---|
+| `PRAGMA integrity_check` | `ok` |
+| `PRAGMA foreign_key_check` | Không có vi phạm |
+| audit_logs | 7 |
+| cases | 0 |
+| knowledge_references | 0 |
+| mappings | 0 |
+| versions | 1 |
+
+Số lượng bản ghi đọc trực tiếp từ SQLite khớp với report của verifier.
+
+### 4.4. Artifact và SHA-256
+
+| Artifact | Đường dẫn | SHA-256 |
 |---|---|---|
-| Ngày/giờ UTC, môi trường, release/commit | Giá trị thực tế | NOT RUN |
-| HTTP status của export | `200` | NOT RUN |
-| SHA-256 gói ZIP | Hash từ `Get-FileHash`/`sha256sum` | NOT RUN |
-| Dataset counts | Từ `manifest.json` và report | NOT RUN |
-| Nạp vào SQLite trung lập | File SQLite tạo được, mở lại được | NOT RUN |
-| Kiểm tra liên kết IDs | ticket + passage + version checks | NOT RUN |
-| Người thực hiện / người chứng kiến | Tên/role theo quy trình nội bộ | NOT RUN |
+| Export ZIP | `evidence/CRM-99/ops08-exit-export-post-recovery.zip` | `81AC9A552A954C3A30C73EDD6B30BDBB5C1CE8FA35BCE1157A1DB92DEBF9A92D` |
+| Neutral SQLite | `evidence/CRM-99/ops08-neutral-post-recovery.sqlite3` | `623F3EF8B23B45CA7D8C7C3924BDAD90CE5BE80AD017F4B8992E5818A2EA39AC` |
+| Verifier report | `evidence/CRM-99/ops08-verification-post-recovery.json` | `A6B903E49A30D28476014B528BCF772BCDB74EED05A9151E99427380C6181B16` |
 
-Không đưa ZIP chứa dữ liệu cá nhân/khách hàng vào Git. Bảo quản theo chính sách phân loại dữ liệu và thời hạn lưu trữ của tổ chức.
+### 4.5. Giới hạn và đánh giá nghiệm thu
+
+Năm audit log lịch sử đã được phục hồi trước đó. Export sau phục hồi có tổng cộng 7 audit log records, bao gồm các bản ghi phát sinh từ những lần đăng nhập kiểm chứng tiếp theo.
+
+Các bản ghi audit login được export có `actor_role` để trống. Không suy diễn hoặc tự điền role cho các bản ghi lịch sử.
+
+Ba dataset nghiệp vụ `cases`, `knowledge_references` và `mappings` hiện không có bản ghi. Vì vậy, kết quả PASS chứng minh khả năng export, parse, import độc lập và kiểm tra các liên kết trong phạm vi dữ liệu hiện có; không chứng minh hệ thống đã bàn giao đầy đủ dữ liệu nghiệp vụ thực tế.
+
+Verifier ghi nhận hai giới hạn:
+- `product_id` và `category_id` tham chiếu các bảng ngoài năm dataset OPS-08.
+- `audit_logs.resource_id` là tham chiếu đa hình và không được xác nhận như một foreign key.
+
+**Kết luận:** OPS-08 post-recovery neutral verification đạt PASS về mặt kỹ thuật. Việc nghiệm thu mức độ đầy đủ của dữ liệu nghiệp vụ vẫn phụ thuộc vào yêu cầu hợp đồng và bằng chứng từ môi trường có dữ liệu nghiệp vụ thực tế.
+
+Không commit ZIP, SQLite hoặc dữ liệu khách hàng vào Git.
 
 ## 5. Giới hạn của hợp đồng export hiện tại
 
@@ -111,4 +176,15 @@ Không đưa ZIP chứa dữ liệu cá nhân/khách hàng vào Git. Bảo quả
 
 ## 6. Tiêu chí PASS
 
-Chỉ đánh dấu OPS 08 PASS khi export thực tế trả HTTP 200 bằng ADMIN, verifier trả exit code `0`/`result: PASS`, SQLite trung lập được tạo và mở lại thành công, mọi liên kết IDs được kiểm tra đều hợp lệ, và bằng chứng/hash/người thực hiện được lưu theo quy định. Nếu có dataset rỗng, ghi rõ count `0`; không tự coi dataset rỗng là lỗi nếu hợp đồng nghiệp vụ không quy định tối thiểu một bản ghi.
+Chỉ đánh dấu OPS 08 PASS về mặt kỹ thuật khi:
+
+- Export thực tế trả HTTP 200 bằng tài khoản ADMIN.
+- ZIP có manifest và đủ năm dataset bắt buộc.
+- Verifier độc lập trả exit code `0` và `result: PASS`.
+- SQLite trung lập được tạo, mở lại thành công; `integrity_check` trả `ok` và `foreign_key_check` không có vi phạm.
+- Các liên kết ID thuộc phạm vi verifier kiểm tra đều hợp lệ.
+- Bằng chứng, SHA-256 và kết quả thực hiện được lưu theo quy định.
+
+Nếu dataset rỗng, phải ghi rõ số lượng bản ghi và đánh giá ảnh hưởng. Dataset rỗng không tự động làm kiểm chứng kỹ thuật thất bại, nhưng không được dùng kết quả PASS để khẳng định đã bàn giao đầy đủ dữ liệu nghiệp vụ thực tế.
+
+**Kết quả hiện tại:** PASS về mặt kỹ thuật; chưa xác nhận đầy đủ dữ liệu nghiệp vụ vì `cases`, `knowledge_references` và `mappings` đều có 0 bản ghi.

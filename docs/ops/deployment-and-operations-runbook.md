@@ -1,8 +1,8 @@
 # Deployment & Operations Runbook — Production
 
-- **Phạm vi:** Docker Compose Production (PostgreSQL, db-init, Operaton/Camunda, FastAPI Backend, React/Nginx Frontend)
-- **Liên quan:** DEL 04, OPS 04 (Backup/Restore), OPS 08 (Exit Export)
-- **Compose file thực tế:** repository root `docker-compose.yml`
+- **Phạm vi:** Docker Compose Production (PostgreSQL, db-init, Operaton/Camunda, FastAPI Backend, React/Nginx Frontend).
+- **Liên quan:** DEL 04, OPS 04 (Backup/Restore), OPS 08 (Exit Export).
+- **Compose file thực tế:** repository root `docker-compose.yml`.
 
 ## 1. Kiến trúc triển khai
 
@@ -10,11 +10,11 @@ Compose định nghĩa năm service/container:
 
 | Service | Vai trò | Cổng host mặc định | Health/ready condition |
 |---|---|---:|---|
-| `db` | PostgreSQL 16 + volume `pgdata` | Không publish | `pg_isready` |
-| `db-init` | One-shot schema initializer từ `docs/database/schema.sql` | Không publish | Kết thúc thành công (`service_completed_successfully`) |
-| `camunda` | Operaton (Camunda 7 REST/BPMN compatible), H2 volume | 8088 | `/engine-rest/engine` |
-| `backend` | FastAPI/Uvicorn, 2 workers | 8000 | HTTP `/docs` |
-| `frontend` | Vite build + Nginx SPA/API proxy | 80 | HTTP `/` |
+| `db` | PostgreSQL 17, lưu dữ liệu trong volume `pgdata` | Không publish | `pg_isready` |
+| `db-init` | Khởi tạo schema từ `docs/database/schema.sql` | Không publish | Chạy hoàn tất, exit code `0` |
+| `camunda` | Operaton, tương thích Camunda 7 REST/BPMN, dùng H2 | 8088 | `/engine-rest/engine` |
+| `backend` | FastAPI/Uvicorn | 8000 | HTTP `/docs` |
+| `frontend` | React/Vite build + Nginx SPA/API proxy | 80 | HTTP `/` |
 
 Persistent volumes: `pgdata`, `camunda_data`, `backend_data`. PostgreSQL backup mount: `./backups:/backups` (các script OPS 04 hiện tạo artifact trên host trong `./backups`).
 
@@ -52,8 +52,6 @@ BACKEND_PORT=8000
 FRONTEND_PORT=80
 CAMUNDA_PORT=8088
 CORS_ORIGINS=["https://copilot.example.com"]
-OPERATON_IMAGE=operaton/operaton:<approved-pinned-version>
-
 # Optional, only if Gemini-backed functionality is enabled
 GEMINI_API_KEY=<secret>
 GEMINI_MODEL=gemini-2.5-flash
@@ -64,7 +62,8 @@ Ghi chú cấu hình từ source hiện tại:
 - Compose injects `POSTGRES_*`, `DATABASE_URL`, `JWT_*`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `SEED_ADMIN_*`, `CAMUNDA_URL`, `CORS_ORIGINS` vào Backend.
 - `CAMUNDA_URL` là URL nội bộ `http://camunda:8080`; không đổi thành localhost bên trong container.
 - `POSTGRES_PORT` không cần publish DB port trong Production; Backend kết nối `db:5432` trên private Compose network.
-- `OPERATON_IMAGE` mặc định trong Compose là `operaton/operaton:latest`. Production phải override bằng version đã kiểm chứng/pinned tag để tránh cập nhật ngoài ý muốn.
+- Compose hiện sử dụng image `operaton/operaton:latest`. Đây là tag có thể thay đổi theo thời gian, không phù hợp để bảo đảm triển khai Production tái lập. Trước Production, cần pin một version cụ thể đã kiểm chứng trong `docker-compose.yml` hoặc cấu hình biến image thực sự được Compose sử dụng.
+- PostgreSQL hiện sử dụng `${POSTGRES_IMAGE:-postgres:17}`. Nếu cần pin phiên bản, khai báo `POSTGRES_IMAGE` rõ ràng trong môi trường triển khai và ghi nhận version thực tế.
 - Source Compose hiện tại **chưa chuyển tiếp** `GEMINI_API_KEY`/`GEMINI_MODEL` vào container Backend. Nếu bật Gemini, bổ sung mapping hai biến đó vào `services.backend.environment` trước triển khai; nếu không, không khai báo rằng Gemini đã được cấu hình chỉ vì biến có trong `.env`.
 - Backend Settings có fallback dev secret và seed credentials. Không để các giá trị mặc định (`dev-only-secret-change-me`, `songnhat_dev`, `Admin@123`) tồn tại ở Production.
 - Đổi mật khẩu seed admin ngay sau bootstrap theo quy trình quản trị tài khoản. `SEED_ADMIN_PASSWORD` không phải cơ chế luân chuyển định kỳ JWT secret.
@@ -77,6 +76,136 @@ docker compose --env-file .env config
 ```
 
 Kiểm tra output render không làm lộ secrets trong ticket/log. Không paste output đầy đủ lên hệ thống công khai.
+
+## 3.1. Chuẩn bị Python Virtual Environment dùng chung (Windows)
+
+Phần này áp dụng khi phát triển, kiểm thử hoặc chạy các Python scripts trực tiếp trên máy Windows.
+
+Tạo duy nhất một Python virtual environment tên `venv` tại **repository root**, cùng cấp với `backend/`, `frontend/`, `scripts/`, `docs/` và `.env`.
+
+Cấu trúc sau khi tạo:
+
+```text
+support-resolution-ai/
+├── venv/
+├── backend/
+├── frontend/
+├── scripts/
+├── docs/
+├── evidence/
+├── docker-compose.yml
+└── .env
+```
+
+**Yêu cầu:**
+
+- Python 3.11.
+- Python Launcher (`py`).
+- Repository đã được checkout đầy đủ.
+
+Mở PowerShell tại thư mục gốc repository và chạy:
+
+```powershell
+# 1. Kiểm tra Python 3.11
+py -3.11 --version
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Python 3.11 is required"
+}
+
+# 2. Kiểm tra Backend requirements
+if (-not (Test-Path ".\backend\requirements.txt")) {
+    throw "Missing backend\requirements.txt"
+}
+
+# 3. Tạo môi trường ảo dùng chung nếu chưa tồn tại
+$venvPython = ".\venv\Scripts\python.exe"
+
+if (-not (Test-Path $venvPython)) {
+    Write-Host "Creating shared project virtual environment..."
+
+    py -3.11 -m venv .\venv
+
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to create virtual environment"
+    }
+}
+
+# 4. Nâng cấp pip
+& $venvPython -m pip install --upgrade pip
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to upgrade pip"
+}
+
+# 5. Cài đặt Backend Python dependencies
+& $venvPython -m pip install -r .\backend\requirements.txt
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to install Backend dependencies"
+}
+
+Write-Host "Shared Python virtual environment is ready." -ForegroundColor Green
+```
+
+**Kích hoạt môi trường:**
+
+```powershell
+.\venv\Scripts\Activate.ps1
+```
+
+Nếu PowerShell chặn việc chạy activation script, có thể gọi Python trực tiếp:
+
+```powershell
+.\venv\Scripts\python.exe --version
+```
+
+**Chạy Backend trực tiếp trên Windows:**
+
+```powershell
+Push-Location .\backend
+
+try {
+    ..\venv\Scripts\python.exe -m uvicorn app.main:app `
+        --reload `
+        --host 127.0.0.1 `
+        --port 8000
+}
+finally {
+    Pop-Location
+}
+```
+
+Truy cập:
+
+- Backend API: `http://localhost:8000`
+- API documentation: `http://localhost:8000/docs`
+
+**Sử dụng môi trường chung cho Python scripts:**
+
+Tại repository root:
+
+```powershell
+.\venv\Scripts\python.exe .\scripts\verify_exit_export.py --help
+```
+
+Các Python scripts khác cũng có thể sử dụng cùng interpreter:
+
+```powershell
+.\venv\Scripts\python.exe .\path\to\script.py
+```
+
+**Quản lý dependencies:**
+
+- Cài dependencies Backend từ `backend/requirements.txt`.
+- Nếu QA tools hoặc scripts có requirements riêng, cài bổ sung vào cùng `venv` theo requirements tương ứng.
+- Khi requirements thay đổi, chạy lại lệnh cài đặt dependencies phù hợp.
+- Không cài dependencies vào Python global.
+- Không tạo thêm môi trường ảo trong `backend/`.
+
+**Lưu ý về Production:**
+
+`venv` chỉ phục vụ môi trường Python trên máy phát triển/kiểm thử. Production Docker Compose sử dụng dependencies đã được cài trong Backend Docker image. Không cần tạo hoặc kích hoạt `venv` trên máy Production khi triển khai bằng Docker.
 
 ## 4. Triển khai mới / dựng lại Production
 
@@ -104,17 +233,18 @@ Kỳ vọng: `db`, `camunda`, `backend`, `frontend` ở trạng thái healthy; `
 
 ```bash
 # Trạng thái + health
- docker compose --env-file .env ps
- docker inspect --format '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
-   $(docker compose --env-file .env ps -q)
+docker compose --env-file .env ps
+
+docker inspect --format '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+  $(docker compose --env-file .env ps -q)
 
 # Log theo service / theo dõi realtime
- docker compose --env-file .env logs --since=30m db
- docker compose --env-file .env logs --since=30m db-init
- docker compose --env-file .env logs --since=30m camunda
- docker compose --env-file .env logs --since=30m backend
- docker compose --env-file .env logs --since=30m frontend
- docker compose --env-file .env logs -f --tail=100
+docker compose --env-file .env logs --since=30m db
+docker compose --env-file .env logs --since=30m db-init
+docker compose --env-file .env logs --since=30m camunda
+docker compose --env-file .env logs --since=30m backend
+docker compose --env-file .env logs --since=30m frontend
+docker compose --env-file .env logs -f --tail=100
 ```
 
 Theo dõi tối thiểu: container restart count, unhealthy status, DB readiness/storage, Backend 5xx/latency, Operaton engine availability/job failures, frontend 4xx/5xx, dung lượng host/volumes, backup age và checksum/restore drill. Thiết lập cảnh báo từ nền tảng giám sát của tổ chức; Compose healthcheck không tự gửi cảnh báo.
@@ -128,10 +258,10 @@ Backend healthcheck hiện chỉ gọi `/docs`; nó chứng minh HTTP process tr
 docker compose --env-file .env up -d --build
 
 # Restart riêng backend sau thay đổi cấu hình
- docker compose --env-file .env restart backend
+docker compose --env-file .env restart backend
 
 # Dừng container, giữ volumes
- docker compose --env-file .env down
+docker compose --env-file .env down
 ```
 
 Không dùng `down -v` trong vận hành thường ngày. Lệnh này xóa volumes (PostgreSQL, Operaton H2, backend runtime data) và có nguy cơ mất dữ liệu.
@@ -155,6 +285,7 @@ Restore chỉ trên môi trường khôi phục được phê duyệt, sau khi x
 
 ```bash
 ./scripts/restore_db.sh --latest --yes
+
 # hoặc chỉ định chính xác artifact
 ./scripts/restore_db.sh backups/<backup-file>.dump --yes
 ```
@@ -166,7 +297,11 @@ PowerShell:
 .\scripts\restore_db.ps1 -Latest -Yes
 ```
 
-Các script restore xác minh checksum/`pg_restore --list` và replay Deletion Ledger để không làm sống lại dữ liệu đã thu hồi/xóa. Bảo quản file `.ledger.csv` ngoài DB theo cùng cấp bảo vệ với backup. Thực hiện restore drill định kỳ trên staging; ghi RPO/RTO và số bản ghi trước/sau. Không chạy restore thử trên Production.
+Các script restore thực hiện kiểm tra archive bằng `pg_restore --list`. Nếu có checksum sidecar, script PowerShell xác minh checksum; nếu không có sidecar, script cảnh báo và tiếp tục theo logic hiện tại. Việc đọc được danh mục archive không thay thế một lần restore thực tế.
+
+Restore có khả năng ghi đè dữ liệu DB đích. Chỉ thực hiện trên môi trường khôi phục cô lập đã được phê duyệt, không chạy lệnh restore trên Production đang hoạt động. Sau restore cần kiểm tra schema, số lượng bản ghi, foreign key, dữ liệu Deletion Ledger và smoke test ứng dụng.
+
+Bảo quản file `.ledger.csv` cùng cấp bảo vệ với backup. Ghi nhận rõ thời gian đo RTO, thời điểm dữ liệu của backup để đánh giá RPO. Không coi mục tiêu RTO/RPO là kết quả đã đạt nếu chưa có phép đo tương ứng.
 
 Lưu ý: script mặc định dò container `songnhat-db` hoặc Compose container name. Nếu tên container khác, đặt `POSTGRES_CONTAINER` đúng tên hoặc dùng chế độ kết nối DB trực tiếp được script hỗ trợ.
 
@@ -193,7 +328,7 @@ Lưu ý: script mặc định dò container `songnhat-db` hoặc Compose contain
 - [ ] `.env`/secrets nằm trong secret manager, không trong Git.
 - [ ] Năm service/container đã được kiểm tra; `db-init` exit 0.
 - [ ] DB, Backend, Operaton và Frontend smoke tests đạt.
-- [ ] Backup mới nhất, SHA-256 và off-site copy được xác nhận.
+- [ ] Backup mới nhất và SHA-256 được xác minh; off-site copy chỉ đánh dấu hoàn tất khi có bằng chứng lưu trữ ngoài host.
 - [ ] Người vận hành biết chạy OPS 04 backup/restore và tìm deletion ledger.
-- [ ] Alerting/owner/on-call và lịch restore drill được xác nhận.
+- [ ] Alerting, owner/on-call và lịch restore drill được cấu hình, kiểm tra hoặc ghi rõ trạng thái chưa thực hiện.
 - [ ] Exit Export OPS 08 được kiểm chứng theo [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md).

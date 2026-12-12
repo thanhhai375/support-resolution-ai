@@ -24,3 +24,11 @@ backups/*.ledger.json
 .idea/
 *.DS_Store
 Thumbs.db
+# CRM-99: Local database volume backups — KHÔNG commit
+backups/*.tar.gz
+
+# CRM-99: Local verification evidence — KHÔNG commit
+/evidence/
+
+# Local document backup files — KHÔNG commit
+*.bak

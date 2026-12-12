@@ -19,7 +19,7 @@ networks:
 
 services:
   db:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:17}
     restart: unless-stopped
     networks:
       - songnhat-net
@@ -42,7 +42,7 @@ services:
   # Runs schema.sql once after PostgreSQL is healthy.
   # schema.sql uses CREATE TABLE IF NOT EXISTS / ON CONFLICT and is re-runnable.
   db-init:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:17}
     restart: "no"
     networks:
       - songnhat-net
