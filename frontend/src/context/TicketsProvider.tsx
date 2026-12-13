@@ -168,6 +168,7 @@ function useTicketState() {
               ...item,
               ...detail,
               id: item.id,
+              createdAt: detail.createdAt || item.createdAt,
               productId: detail.productId ?? item.productId,
               device: detail.device === UNKNOWN_TICKET_DEVICE && (!detail.productId || detail.productId === item.productId)
                 ? item.device

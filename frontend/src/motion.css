@@ -39,7 +39,7 @@
 .crm-shell :is(.nav-item, .header-link, .logout-button, .mobile-menu-button):focus-visible,
 .enterprise-dialog button:focus-visible,
 .kb-dialog button:focus-visible {
-  outline: 2px solid #8273f4;
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 
@@ -111,8 +111,8 @@
 }
 .ticket-trend-column:last-child .ticket-trend-bar::before { background: var(--primary); }
 .ticket-trend-figure .ticket-trend-bar:hover::before { background: var(--primary-dark); }
-.enterprise-dashboard .ticket-trend-figure .ticket-trend-bar::before { background: #5c4bd8; }
-.enterprise-dashboard .ticket-trend-figure .ticket-trend-column:is(:hover, :focus-visible) .ticket-trend-bar::before { background: #372da5; }
+.enterprise-dashboard .ticket-trend-figure .ticket-trend-bar::before { background: var(--songnhat-sky); }
+.enterprise-dashboard .ticket-trend-figure .ticket-trend-column:is(:hover, :focus-visible) .ticket-trend-bar::before { background: var(--primary); }
 .ticket-trend-figure .ticket-trend-bar b { animation: workspace-label-in var(--motion-standard) var(--motion-ease) both; }
 @keyframes workspace-chart-grow {
   from { transform: scaleY(0); }
@@ -262,20 +262,6 @@
   from { opacity: .78; }
   to { opacity: 1; }
 }
-
-.crm-shell .nav-item { position: relative; }
-.crm-shell .nav-item.active { box-shadow: none; }
-.crm-shell .nav-item::before {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 2px;
-  border-radius: 2px;
-  background: #b9a8ff;
-  transform: scaleY(0);
-  transition: transform var(--motion-hover) var(--motion-ease);
-  content: '';
-}
-.crm-shell .nav-item.active::before { transform: scaleY(1); }
 
 .motion-presence {
   opacity: 1;

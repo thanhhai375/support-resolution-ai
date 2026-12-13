@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { CircleHelp, Database, BookOpen, ChevronRight, LayoutDashboard, BarChart3, Sparkles, Users, LogOut, Menu, Search, Ticket as TicketIcon, X } from 'lucide-react'
+import { CircleHelp, Database, BookOpen, House, BarChart3, Cpu, Layers3, Users, LogOut, Menu, Search, Ticket as TicketIcon, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
-import { readClaims } from '../auth/token'
+import { useDashboardSummary } from '../context/DashboardSummaryProvider'
 import { useTickets } from '../context/TicketsProvider'
 import WorkspaceDialog from '../components/WorkspaceDialog'
 import MotionPresence from '../components/MotionPresence'
@@ -21,7 +21,7 @@ const navigation = [
     to: '/dashboard',
     label: 'Tổng quan',
     accessibleLabel: 'Live Dashboard',
-    icon: LayoutDashboard,
+    icon: House,
     roles: ['STAFF', 'ENGINEER', 'MANAGER', 'ADMIN'],
   },
   {
@@ -32,38 +32,41 @@ const navigation = [
     roles: ['STAFF', 'ENGINEER', 'MANAGER', 'ADMIN'],
   },
   {
-  to: '/knowledge-base',
-  label: 'Thư viện tài liệu',
-  accessibleLabel: 'Knowledge Base',
-  icon: BookOpen,
-  roles: ['STAFF', 'ENGINEER', 'MANAGER', 'ADMIN'],
-},
+    to: '/ingestion',
+    label: 'Nạp dữ liệu CSV',
+    accessibleLabel: 'Nạp dữ liệu CSV',
+    icon: Database,
+    roles: ['MANAGER', 'ADMIN'],
+    pending: true,
+  },
+  {
+    to: '/knowledge-base',
+    label: 'Kho tri thức',
+    accessibleLabel: 'Knowledge Base',
+    icon: BookOpen,
+    roles: ['STAFF', 'ENGINEER', 'MANAGER', 'ADMIN'],
+  },
   {
     to: '/analytics',
-    label: 'Báo cáo & Thống kê',
+    label: 'Báo cáo & thống kê',
     accessibleLabel: 'Analytics',
     icon: BarChart3,
     roles: ['MANAGER', 'ADMIN'],
   },
-    {
+  {
     to: '/ai-settings',
-    label: 'Cài đặt AI',
+    label: 'Cấu hình AI',
     accessibleLabel: 'AI Settings',
-    icon: Sparkles,
+    icon: Cpu,
     roles: ['MANAGER', 'ADMIN'],
   },
   {
     to: '/user-management',
-    label: 'Quản lý người dùng',
+    label: 'Quản trị người dùng',
     accessibleLabel: 'User Management',
     icon: Users,
     roles: ['ADMIN'],
   },
-]
-
-const navigationSections = [
-  { label: 'Vận hành', items: navigation.slice(0, 3) },
-  { label: 'Quản trị', items: navigation.slice(3) },
 ]
 
 const routeMotionGroups = [
@@ -84,19 +87,25 @@ const routeMotionGroups = [
 ].join(', ')
 
 export default function MainLayout() {
-  const { token, role, signOut } = useAuth()
+  const { displayName, role, signOut } = useAuth()
+  const { batchLabel, status: summaryStatus } = useDashboardSummary()
+  const topbarBatchLabel = summaryStatus === 'unauthorized' ? 'Phiên đăng nhập hết hiệu lực' : batchLabel
   const { tickets, errorMessage, dataSource, loading, ticketLoadFailed, notice, setNotice } = useTickets()
   const navigate = useNavigate()
   const location = useLocation()
-  const userName = readClaims(token)?.name || readClaims(token)?.sub || 'Người dùng'
-  const avatar = Array.from(userName)[0].toLocaleUpperCase('vi')
-  const workspaceLocation = location.pathname.startsWith('/tickets/')
+  const userName = displayName || 'Người dùng'
+  const nameParts = userName.trim().split(/\s+/)
+  const avatar = (nameParts.length > 1 ? [nameParts[0], nameParts[nameParts.length - 1]] : nameParts)
+    .map(part => Array.from(part ?? '')[0]).join('').toLocaleUpperCase('vi')
+  const currentPage = navigation.find(item => item.to === location.pathname && !item.pending)
+  const isTicketDetail = location.pathname.startsWith('/tickets/')
+  const workspaceLocation = isTicketDetail
     ? 'Chi tiết ticket'
-    : navigation.find(item => item.to === location.pathname)?.label ?? 'Không gian làm việc'
+    : currentPage?.label ?? 'Không gian làm việc'
+  const PageIcon = isTicketDetail ? TicketIcon : currentPage?.icon ?? House
   const sourceLabel = loading ? 'Đang tải' : ticketLoadFailed ? 'Không tải được dữ liệu' : dataSource === 'api' ? 'Backend API' : 'Dữ liệu minh họa'
   const [search, setSearch] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
-  const [online, setOnline] = useState(navigator.onLine)
   const [showHelp, setShowHelp] = useState(false)
   const sidebarRef = useRef<HTMLElement>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
@@ -108,13 +117,6 @@ export default function MainLayout() {
   const results = searchOpen ? tickets.filter(ticket =>
     `${ticket.id} ${ticket.title} ${ticket.customerName}`.toLocaleLowerCase('vi')
       .includes(search.trim().toLocaleLowerCase('vi'))).slice(0, 6) : []
-
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine)
-    window.addEventListener('online', update)
-    window.addEventListener('offline', update)
-    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
-  }, [])
 
   useEffect(() => {
     if (!searchOpen) return
@@ -203,11 +205,7 @@ export default function MainLayout() {
     <a className="skip-link" href="#main-content">Bỏ qua điều hướng</a>
     <header className="topbar">
       <button ref={menuButtonRef} className="mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label="Mở menu điều hướng" aria-controls="main-sidebar" aria-expanded={menuOpen}><Menu size={21} aria-hidden="true" /></button>
-      <Link className="brand" to="/dashboard" aria-label="SongNhat · Tổng quan">
-        <img className="workspace-logo" src={songNhatLogo} alt="" width={34} height={34} />
-        SongNhat
-      </Link>
-      <div className="workspace-location"><span>Không gian làm việc</span><ChevronRight size={14} aria-hidden="true" /><strong>{workspaceLocation}</strong></div>
+      <div className="workspace-location"><PageIcon size={22} aria-hidden="true" /><strong>{workspaceLocation}</strong></div>
       <div ref={searchWrap} className="top-search-wrap" onKeyDown={event => { if (event.key === 'Escape' && search) closeSearch() }}>
         <div className="top-search"><Search size={17} aria-hidden="true" /><input ref={searchInput} value={search} onChange={event => setSearch(event.target.value)} placeholder="Tìm mã ticket, tiêu đề, khách hàng…" aria-label="Tìm kiếm ticket toàn hệ thống" />{search && <button className="search-clear" onClick={closeSearch} aria-label="Xóa tìm kiếm"><X size={16} /></button>}</div>
         <MotionPresence open={searchOpen} className="global-search-results">
@@ -219,26 +217,25 @@ export default function MainLayout() {
       </div>
       <div className="top-actions">
         <button className="header-link" type="button" title="Trợ giúp" aria-label="Trợ giúp" onClick={() => setShowHelp(true)}><CircleHelp size={18} aria-hidden="true" /></button>
-        <span className="system-status" role="status"><span className={`dot ${online ? 'green-dot' : 'red-dot'}`} /><span>{online ? 'Trực tuyến' : 'Ngoại tuyến'}</span></span>
-        <button className="logout-button" type="button" onClick={signOut} title="Đăng xuất" aria-label="Logout"><LogOut size={17} aria-hidden="true" /><span>Đăng xuất</span></button>
+        <span className="batch-status" data-status={summaryStatus} role="status"><Layers3 size={16} aria-hidden="true" /><span>{topbarBatchLabel}</span></span>
       </div>
     </header>
     {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
     <aside ref={sidebarRef} id="main-sidebar" className="sidebar" aria-label="Workspace" role={menuOpen ? 'dialog' : undefined} aria-modal={menuOpen ? true : undefined}>
       <div className="sidebar-heading">
         <Link className="workspace-brand" to="/dashboard">
-          <img className="workspace-logo" src={songNhatLogo} alt="" width={50} height={44} />
-          <span className="workspace-wordmark">SONG NHẬT<small>Support Resolution AI</small></span>
+          <img className="workspace-logo" src={songNhatLogo} alt="" width={52} height={52} />
+          <span className="workspace-wordmark">SONG NHẬT<small>Support Resolution Copilot</small></span>
         </Link>
         <button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Đóng menu"><X size={20} aria-hidden="true" /></button>
       </div>
       <nav className="navigation" aria-label="Điều hướng chính">
-        {navigationSections.map(({ label, items }) => {
-          const visibleItems = items.filter(item => role !== null && item.roles.includes(role))
-          if (!visibleItems.length) return null
-          return <div className="nav-section" key={label}>
-            <p className="nav-caption">{label}</p>
-            {visibleItems.map(({ to, label: itemLabel, accessibleLabel, icon: Icon }) => (
+        {navigation.filter(item => role !== null && item.roles.includes(role))
+          .map(({ to, label, accessibleLabel, icon: Icon, pending }) => pending
+            ? <span key={to} className="nav-item nav-item-pending" aria-disabled="true">
+                <Icon size={21} aria-hidden="true" /><span>{label}<small>Chờ tích hợp</small></span>
+              </span>
+            : (
             <NavLink
               key={to}
               to={to}
@@ -248,15 +245,16 @@ export default function MainLayout() {
               }
               onClick={() => setMenuOpen(false)}
             >
-              <Icon size={16} aria-hidden="true" />
-              {itemLabel}
+              <Icon size={21} aria-hidden="true" />
+              {label}
             </NavLink>
             ))}
-          </div>
-        })}
       </nav>
 
-      <div className="sidebar-staff"><span className="staff-avatar" aria-hidden="true">{avatar}</span><div><strong>{userName}</strong><small>{role ? roleLabels[role] : 'Chưa xác định vai trò'}</small></div></div>
+      <div className="sidebar-account">
+        <div className="sidebar-staff"><span className="staff-avatar" aria-hidden="true">{avatar}</span><div><strong>{userName}</strong><small>{role ? roleLabels[role] : 'Chưa xác định vai trò'}</small></div></div>
+        <button className="logout-button" type="button" onClick={signOut} aria-label="Đăng xuất"><LogOut size={17} aria-hidden="true" /><span>Đăng xuất</span></button>
+      </div>
     </aside>
     <MotionPresence open={Boolean(notice)} className="toast-notice" role="status">
       {notice}<button onClick={() => setNotice('')} aria-label="Đóng thông báo"><X size={16} aria-hidden="true" /></button>

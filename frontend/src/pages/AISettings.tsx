@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router-dom'
 import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, Bot, CheckCircle2, Gauge, Info, LockKeyhole, RotateCcw, Save, ShieldCheck, Sparkles, Tags } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
-import StatCard from '../components/StatCard'
+import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import WorkspaceState from '../components/WorkspaceState'
 import { isCopilotDemo } from '../services/copilotService'
 
@@ -105,19 +105,9 @@ function ServerAISettings({ token }: { token: string | null }) {
   const modelVersion = typeof policy?.model_version === 'string' ? policy.model_version.trim() : ''
 
   return (
-    <div className="enterprise-page enterprise-settings">
-      <header className="page-title-row settings-overview">
-        <span className="enterprise-icon"><Sparkles size={25} aria-hidden="true" /></span>
-        <div>
-          <h1>Cài đặt AI</h1>
-          <p className="subtitle">Xem cấu hình Copilot trên máy chủ.</p>
-        </div>
-      </header>
-
-      <p className="enterprise-notice" role="note">
-        <LockKeyhole size={18} aria-hidden="true" />
-        Cấu hình chỉ đọc. Máy chủ chưa hỗ trợ cập nhật từ trang này.
-      </p>
+    <div className="enterprise-page enterprise-settings workspace-page">
+      <WorkspacePageHeader title="Cài đặt AI" description="Xem cấu hình Copilot trên máy chủ." icon={Sparkles}
+        action={<span className="enterprise-tag"><LockKeyhole size={16} aria-hidden="true" /> Chỉ đọc</span>} />
 
       {loading && <span className="sr-only" role="status">Đang tải cấu hình Copilot…</span>}
       {loadError && (
@@ -129,41 +119,46 @@ function ServerAISettings({ token }: { token: string | null }) {
         </WorkspaceState>
       )}
 
-      <div className="stats-grid" style={{ marginBottom: 0, overflowWrap: 'anywhere' }}>
-        <StatCard label="Phiên bản model" value={modelVersion || '—'} loading={loading} helper="Mô hình Copilot đang áp dụng" icon={Bot} tone="purple" />
-        <StatCard label="Giới hạn token đầu vào" value={formatTokenLimit(policy?.max_input_tokens)} loading={loading} helper="Tối đa cho mỗi yêu cầu" icon={ArrowDownToLine} tone="blue" />
-        <StatCard label="Giới hạn token đầu ra" value={formatTokenLimit(policy?.max_output_tokens)} loading={loading} helper="Tối đa cho mỗi phản hồi" icon={ArrowUpFromLine} tone="green" />
-      </div>
-
-      <div className="enterprise-settings-grid">
-        <section className="panel enterprise-settings-card" aria-labelledby="server-ai-safety-title">
+      <div className="ai-policy-layout">
+        <section className="panel enterprise-settings-card" aria-labelledby="ai-policy-title" aria-busy={loading}>
           <div className="enterprise-settings-heading">
-            <span className="enterprise-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
-            <h2 id="server-ai-safety-title">Kiểm tra an toàn</h2>
+            <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
+            <div><h2 id="ai-policy-title">Mô hình và giới hạn token</h2><p className="subtitle">Cấu hình đang áp dụng trên máy chủ</p></div>
           </div>
-          <div className="enterprise-setting">
-            <h3>Trạng thái bộ kiểm tra an toàn</h3>
-            <p className="subtitle">Chưa có dữ liệu</p>
-          </div>
-          <div className="enterprise-setting">
-            <h3 className="enterprise-icon-title"><Tags size={17} aria-hidden="true" /> Từ khóa cảnh báo</h3>
-            <p className="subtitle">Chưa có dữ liệu</p>
-          </div>
+          <dl className="ai-policy-values">
+            <div><dt>Mô hình Copilot</dt><dd>{modelVersion || '—'}</dd></div>
+            <div><dt><ArrowDownToLine size={16} aria-hidden="true" /> Giới hạn token đầu vào</dt><dd>{formatTokenLimit(policy?.max_input_tokens)}</dd></div>
+            <div><dt><ArrowUpFromLine size={16} aria-hidden="true" /> Giới hạn token đầu ra</dt><dd>{formatTokenLimit(policy?.max_output_tokens)}</dd></div>
+          </dl>
+        </section>
+        <section className="panel enterprise-settings-card" aria-labelledby="server-ai-safety-title">
+            <div className="enterprise-settings-heading">
+              <span className="enterprise-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
+              <h2 id="server-ai-safety-title">Kiểm tra an toàn</h2>
+            </div>
+            <div className="enterprise-setting">
+              <h3>Trạng thái bộ kiểm tra an toàn</h3>
+              <p className="subtitle">Chưa có dữ liệu</p>
+            </div>
+            <div className="enterprise-setting">
+              <h3 className="enterprise-icon-title"><Tags size={17} aria-hidden="true" /> Từ khóa cảnh báo</h3>
+              <p className="subtitle">Chưa có dữ liệu</p>
+            </div>
         </section>
 
         <section className="panel enterprise-settings-card" aria-labelledby="server-ai-routing-title">
-          <div className="enterprise-settings-heading">
-            <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
-            <h2 id="server-ai-routing-title">Phân loại yêu cầu</h2>
-          </div>
-          <div className="enterprise-setting">
-            <h3>Mô hình phân loại</h3>
-            <p className="subtitle">Chưa có dữ liệu</p>
-          </div>
-          <div className="enterprise-setting">
-            <h3 className="enterprise-icon-title"><Gauge size={17} aria-hidden="true" /> Ngưỡng độ tin cậy</h3>
-            <p className="subtitle">Chưa có dữ liệu</p>
-          </div>
+            <div className="enterprise-settings-heading">
+              <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
+              <h2 id="server-ai-routing-title">Phân loại yêu cầu</h2>
+            </div>
+            <div className="enterprise-setting">
+              <h3>Mô hình phân loại</h3>
+              <p className="subtitle">Chưa có dữ liệu</p>
+            </div>
+            <div className="enterprise-setting">
+              <h3 className="enterprise-icon-title"><Gauge size={17} aria-hidden="true" /> Ngưỡng độ tin cậy</h3>
+              <p className="subtitle">Chưa có dữ liệu</p>
+            </div>
         </section>
       </div>
     </div>
@@ -268,14 +263,8 @@ function resetSettings() {
 
 
   return (
-    <div className="enterprise-page enterprise-settings">
-      <header className="page-title-row settings-overview">
-        <span className="enterprise-icon"><Sparkles size={25} aria-hidden="true" /></span>
-        <div>
-          <h1>Cài đặt AI</h1>
-          <p className="subtitle">Cấu hình phân loại ticket và kiểm tra cảnh báo an toàn.</p>
-        </div>
-      </header>
+    <div className="enterprise-page enterprise-settings workspace-page ai-settings-edit">
+      <WorkspacePageHeader title="Cài đặt AI" description="Cấu hình phân loại ticket và kiểm tra cảnh báo an toàn." icon={Sparkles} />
 
       <p className="enterprise-notice" role="note">
         {isAdmin ? <Info size={18} aria-hidden="true" /> : <LockKeyhole size={18} aria-hidden="true" />}

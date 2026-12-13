@@ -6,6 +6,7 @@ import CountUp from '../components/CountUp'
 import TicketSourceNotice from '../components/TicketSourceNotice'
 import TicketTrend from '../components/TicketTrend'
 import WorkspaceState from '../components/WorkspaceState'
+import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import { formatKpiRate, useDashboardKpis } from '../context/DashboardKpisProvider'
 import { useTickets } from '../context/TicketsProvider'
 import { getTicketOptions } from '../services/ticketService'
@@ -123,7 +124,7 @@ export default function Analytics() {
   const { token } = useAuth()
   const { metrics, tickets, loading, dataSource, ticketLoadFailed } = useTickets()
   const kpis = useDashboardKpis()
-  const unavailable = loading || ticketLoadFailed
+  const unavailable = loading || ticketLoadFailed || dataSource !== 'api'
   const displayValue = (value: number) => unavailable ? '—' : formatCount(value)
   const count = (value: number) => (progress: number) => formatCount(Math.round(value * progress))
   const responseTimes = tickets
@@ -135,14 +136,8 @@ export default function Analytics() {
   const aiSolved = tickets.filter(ticket => ticket.status === 'AI_SOLVED').length
 
   return (
-    <div className="enterprise-page enterprise-dashboard analytics-page" aria-busy={loading}>
-      <header className="page-title-row analytics-overview">
-        <span className="enterprise-icon"><ChartNoAxesCombined size={25} aria-hidden="true" /></span>
-        <div>
-          <h1>Báo cáo &amp; Thống kê</h1>
-          <p className="subtitle">Theo dõi ticket tiếp nhận, tiến độ giải quyết và kết quả hỗ trợ của AI.</p>
-        </div>
-      </header>
+    <div className="enterprise-page enterprise-dashboard analytics-page workspace-page" aria-busy={loading}>
+      <WorkspacePageHeader title="Báo cáo & Thống kê" description="Theo dõi ticket tiếp nhận, tiến độ giải quyết và kết quả hỗ trợ của AI." icon={ChartNoAxesCombined} />
 
       <TicketSourceNotice />
       {ticketLoadFailed && <WorkspaceState status="error" title="Không tải được dữ liệu ticket" description="Tải lại trang để thử kết nối lại." compact />}
@@ -157,9 +152,11 @@ export default function Analytics() {
       </CountUp>
 
       <div className="analytics-grid">
-        <TicketTrend title="Số lượng ticket theo ngày" loading={loading} unavailable={ticketLoadFailed} />
+        <TicketTrend title="Số lượng ticket theo ngày" loading={loading} unavailable={unavailable && !loading} />
         <ResolutionChart total={metrics.total} resolved={metrics.resolved} available={!unavailable} />
+      </div>
 
+      <div className="analytics-secondary-grid">
         <section className="panel analytics-categories" aria-labelledby="analytics-categories-title">
           <div className="enterprise-section-heading">
             <div>
@@ -191,24 +188,20 @@ export default function Analytics() {
             </div>
             <div>
               <dt>Ticket ở trạng thái AI Solved</dt>
-              <dd>{!unavailable && dataSource === 'api' && aiSolved > 0
+              <dd>{!unavailable
                 ? <strong>{formatCount(aiSolved)} / {formatCount(metrics.total)}</strong>
                 : <><strong>—</strong><small>{loading ? 'Đang tải' : 'Chưa có dữ liệu'}</small></>}</dd>
             </div>
           </dl>
         </section>
-      </div>
-
-      <section className="panel analytics-response" aria-labelledby="analytics-response-title">
-        <span className="enterprise-icon"><Clock3 size={20} aria-hidden="true" /></span>
-        <div>
-          <h2 id="analytics-response-title">Thời gian phản hồi trung bình</h2>
+        <section className="panel analytics-response-card" aria-labelledby="analytics-response-title">
+          <h2 id="analytics-response-title" className="enterprise-icon-title"><Clock3 size={20} aria-hidden="true" /> Thời gian phản hồi trung bình</h2>
+          <strong>{!unavailable && averageResponse !== null ? `${formatCount(averageResponse)} phút` : '—'}</strong>
           <p className="subtitle">{!unavailable && averageResponse !== null
             ? 'Tính trên các ticket có thời gian phản hồi'
             : loading ? 'Đang tải dữ liệu ticket' : 'Chưa có dữ liệu thời gian phản hồi'}</p>
-        </div>
-        <strong>{!unavailable && averageResponse !== null ? `${formatCount(averageResponse)} phút` : '—'}</strong>
-      </section>
+        </section>
+      </div>
     </div>
   )
 }

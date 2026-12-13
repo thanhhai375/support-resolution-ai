@@ -3,11 +3,12 @@ import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import WorkspaceDialog from '../components/WorkspaceDialog'
 import TicketSourceNotice from '../components/TicketSourceNotice'
+import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import { useTickets } from '../context/TicketsProvider'
 import TicketLiveFeedTable from '../components/TicketLiveFeedTable'
 import type { Ticket, TicketPriority } from '../types/ticket'
 import type { CreateTicketInput } from '../services/ticketService'
-import { ShieldCheck, ShieldAlert, AlertCircle, Plus, X, TicketPlus } from 'lucide-react'
+import { ShieldCheck, ShieldAlert, AlertCircle, Plus, X, TicketPlus, Ticket as TicketIcon, Hourglass, CircleCheck } from 'lucide-react'
 
 interface TicketListProps {
   tickets: Ticket[]
@@ -16,7 +17,7 @@ interface TicketListProps {
 }
 
 export default function TicketList({ tickets, loading, onCreate }: TicketListProps) {
-  const { ticketLoadFailed, demo, ticketOptions, optionsLoading, optionsError, reloadTicketOptions } = useTickets()
+  const { ticketLoadFailed, demo, ticketOptions, optionsLoading, optionsError, reloadTicketOptions, metrics, dataSource } = useTickets()
   const [creating, setCreating] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const navigate = useNavigate()
@@ -122,17 +123,29 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
     }
   }
 
+  const overview = [
+    { title: 'Tổng số ticket', value: metrics.total, icon: TicketIcon },
+    { title: 'Chờ duyệt', value: metrics.pendingReview, icon: Hourglass },
+    { title: 'Có cảnh báo an toàn', value: metrics.safetyAlerts, icon: ShieldAlert },
+    { title: 'Đã giải quyết', value: metrics.resolved, icon: CircleCheck },
+  ]
+
   return (
-    <div className="enterprise-page enterprise-tickets">
-      <header className="page-title-row">
-        <div>
-          <h1>Danh sách ticket</h1>
-          <p className="subtitle">Quản lý, phân loại và theo dõi các yêu cầu hỗ trợ kỹ thuật.</p>
-        </div>
-        <button type="button" className="primary-button" onClick={openCreateModal}><Plus size={18} aria-hidden="true" /> Tạo ticket</button>
-      </header>
+    <div className="enterprise-page enterprise-tickets workspace-page">
+      <WorkspacePageHeader title="Danh sách ticket" description="Quản lý, phân loại và theo dõi các yêu cầu hỗ trợ kỹ thuật." icon={TicketIcon}
+        action={<button type="button" className="primary-button" onClick={openCreateModal}><Plus size={18} aria-hidden="true" /> Tạo ticket</button>} />
 
       <TicketSourceNotice />
+      {!ticketLoadFailed && (loading || dataSource === 'api') && (
+        <dl className="workspace-metric-grid" aria-label="Tổng quan ticket" aria-busy={loading}>
+          {overview.map(({ title, value, icon: Icon }) => (
+            <div className="panel workspace-metric" key={title}>
+              <dt><span className="enterprise-icon"><Icon size={22} aria-hidden="true" /></span><span>{title}</span></dt>
+              <dd>{loading ? '—' : value.toLocaleString('vi-VN')}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <TicketLiveFeedTable tickets={sortedTickets} loading={loading} loadFailed={ticketLoadFailed} onSelect={ticket => navigate(`/tickets/${encodeURIComponent(ticket.id)}`)} />
 
       <WorkspaceDialog open={creating} labelledBy="create-ticket-title" className="create-ticket-dialog" onClose={closeCreateModal}>

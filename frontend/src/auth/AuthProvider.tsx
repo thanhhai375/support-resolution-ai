@@ -25,6 +25,7 @@ import { DEMO_AUTH_ENABLED } from './demo'
 interface AuthContextValue {
   token: string | null
   role: UserRole | null
+  displayName: string | null
   signIn: (token: string) => Promise<void>
   signOut: () => Promise<void>
 }
@@ -32,13 +33,14 @@ interface AuthContextValue {
 interface AuthSession {
   token: string
   role: UserRole
+  displayName: string
 }
 
 const AuthContext =
   createContext<AuthContextValue | null>(null)
 
 // Xác định vai trò từ phiên đăng nhập
-async function resolveRole(token: string): Promise<UserRole> {
+async function resolveProfile(token: string): Promise<Omit<AuthSession, 'token'>> {
   const claims = readClaims(token)
 
   if (!claims) {
@@ -53,7 +55,7 @@ async function resolveRole(token: string): Promise<UserRole> {
       throw new Error('Vai trò demo không hợp lệ.')
     }
 
-    return claims.role
+    return { role: claims.role, displayName: claims.name || claims.sub }
   }
 
   // Backend CRM-40: xác thực và lấy role thực tế
@@ -63,7 +65,7 @@ async function resolveRole(token: string): Promise<UserRole> {
     throw new Error('Phiên đăng nhập đã hết hạn.')
   }
 
-  return user.role
+  return { role: user.role, displayName: user.full_name || user.email || claims.sub }
 }
 
 export function AuthProvider({
@@ -122,7 +124,7 @@ async function signOut() {
   async function signIn(nextToken: string) {
     const version = ++requestVersion.current
 
-    const nextRole = await resolveRole(nextToken)
+    const profile = await resolveProfile(nextToken)
 
     if (version !== requestVersion.current) {
       throw new Error(
@@ -143,7 +145,7 @@ async function signOut() {
 
     setSession({
       token: nextToken,
-      role: nextRole,
+      ...profile,
     })
 
     setRestoring(false)
@@ -173,8 +175,7 @@ async function signOut() {
       activeToken.current = null
 
       try {
-        const restoredRole =
-          await resolveRole(storedToken)
+        const profile = await resolveProfile(storedToken)
 
         if (version !== requestVersion.current) {
           return
@@ -189,7 +190,7 @@ async function signOut() {
 
         setSession({
           token: storedToken,
-          role: restoredRole,
+          ...profile,
         })
 
         setRestoring(false)
@@ -263,7 +264,7 @@ async function signOut() {
 
   return (
     <AuthContext.Provider
-      value={{ token, role, signIn, signOut }}
+      value={{ token, role, displayName: session?.displayName ?? null, signIn, signOut }}
     >
       {restoring ? (
         <div

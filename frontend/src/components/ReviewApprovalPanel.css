@@ -231,12 +231,13 @@
   border-radius: 12px;
 }
 .copilot-hold-alert {
-  border-color: #f4d2d7;
-  border-inline-start: 3px solid #a9253a;
-  background: #fff1f3;
+  border-color: #f0ddbd;
+  border-inline-start: 3px solid #a16207;
+  background: #fff7e9;
 }
-.copilot-hold-alert h3 { color: #a9253a; }
-.copilot-hold-alert .copilot-detail-meta { border-color: #f4d2d7; background: #fff; }
+.copilot-hold-alert h3, .copilot-hold-alert .copilot-hold-icon { color: #784605; }
+.copilot-hold-alert .copilot-hold-icon { background: #ffedce; }
+.copilot-hold-alert .copilot-detail-meta { border-color: #f0ddbd; background: #fff; }
 .copilot-hold-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .copilot-hold-facts { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .copilot-hold-facts li {

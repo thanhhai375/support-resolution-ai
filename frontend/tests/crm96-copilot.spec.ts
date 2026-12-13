@@ -80,7 +80,7 @@ for (const [code, reason] of holdReasons) {
     await expect(knowledgeLink(page)).toHaveAttribute('href', '/knowledge-base?search=ABC-123')
 
     if (code === 'BUDGET_EXHAUSTED') {
-      await expect(banner(page)).toHaveCSS('background-color', 'rgb(255, 241, 243)')
+      await expect(banner(page)).toHaveCSS('background-color', 'rgb(255, 247, 233)')
       for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 844 })
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)

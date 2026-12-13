@@ -1,42 +1,54 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { Ticket } from '../types/ticket'
 
-import { CalendarDays, ChartNoAxesColumnIncreasing } from 'lucide-react'
+import { CalendarDays, ChartNoAxesColumnIncreasing, TrendingUp } from 'lucide-react'
 import WorkspaceState from './WorkspaceState'
 import { useTickets } from '../context/TicketsProvider'
 
-function getRecentDays(tickets: Ticket[], today: number) {
+const vietnamDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' })
+const UTC_DAY = 24 * 60 * 60 * 1000
+
+function getRecentDays(tickets: Ticket[], today: string) {
+  const midnight = Date.parse(today)
   const days = Array.from({ length: 8 }, (_, index) => {
-    const date = new Date(today)
-    date.setDate(date.getDate() - (7 - index))
+    const id = new Date(midnight - (7 - index) * UTC_DAY).toISOString().slice(0, 10)
     return {
-      id: date.getTime(),
-      label: date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' }),
+      id,
+      label: `${id.slice(8)}/${id.slice(5, 7)}`,
       count: 0,
     }
   })
   const buckets = new Map(days.map(day => [day.id, day]))
+  let missingDates = 0
   for (const ticket of tickets) {
-    const date = new Date(ticket.createdAt)
-    const day = buckets.get(date.setHours(0, 0, 0, 0))
+    const date = Date.parse(ticket.createdAt)
+    if (!Number.isFinite(date)) {
+      missingDates++
+      continue
+    }
+    const day = buckets.get(vietnamDay.format(date))
     if (day) day.count += 1
   }
-  return days
+  return { days, missingDates }
 }
 
 export default memo(function TicketTrend({
   title = 'Xu hướng ticket theo thời gian',
   loading = false,
   unavailable = false,
+  dashboard = false,
 }: {
   title?: string
   loading?: boolean
   unavailable?: boolean
+  dashboard?: boolean
 }) {
   const { tickets } = useTickets()
-  const today = new Date().setHours(0, 0, 0, 0)
-  const days = useMemo(() => getRecentDays(tickets, today), [tickets, today])
-  const [activeDay, setActiveDay] = useState<number | null>(null)
+  const today = vietnamDay.format(Date.now())
+  const { days, missingDates } = useMemo(() => getRecentDays(tickets, today), [tickets, today])
+  const noDatedTickets = missingDates > 0 && missingDates === tickets.length
+  const chartUnavailable = unavailable || noDatedTickets
+  const [activeDay, setActiveDay] = useState<string | null>(null)
   const figure = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -62,13 +74,15 @@ export default memo(function TicketTrend({
   return (
     <section className="panel trend-panel">
       <div className="enterprise-section-heading">
-        <div>
-          <h2>{title}</h2>
-          <p className="subtitle">Ticket mới theo ngày</p>
-        </div>
-        <span className="enterprise-tag"><CalendarDays size={15} aria-hidden="true" /> 8 ngày gần nhất</span>
+        {dashboard ? <h2 className="enterprise-icon-title"><TrendingUp size={21} aria-hidden="true" /> {title}</h2> : <>
+          <div>
+            <h2>{title}</h2>
+            <p className="subtitle">Ticket mới theo ngày</p>
+          </div>
+          <span className="enterprise-tag"><CalendarDays size={15} aria-hidden="true" /> 8 ngày gần nhất</span>
+        </>}
       </div>
-      <p className="trend-total"><strong>{loading || unavailable ? '—' : totalLast8Days.toLocaleString('vi-VN')}</strong> ticket tiếp nhận</p>
+      <p className="trend-total"><strong>{loading || chartUnavailable ? '—' : totalLast8Days.toLocaleString('vi-VN')}</strong> ticket tiếp nhận</p>
 
       {loading && (
         <div className="trend-skeleton">
@@ -76,15 +90,16 @@ export default memo(function TicketTrend({
           <span className="motion-skeleton" aria-hidden="true" />
         </div>
       )}
-      {unavailable && <WorkspaceState status="error" title="Chưa có dữ liệu biểu đồ" compact />}
-      {!loading && !unavailable && totalLast8Days === 0 && (
+      {chartUnavailable && !loading && <WorkspaceState status={unavailable ? 'error' : undefined} title={noDatedTickets && !unavailable ? 'Chưa có ngày tiếp nhận' : 'Chưa có dữ liệu biểu đồ'} compact />}
+      {!chartUnavailable && !loading && missingDates > 0 && <p className="subtitle">Một số ticket chưa có ngày tiếp nhận.</p>}
+      {!dashboard && !loading && !chartUnavailable && totalLast8Days === 0 && (
         <div className="trend-empty" role="status">
           <ChartNoAxesColumnIncreasing size={24} aria-hidden="true" />
           <strong>Chưa có ticket mới trong 8 ngày qua</strong>
           <span>Biểu đồ sẽ hiển thị khi có ticket được tiếp nhận trong khoảng này.</span>
         </div>
       )}
-      {!loading && !unavailable && totalLast8Days > 0 && (
+      {!loading && !chartUnavailable && (dashboard || totalLast8Days > 0) && (
         <div ref={figure} className="ticket-trend-figure" role="group" aria-label="Số ticket trong 8 ngày gần nhất">
           <div className="ticket-trend-axis" aria-hidden="true">
             {ticks.map((tick, index) => <span key={tick} style={{ top: `${index * 25}%` }}>{tick.toLocaleString('vi-VN')}</span>)}

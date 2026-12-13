@@ -3,6 +3,7 @@ import type { RouteObject } from 'react-router-dom'
 import ProtectedRoute from './components/ProtectedRoute'
 import RequireRole from './components/RequireRole'
 import { DashboardKpisProvider } from './context/DashboardKpisProvider'
+import { DashboardSummaryProvider } from './context/DashboardSummaryProvider'
 import { TicketsProvider, useTickets } from './context/TicketsProvider'
 import MainLayout from './layouts/MainLayout'
 import Dashboard from './pages/Dashboard'
@@ -16,12 +17,7 @@ import KnowledgeBase from './pages/KnowledgeBase'
 import UserManagement from './pages/UserManagement'
 
 function Workspace() {
-  return <TicketsProvider><Outlet /></TicketsProvider>
-}
-
-function DashboardRoute() {
-  const { metrics, loading } = useTickets()
-  return <Dashboard metrics={metrics} loading={loading} />
+  return <TicketsProvider><DashboardSummaryProvider><Outlet /></DashboardSummaryProvider></TicketsProvider>
 }
 
 function TicketFeedRoute() {
@@ -47,7 +43,7 @@ export const routes: RouteObject[] = [
           {
             element: <DashboardKpisProvider><Outlet /></DashboardKpisProvider>,
             children: [
-              { path: 'dashboard', element: <DashboardRoute /> },
+              { path: 'dashboard', element: <Dashboard /> },
               {
                 path: 'analytics',
                 element: (

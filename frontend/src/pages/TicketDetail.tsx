@@ -1,12 +1,13 @@
-import { Check, ArrowLeft, Bot, ClipboardCheck, Headset, Info, MessageSquare, Send, ShieldAlert, Sparkles, Trash2, UserRound } from 'lucide-react'
+import { Check, ArrowLeft, Bot, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Headset, Info, ListChecks, MessageSquare, Send, ShieldAlert, Sparkles, Ticket as TicketIcon, Trash2, UserRound } from 'lucide-react'
 import WorkspaceState from '../components/WorkspaceState'
 import ReviewApprovalPanel from '../components/ReviewApprovalPanel'
-import { useEffect, useState } from 'react'
-import type { FormEvent } from 'react'
+import { TicketPriorityBadge, TicketStatusBadge } from '../components/TicketBadge'
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTickets } from '../context/TicketsProvider'
 import type { Ticket, TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
-import { isEscalatedStatus } from '../types/ticket'
+import { ticketPriorityLabels } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
 import {
   getTicketDetail,
@@ -28,13 +29,37 @@ const normalizeStatus = (status: TicketStatus): TicketStatus => {
   if (status === 'AI_SOLVED') return 'RESOLVED'
   return status
 }
-function statusClass(status: TicketStatus) {
-  if (status === 'RESOLVED' || status === 'AI_SOLVED') return 'resolved'
-  if (isEscalatedStatus(status)) return 'hazard'
-  if (status === 'CLOSED') return 'closed'
-  return status === 'PENDING_REVIEW' ? 'pending' : 'processing'
+
+function TicketRecordContext({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null)
+  const [fits, setFits] = useState(false)
+
+  useEffect(() => {
+    const panel = ref.current
+    if (!panel) return
+
+    function updateFit() {
+      if (!panel) return
+      const offset = Number.parseFloat(getComputedStyle(panel).top)
+      setFits(panel.getBoundingClientRect().height + offset + 12 <= window.innerHeight)
+    }
+
+    const observer = new ResizeObserver(updateFit)
+    observer.observe(panel)
+    window.addEventListener('resize', updateFit)
+    updateFit()
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', updateFit)
+    }
+  }, [])
+
+  return <aside ref={ref} className="ticket-record-context" data-fits={fits} aria-label="Thông tin và xác minh ticket">{children}</aside>
 }
-const priorities: Record<TicketPriority, string> = { LOW: 'Thấp', MEDIUM: 'Trung bình', HIGH: 'Cao', URGENT: 'Khẩn cấp' }
+
+function TicketReceivedTime({ value }: { value: string }) {
+  return value ? <time dateTime={value}>{new Date(value).toLocaleString('vi-VN')}</time> : <span>Chưa có ngày tiếp nhận</span>
+}
 
 function TicketOverview({ ticket }: { ticket: Ticket }) {
   return (
@@ -44,19 +69,20 @@ function TicketOverview({ ticket }: { ticket: Ticket }) {
         <span className="enterprise-breadcrumb-id" aria-current="page">{ticket.id}</span>
       </nav>
 
-      <header className="ticket-detail-heading panel motion-content-ready">
-        <h1>{ticket.title}</h1>
-        <div className="ticket-meta">
-          <span className={`status status-${statusClass(ticket.status)}`}>
-            {statuses[normalizeStatus(ticket.status)]}
-          </span>
-          <span className={`priority priority-${ticket.priority.toLowerCase()}`}>
-            Ưu tiên {priorities[ticket.priority].toLocaleLowerCase('vi')}
-          </span>
-          <span>
-            Tạo bởi {ticket.customerName} · <time dateTime={ticket.createdAt}>{new Date(ticket.createdAt).toLocaleString('vi-VN')}</time>
-          </span>
+      <header className="ticket-detail-heading panel ticket-record-header motion-content-ready">
+        <span className="enterprise-icon"><TicketIcon size={25} aria-hidden="true" /></span>
+        <div className="ticket-record-title">
+          <span className="ticket-record-id">{ticket.id}</span>
+          <h1>{ticket.title}</h1>
+          <div className="ticket-record-meta">
+            <span className="enterprise-inline"><UserRound size={15} aria-hidden="true" /> {ticket.customerName}</span>
+            <span className="enterprise-inline"><CalendarDays size={15} aria-hidden="true" /> <TicketReceivedTime value={ticket.createdAt} /></span>
+          </div>
         </div>
+        <dl className="ticket-record-badges">
+          <div><dt><ListChecks size={15} aria-hidden="true" /> Trạng thái</dt><dd><TicketStatusBadge status={ticket.status} /></dd></div>
+          <div><dt><ChartNoAxesColumnIncreasing size={15} aria-hidden="true" /> Ưu tiên</dt><dd><TicketPriorityBadge priority={ticket.priority} /></dd></div>
+        </dl>
       </header>
 
       {ticket.safetyLabel && (
@@ -298,63 +324,66 @@ function toggleFact(fact: string) {
     }
   }
 
-return <div className="enterprise-page enterprise-detail">
+return <div className="enterprise-page enterprise-detail workspace-page">
   {detailError && (
     <WorkspaceState status="error" title="Không thể đồng bộ chi tiết ticket" description={`${detailError} Đang hiển thị thông tin từ danh sách ticket.`} compact />
   )}
 
   <TicketOverview key="overview" ticket={ticket} />
 
-  <div className="ticket-detail-layout">
-    <section className="panel ticket-conversation">
-      <div className="enterprise-section-heading">
-        <h2 className="enterprise-icon-title"><MessageSquare size={18} aria-hidden="true" /> Lịch sử trao đổi</h2>
-        <span className="enterprise-tag">{replies.length + 1} tin nhắn</span>
-      </div>
-      <div className="conversation-history motion-content-ready" aria-live="polite">
-        <article className="message customer-message">
-          <span className="message-avatar"><UserRound size={17} aria-hidden="true" /></span>
-          <div className="message-content">
-            <small>
-              {ticket.customerName} • {new Date(ticket.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-            </small>
-            <p>{ticket.description || ticket.title}</p>
-          </div>
-        </article>
-
-        {replies.map(message => (
-          <article className="message agent-message" key={message.id}>
-            <span className="message-avatar"><Headset size={17} aria-hidden="true" /></span>
+  <div className="ticket-record-layout">
+    <div className="ticket-record-primary">
+      <section className="panel ticket-conversation" aria-labelledby="ticket-conversation-title">
+        <div className="enterprise-section-heading">
+          <h2 id="ticket-conversation-title" className="enterprise-icon-title"><MessageSquare size={18} aria-hidden="true" /> Lịch sử trao đổi</h2>
+          <span className="enterprise-tag">{replies.length + 1} tin nhắn</span>
+        </div>
+        <div className="conversation-history motion-content-ready" aria-live="polite">
+          <article className="message customer-message">
+            <span className="message-avatar"><UserRound size={17} aria-hidden="true" /></span>
             <div className="message-content">
-              <small>
-                {message.author ?? 'Nhân viên hỗ trợ'} • {new Date(message.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-              </small>
-              <p>{message.content}</p>
+              <div className="ticket-message-heading">
+                <strong>{ticket.customerName}</strong>
+                <TicketReceivedTime value={ticket.createdAt} />
+              </div>
+              <p>{ticket.description || ticket.title}</p>
             </div>
           </article>
-        ))}
-      </div>
-      <form className="reply-form" onSubmit={sendReply}>
-        {noteError && <p role="alert" className="enterprise-feedback is-error">{noteError}</p>}
-        <label className="field-label" htmlFor="ticket-reply">
-          Nội dung phản hồi
-        </label>
-        <textarea
-          id="ticket-reply"
-          placeholder="Nhập nội dung phản hồi..."
-          value={reply}
-          onChange={event => setReply(event.target.value)}
-          required
-          maxLength={4000}
-          disabled={notePending}
-        />
-        <button className="primary-button" disabled={notePending || !reply.trim()}>
-          <Send size={16} aria-hidden="true" /> {dataSource === 'mock' ? 'Gửi phản hồi demo' : 'Lưu ghi chú nội bộ'}
-        </button>
-      </form>
-    </section>
 
-    <aside className="ticket-detail-side">
+          {replies.map(message => (
+            <article className="message agent-message" key={message.id}>
+              <span className="message-avatar"><Headset size={17} aria-hidden="true" /></span>
+              <div className="message-content">
+                <div className="ticket-message-heading">
+                  <strong>{message.author ?? 'Nhân viên hỗ trợ'}</strong>
+                  <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('vi-VN')}</time>
+                </div>
+                <p>{message.content}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+        <form className="reply-form" onSubmit={sendReply}>
+          {noteError && <p role="alert" className="enterprise-feedback is-error">{noteError}</p>}
+          <label className="field-label" htmlFor="ticket-reply">
+            Nội dung phản hồi
+          </label>
+          {dataSource === 'api' && <small>Ghi chú nội bộ được lưu trong ticket.</small>}
+          <textarea
+            id="ticket-reply"
+            placeholder="Nhập nội dung phản hồi..."
+            value={reply}
+            onChange={event => setReply(event.target.value)}
+            required
+            maxLength={4000}
+            disabled={notePending}
+          />
+          <button className="primary-button" disabled={notePending || !reply.trim()}>
+            <Send size={16} aria-hidden="true" /> {dataSource === 'mock' ? 'Gửi phản hồi demo' : 'Lưu ghi chú nội bộ'}
+          </button>
+        </form>
+      </section>
+
       <ReviewApprovalPanel
         key={ticket.id}
         ticket={ticket}
@@ -365,50 +394,8 @@ return <div className="enterprise-page enterprise-detail">
           syncTicketDetail(await getTicketDetail(ticket.backendId))
         }}
       />
-      <section className="panel ticket-suggestion">
-        <h2 className="enterprise-icon-title"><Bot size={18} aria-hidden="true" /> Đề xuất xử lý</h2>
-        <p>Kiểm tra thông tin yêu cầu và xác nhận tình trạng với khách hàng trước khi thực hiện.</p>
-        <ol>
-          <li>Xem lại nội dung và lịch sử trao đổi.</li>
-          <li>Xác định nguyên nhân và mức độ ưu tiên.</li>
-          <li>Gửi phản hồi hướng dẫn cho khách hàng.</li>
-        </ol>
-        <button
-          className="primary-button"
-          disabled={suggestionBlocked}
-          onClick={() => {
-            if (suggestionBlocked) return
-            setReply(`Chào bạn, mình đã tiếp nhận yêu cầu "${ticket.title}" và sẽ kiểm tra để hỗ trợ bạn. Bạn vui lòng cung cấp thêm thông tin về tình trạng đang gặp nhé.`)
-          }}
-        >
-          <Sparkles size={16} aria-hidden="true" /> Dùng gợi ý
-        </button>
-        <small>Gợi ý minh họa • Nhân viên cần kiểm tra trước khi gửi.</small>
-      </section>
-    </aside>
-
-    <div className="ticket-detail-main">
-      <section className="panel ticket-checklist">
-        <h2 className="enterprise-icon-title"><ClipboardCheck size={18} aria-hidden="true" /> Thông tin cần xác minh</h2>
-        <p className="missing-facts-progress">
-          Đã xác minh {checkedFacts.length}/{missingFacts.length} thông tin
-        </p>
-
-        <progress max={missingFacts.length} value={checkedFacts.length} aria-label="Tiến độ xác minh" />
-        <div className="missing-facts-grid">
-          {missingFacts.map(fact => (
-            <label className="missing-fact-item" key={fact}>
-              <input
-                type="checkbox"
-                checked={checkedFacts.includes(fact)}
-                onChange={() => toggleFact(fact)}
-              />
-              <span className="checklist-mark" aria-hidden="true"><Check size={12} strokeWidth={2.7} /></span>
-              <span>{fact}</span>
-            </label>
-          ))}
-        </div>
-      </section>
+    </div>
+    <TicketRecordContext>
       <section className="panel ticket-properties">
         <h2 className="enterprise-icon-title"><Info size={18} aria-hidden="true" /> Thông tin ticket</h2>
         <dl>
@@ -431,7 +418,7 @@ return <div className="enterprise-page enterprise-detail">
           <dd>{ticket.safetyLabel ? 'Có cảnh báo' : 'Không có cảnh báo'}</dd>
 
           <dt>Ngày tiếp nhận</dt>
-          <dd>{new Date(ticket.createdAt).toLocaleDateString('vi-VN')}</dd>
+          <dd>{ticket.createdAt ? new Date(ticket.createdAt).toLocaleDateString('vi-VN') : 'Chưa có ngày tiếp nhận'}</dd>
         </dl>
         <div className="ticket-controls">
           <label className="field-label">
@@ -478,7 +465,7 @@ return <div className="enterprise-page enterprise-detail">
                 })
               }
             >
-              {Object.entries(priorities).map(([key, label]) => (
+              {Object.entries(ticketPriorityLabels).map(([key, label]) => (
                 <option key={key} value={key}>
                   {label}
                 </option>
@@ -511,15 +498,51 @@ return <div className="enterprise-page enterprise-detail">
           )}
         </div>
       </section>
-    </div>
+      <section className="panel ticket-checklist">
+        <div className="enterprise-section-heading">
+          <h2 className="enterprise-icon-title"><ClipboardCheck size={18} aria-hidden="true" /> Thông tin cần xác minh</h2>
+          <span className="enterprise-tag">Đã xác minh {checkedFacts.length}/{missingFacts.length}</span>
+        </div>
+
+        <progress max={missingFacts.length} value={checkedFacts.length} aria-label="Tiến độ xác minh" />
+        <div className="missing-facts-grid">
+          {missingFacts.map(fact => (
+            <label className="missing-fact-item" key={fact}>
+              <input
+                type="checkbox"
+                checked={checkedFacts.includes(fact)}
+                onChange={() => toggleFact(fact)}
+              />
+              <span className="checklist-mark" aria-hidden="true"><Check size={12} strokeWidth={2.7} /></span>
+              <span>{fact}</span>
+            </label>
+          ))}
+        </div>
+      </section>
+      <section className="panel ticket-suggestion">
+        <h2 className="enterprise-icon-title"><Bot size={18} aria-hidden="true" /> Đề xuất xử lý</h2>
+        <p>Kiểm tra thông tin yêu cầu và xác nhận tình trạng với khách hàng trước khi thực hiện.</p>
+        <ol>
+          <li>Xem lại nội dung và lịch sử trao đổi.</li>
+          <li>Xác định nguyên nhân và mức độ ưu tiên.</li>
+          <li>Gửi phản hồi hướng dẫn cho khách hàng.</li>
+        </ol>
+        <button
+          className="primary-button"
+          disabled={suggestionBlocked}
+          onClick={() => {
+            if (suggestionBlocked) return
+            setReply(`Chào bạn, mình đã tiếp nhận yêu cầu "${ticket.title}" và sẽ kiểm tra để hỗ trợ bạn. Bạn vui lòng cung cấp thêm thông tin về tình trạng đang gặp nhé.`)
+          }}
+        >
+          <Sparkles size={16} aria-hidden="true" /> Dùng gợi ý
+        </button>
+        <small>Gợi ý minh họa • Nhân viên cần kiểm tra trước khi gửi.</small>
+      </section>
+    </TicketRecordContext>
   </div>
 
   <div className="detail-footer">
-    <span>
-      Trạng thái và mức ưu tiên được lưu qua API.
-      Phản hồi hiện chỉ được xử lý cục bộ.
-    </span>
-
     {deleteError && (
       <p role="alert" className="enterprise-feedback is-error">
         {deleteError}
