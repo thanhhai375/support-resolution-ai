@@ -320,3 +320,63 @@ class DeletionLedger(Base):
                 requested_at = _dt.fromisoformat(requested_at)
             kwargs["sla_deadline_at"] = requested_at + timedelta(minutes=5)
         super().__init__(**kwargs)
+
+
+class AIUsageMeter(Base):
+    """CRM-106 / OPS 06: Bảng tổng hợp ngân sách call, package và token bền vững theo tháng (YYYY-MM)."""
+    __tablename__ = "ai_usage_meters"
+    __table_args__ = (
+        UniqueConstraint("year_month", name="uq_ai_usage_meters_year_month"),
+        CheckConstraint(
+            "package_count >= 0 AND call_count >= 0 AND total_calls >= 0 "
+            "AND success_calls >= 0 AND failed_calls >= 0 AND retry_calls >= 0 "
+            "AND hold_calls >= 0 AND input_tokens >= 0 AND output_tokens >= 0",
+            name="chk_ai_usage_meters_non_negative",
+        ),
+        {"extend_existing": True},
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    year_month = Column(String(7), unique=True, nullable=False, index=True)
+    package_count = Column(Integer, nullable=False, default=0, server_default="0")
+    call_count = Column(Integer, nullable=False, default=0, server_default="0")
+    total_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    success_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    failed_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    retry_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    hold_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    input_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    extra_status_counts = Column(JSON, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class AIPackageUsageMeter(Base):
+    """CRM-106 / OPS 06 / Section 2: Bảng theo dõi số lượt gọi bền vững theo từng package_id / ticket_id."""
+    __tablename__ = "ai_package_usage_meters"
+    __table_args__ = (
+        UniqueConstraint("year_month", "package_key", name="uq_ai_package_usage_month_key"),
+        CheckConstraint(
+            "call_count >= 0 AND success_calls >= 0 AND failed_calls >= 0 "
+            "AND retry_calls >= 0 AND hold_calls >= 0 AND input_tokens >= 0 AND output_tokens >= 0",
+            name="chk_ai_package_usage_non_negative",
+        ),
+        {"extend_existing": True},
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    year_month = Column(String(7), nullable=False, index=True)
+    package_key = Column(String(150), nullable=False, index=True)
+    is_counted_package = Column(Boolean, nullable=False, default=False)
+    call_count = Column(Integer, nullable=False, default=0, server_default="0")
+    success_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    failed_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    retry_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    hold_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    input_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    last_status = Column(String(40), nullable=True)
+    last_reason_code = Column(String(100), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
