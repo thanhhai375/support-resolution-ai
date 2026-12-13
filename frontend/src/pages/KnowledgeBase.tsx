@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { BookOpen, ChevronLeft, ChevronRight, Cpu, FileText, FolderOpen, Info, RotateCcw, Search, Settings } from 'lucide-react'
-import { isOutdatedSource, knowledgeExcerpts, normalizeSearch } from '../data/knowledge'
-import type { KnowledgeExcerpt } from '../data/knowledge'
-import SourceViewer from '../components/SourceViewer'
+import { knowledgeExcerpts, normalizeSearch } from '../data/knowledge'
+import SourceViewer, { SourceFreshness, type DatedKnowledgeExcerpt } from '../components/SourceViewer'
 import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import WorkspaceState from '../components/WorkspaceState'
 import { animateEntrance } from '../components/motionEntrance'
@@ -19,7 +18,15 @@ const productCatalog = {
   Drives: { label: 'Biến tần (Drives)', icon: Cpu },
 }
 type ProductFilter = typeof productFilters[number]
-type Passage = KnowledgeExcerpt & { approved?: boolean }
+type Passage = DatedKnowledgeExcerpt & { approved?: boolean }
+type SourceMetadata = {
+  passage_key?: string | null
+  effective_status?: string | null
+  extracted_at?: string | null
+  extraction_time?: string | null
+  source_updated_at?: string | null
+  updated_at?: string | null
+}
 type PassageCounts = Partial<Record<ProductFilter, number>>
 
 const demoCounts: PassageCounts = {
@@ -38,15 +45,36 @@ async function fetchPassages(search: URLSearchParams, token: string, signal: Abo
 
   const data = await response.json() as {
     total: number
-    items: { id: string; product_code: string | null; passage_content: string; is_approved?: boolean; citation: {
+    items: { id: string; product_code: string | null; passage_content: string; is_approved?: boolean; metadata?: SourceMetadata; citation: {
       document_title: string; document_code?: string; page_number: number; section?: string; version?: string;
       status?: string; deep_link?: string; stable_ref?: string; supersession_ref?: string
-    } }[]
+    } & SourceMetadata }[]
   }
   if (!Number.isSafeInteger(data?.total) || data.total < 0) {
     throw new Error('Số lượng đoạn trích từ máy chủ không hợp lệ.')
   }
   return data
+}
+
+async function fetchReplacement(reference: string, requestedPage: number, token: string, signal: AbortSignal) {
+  // The catalog's text search does not index the passage_key stored in metadata.
+  const size = 100
+  const key = reference.toLowerCase()
+  for (let page = 0; ; page++) {
+    const search = new URLSearchParams({ page: String(page), size: String(size) })
+    const { items, total } = await fetchPassages(search, token, signal)
+    const found = items.find(item =>
+      [item.metadata?.passage_key, item.citation.stable_ref, item.id].some(value =>
+        typeof value === 'string' && value.toLowerCase() === key,
+      ),
+    )
+    if (found) return { items: requestedPage === 1 ? [found] : [], total: 1 }
+    if ((page + 1) * size >= total || !items.length) {
+      return fetchPassages(new URLSearchParams({
+        q: reference, page: String(requestedPage - 1), size: String(PAGE_SIZE),
+      }), token, signal)
+    }
+  }
 }
 
 export default function KnowledgeBase() {
@@ -56,14 +84,17 @@ export default function KnowledgeBase() {
 
 function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean }) {
   const [params, setParams] = useSearchParams()
-  const query = params.get('search') ?? ''
+  const reference = params.get('ref')
+  const query = reference ?? params.get('search') ?? ''
   const product = productFilters.find(filter => filter === params.get('product')) ?? 'all'
   const requestedPage = Number(params.get('page') ?? 1)
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
   function setQuery(value: string) { setParams({ search: value, product }, { replace: true }) }
   function setProduct(value: string) { setParams({ search: query, product: value }) }
-  function setPage(value: number) { setParams({ search: query, product, page: String(value) }) }
-  const [selected, setSelected] = useState<KnowledgeExcerpt | null>(null)
+  function setPage(value: number) {
+    setParams(reference ? { ref: reference, page: String(value) } : { search: query, product, page: String(value) })
+  }
+  const [selected, setSelected] = useState<DatedKnowledgeExcerpt | null>(null)
   const [remote, setRemote] = useState<{ items: Passage[]; total: number } | null>(null)
   const [error, setError] = useState('')
   const [catalogSeed, setCatalogSeed] = useState<PassageCounts | null>(null)
@@ -78,13 +109,19 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
     const search = new URLSearchParams({ page: String(page - 1), size: String(PAGE_SIZE) })
     if (query.trim()) search.set('q', query.trim())
     if (product !== 'all') search.set('product', product)
-    fetchPassages(search, token, controller.signal).then(data => {
+    const request = reference
+      ? fetchReplacement(reference, page, token, controller.signal)
+      : fetchPassages(search, token, controller.signal)
+    request.then(data => {
       if (controller.signal.aborted) return
-      const items: Passage[] = data.items.map(({ id, citation, product_code, passage_content, is_approved }) => ({
+      const items: Passage[] = data.items.map(({ id, citation, product_code, passage_content, is_approved, metadata }) => ({
         id, title: citation.section ?? citation.document_title, section: citation.section,
         document: citation.document_title, documentCode: citation.document_code, page: citation.page_number,
         revision: citation.version, content: passage_content, deepLink: citation.deep_link,
-        status: citation.status, stableRef: citation.stable_ref, supersessionRef: citation.supersession_ref,
+        status: metadata?.effective_status ?? citation.status,
+        extractedAt: citation.extracted_at ?? citation.extraction_time ?? metadata?.extracted_at ?? metadata?.extraction_time ?? undefined,
+        sourceUpdatedAt: citation.source_updated_at ?? citation.updated_at ?? metadata?.source_updated_at ?? metadata?.updated_at ?? undefined,
+        stableRef: citation.stable_ref, supersessionRef: citation.supersession_ref,
         productLine: product_code?.toUpperCase() === 'MOTORS' ? 'Motors' : product_code?.toUpperCase() === 'DRIVES' ? 'Drives' : 'Chưa xác định',
         approved: is_approved,
       }))
@@ -94,7 +131,7 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không thể tải kho tri thức.')
     })
     return () => controller.abort()
-  }, [demo, token, page, query, product])
+  }, [demo, token, page, query, product, reference])
 
   useEffect(() => {
     if (demo || !token || !catalogSeed) return
@@ -235,10 +272,12 @@ function PassageCard({ item, demo, onOpen }: { item: Passage; demo: boolean; onO
           {item.document !== item.title && <p className="kb-card-document">{item.document}</p>}
         </div>
       </header>
-      <div className="kb-card-tags">
-        <span className="enterprise-tag">{item.productLine}</span>
-        <span className={`enterprise-tag${approved ? ' is-success' : ''}`}>{approval}</span>
-        {isOutdatedSource(item) && <span className="enterprise-tag kb-outdated">Tài liệu hết hiệu lực</span>}
+      <div className="kb-passage-metadata">
+        <div className="kb-card-tags">
+          <span className="enterprise-tag">{item.productLine}</span>
+          <span className={`enterprise-tag${approved ? ' is-success' : ''}`}>{approval}</span>
+        </div>
+        <SourceFreshness excerpt={item} />
       </div>
       <footer className="kb-passage-actions">
           <p className="subtitle">Trang {item.page} · Phiên bản {item.revision || '—'}</p>

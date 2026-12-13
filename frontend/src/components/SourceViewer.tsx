@@ -1,9 +1,56 @@
 import { BookOpen, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import { Link } from 'react-router-dom'
 import { isOutdatedSource, type KnowledgeExcerpt } from '../data/knowledge'
 import WorkspaceDialog from './WorkspaceDialog'
 import '../knowledge.css'
+
+export type DatedKnowledgeExcerpt = KnowledgeExcerpt & {
+  extractedAt?: string
+  sourceUpdatedAt?: string
+}
+
+const sourceDate = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' })
+
+function SourceDate({ label, value }: { label: string; value?: string }) {
+  const timestamp = value ? Date.parse(value) : NaN
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{Number.isNaN(timestamp) ? 'Chưa có ngày nguồn' : <time dateTime={value}>{sourceDate.format(timestamp)}</time>}</dd>
+    </div>
+  )
+}
+
+function SupersessionLink({ reference, onFollow }: { reference: string; onFollow?: () => void }) {
+  const ref = reference.trim()
+  if (!ref) return null
+  if (/^(https?:\/\/|\/(?!\/))/i.test(ref)) {
+    const url = URL.canParse(ref, window.location.origin) ? new URL(ref, window.location.origin) : undefined
+    if (url && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) {
+      return <a className="text-link" href={url.href} target="_blank" rel="noopener noreferrer">{ref}</a>
+    }
+  }
+  return <Link className="text-link" to={`/knowledge-base?${new URLSearchParams({ ref })}`} onClick={onFollow}>{ref}</Link>
+}
+
+export function SourceFreshness({ excerpt, onFollow }: { excerpt: DatedKnowledgeExcerpt; onFollow?: () => void }) {
+  const status = excerpt.status?.trim().toLowerCase()
+  const label = status === 'current' ? 'Current' : status === 'superseded' ? 'Superseded'
+    : status === 'withdrawn' ? 'Withdrawn' : 'Chưa rõ hiệu lực'
+  const tone = status === 'current' ? 'is-success' : status === 'superseded' || status === 'withdrawn' ? 'kb-outdated' : ''
+  return (
+    <dl className="kb-source-meta">
+      <div><dt>Hiệu lực nguồn</dt><dd><span className={`enterprise-tag ${tone}`}>{label}</span></dd></div>
+      <SourceDate label="Ngày trích xuất" value={excerpt.extractedAt} />
+      <SourceDate label="Ngày cập nhật nguồn" value={excerpt.sourceUpdatedAt} />
+      {excerpt.supersessionRef?.trim() && (
+        <div><dt>Tài liệu thay thế</dt><dd><SupersessionLink reference={excerpt.supersessionRef} onFollow={onFollow} /></dd></div>
+      )}
+    </dl>
+  )
+}
 
 function originalDocumentUrl(excerpt: KnowledgeExcerpt) {
   if (!excerpt.deepLink) return undefined
@@ -18,7 +65,7 @@ function originalDocumentUrl(excerpt: KnowledgeExcerpt) {
 }
 
 export default function SourceViewer({ excerpt, onClose, illustrative = true, focusExcerpt = false }: {
-  excerpt: KnowledgeExcerpt | null
+  excerpt: DatedKnowledgeExcerpt | null
   onClose: () => void
   illustrative?: boolean
   focusExcerpt?: boolean
@@ -59,11 +106,11 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
                 <span>{excerpt.productLine}</span>
                 {illustrative && <span>Đã phê duyệt · mẫu</span>}
               </div>
+              <SourceFreshness excerpt={excerpt} onFollow={onClose} />
               <dl className="kb-source-meta">
                 <div><dt>Mã hiệu</dt><dd>{excerpt.documentCode ?? 'Chưa có thông tin'}</dd></div>
                 <div><dt>Số trang</dt><dd>Trang {excerpt.page}</dd></div>
                 <div><dt>Chương mục</dt><dd>{excerpt.section ?? 'Chưa có thông tin'}</dd></div>
-                {excerpt.supersessionRef && <div><dt>Tài liệu thay thế</dt><dd>{excerpt.supersessionRef}</dd></div>}
                 {excerpt.revision && <div><dt>Phiên bản</dt><dd>{excerpt.revision}</dd></div>}
               </dl>
             </aside>

@@ -14,6 +14,7 @@ import Login from './pages/Login'
 import TicketDetail from './pages/TicketDetail'
 import Register from './pages/Register'
 import KnowledgeBase from './pages/KnowledgeBase'
+import DataIngestion from './pages/DataIngestion'
 import UserManagement from './pages/UserManagement'
 
 function Workspace() {
@@ -56,6 +57,14 @@ export const routes: RouteObject[] = [
           },
           { path: 'tickets', element: <TicketFeedRoute /> },
           { path: 'tickets/:ticketId', element: <TicketDetail /> },
+          {
+            path: 'ingestion',
+            element: (
+              <RequireRole allowedRoles={['MANAGER', 'ADMIN']}>
+                <DataIngestion />
+              </RequireRole>
+            ),
+          },
           {
             path: 'knowledge-base',
             element: (
