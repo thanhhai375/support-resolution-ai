@@ -12,6 +12,7 @@ import re
 import sys
 import threading
 import uuid
+import weakref
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -53,6 +54,7 @@ _CONFIGURED_DB_URL: Optional[str] = None
 _ENGINE_CACHE: Dict[str, Engine] = {}
 _INITIALIZED_URLS: set[str] = set()
 _INITIALIZED_ENGINE_IDS: set[int] = set()
+_INITIALIZED_ENGINE_REFS: Dict[int, Any] = {}
 _PROBED_PG_URLS: Dict[str, bool] = {}
 _AUTO_PROBED_DEFAULT_URL: Optional[str] = None
 
@@ -211,16 +213,25 @@ def _ensure_tables_on_bind(bind: Any) -> None:
         dialect_name == "sqlite" and db_path and db_path != ":memory:" and "mode=memory" not in str(url_obj)
     )
 
-    # Always verify file-backed SQLite (fixtures may unlink/recreate the .db file between tests);
-    # for in-memory SQLite and PostgreSQL, track initialized binds by id(bind).
-    if is_file_sqlite or (
-        id(bind) not in _INITIALIZED_ENGINE_IDS and id(target_eng) not in _INITIALIZED_ENGINE_IDS
-    ):
+    # id() values can be reused after an Engine is garbage-collected, so a bare id cache may
+    # wrongly skip table creation on a brand-new engine. Validate ids against live weakrefs, and
+    # always re-verify SQLite (cheap; DB files/in-memory DBs are recreated between tests).
+    def _is_tracked(obj: Any) -> bool:
+        if id(obj) not in _INITIALIZED_ENGINE_IDS:
+            return False
+        ref = _INITIALIZED_ENGINE_REFS.get(id(obj))
+        return ref is not None and ref() is obj
+
+    if dialect_name == "sqlite" or not (_is_tracked(bind) or _is_tracked(target_eng)):
         meter_tbl, pkg_meter_tbl = _get_usage_meter_tables()
         meter_tbl.create(bind=target_eng, checkfirst=True)
         pkg_meter_tbl.create(bind=target_eng, checkfirst=True)
-        _INITIALIZED_ENGINE_IDS.add(id(bind))
-        _INITIALIZED_ENGINE_IDS.add(id(target_eng))
+        for obj in (bind, target_eng):
+            _INITIALIZED_ENGINE_IDS.add(id(obj))
+            try:
+                _INITIALIZED_ENGINE_REFS[id(obj)] = weakref.ref(obj)
+            except TypeError:
+                pass
 
 
 def _ensure_usage_meter_tables(db: Optional[Any] = None) -> None:
@@ -415,6 +426,7 @@ def clear_engine_cache() -> None:
     _ENGINE_CACHE.clear()
     _INITIALIZED_URLS.clear()
     _INITIALIZED_ENGINE_IDS.clear()
+    _INITIALIZED_ENGINE_REFS.clear()
     _PROBED_PG_URLS.clear()
     _AUTO_PROBED_DEFAULT_URL = None
 

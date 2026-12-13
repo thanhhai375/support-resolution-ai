@@ -421,3 +421,38 @@ def test_4_custom_sqlite_engine_without_usage_tables_auto_initializes(monkeypatc
         session.close()
         custom_engine.dispose()
         copilot_repository.clear_engine_cache()
+
+
+def test_5_async_session_bound_to_aiosqlite_resolves_sync_engine_with_usage_tables(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Test 5: AsyncSession (sqlite+aiosqlite) without usage tables -> sync engine resolved by the repository gets tables; stale id() cache cannot skip creation."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    copilot_repository.clear_engine_cache()
+    copilot_repository.configure_database_url(None)
+    # Mô phỏng id() cũ bị tái sử dụng sau khi engine bị GC: id nằm trong tập nhưng không có weakref sống
+    copilot_repository._INITIALIZED_ENGINE_IDS.update({id(object()) for _ in range(5)})
+
+    async_engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Session = sessionmaker(bind=async_engine, class_=AsyncSession, expire_on_commit=False)
+
+    async def _run() -> dict:
+        async with Session() as session:
+            copilot_repository.record_llm_telemetry(session, ticket_id="async-t1", status="SUCCESS", input_tokens=5, output_tokens=7)
+            return copilot_repository.get_telemetry_summary(session)
+
+    try:
+        summary = asyncio.run(_run())
+        assert summary["total_calls"] == 1
+        assert summary["by_status"] == {"SUCCESS": 1}
+    finally:
+        asyncio.run(async_engine.dispose())
+        copilot_repository.clear_engine_cache()
