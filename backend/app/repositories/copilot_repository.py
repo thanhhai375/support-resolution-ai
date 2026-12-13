@@ -52,6 +52,7 @@ _SQLITE_WRITE_LOCK = threading.Lock()
 _CONFIGURED_DB_URL: Optional[str] = None
 _ENGINE_CACHE: Dict[str, Engine] = {}
 _INITIALIZED_URLS: set[str] = set()
+_INITIALIZED_ENGINE_IDS: set[int] = set()
 _PROBED_PG_URLS: Dict[str, bool] = {}
 _AUTO_PROBED_DEFAULT_URL: Optional[str] = None
 
@@ -146,14 +147,87 @@ def _to_sync_db_url(raw_url: str) -> str:
         return "postgresql+psycopg2://" + url[len("postgres://") :]
     if re.match(r"^postgresql(\+\w+)?://", url):
         return re.sub(r"^postgresql(\+\w+)?://", "postgresql+psycopg2://", url)
-    if url.startswith("sqlite+aiosqlite://"):
-        sqlite_tail = url[len("sqlite+aiosqlite://") :]
-        if ":memory:" in sqlite_tail or sqlite_tail == "":
+    if re.match(r"^sqlite(\+\w+)?://", url):
+        sqlite_tail = re.sub(r"^sqlite(\+\w+)?://", "", url)
+        if ":memory:" in sqlite_tail or "mode=memory" in sqlite_tail or sqlite_tail.strip("/") == "":
             return _SHARED_SQLITE_MEM_URL
         return "sqlite://" + sqlite_tail
-    if url == "sqlite://" or (url.startswith("sqlite://") and ":memory:" in url):
-        return _SHARED_SQLITE_MEM_URL
     return url
+
+
+def _get_usage_meter_tables() -> tuple[Table, Table]:
+    """Return ORM tables (AIUsageMeter.__table__, AIPackageUsageMeter.__table__) with Core fallback."""
+    try:
+        from models import AIPackageUsageMeter, AIUsageMeter
+
+        return AIUsageMeter.__table__, AIPackageUsageMeter.__table__
+    except Exception:
+        try:
+            from backend.models import AIPackageUsageMeter, AIUsageMeter
+
+            return AIUsageMeter.__table__, AIPackageUsageMeter.__table__
+        except Exception:
+            return _ai_usage_meters_table, _ai_package_usage_table
+
+
+def _extract_sync_bind_from_db(db: Optional[Any]) -> Optional[Any]:
+    """Extract a synchronous SQLAlchemy Engine/Connection from `db` (returns None for AsyncSession)."""
+    if db is None:
+        return None
+    try:
+        bind = None
+        if isinstance(db, Engine):
+            bind = db
+        elif hasattr(db, "get_bind"):
+            try:
+                bind = db.get_bind()
+            except Exception:
+                bind = None
+        if bind is None:
+            bind = getattr(db, "bind", None)
+        if bind is None:
+            return None
+        dialect = getattr(bind, "dialect", None)
+        if dialect is None or bool(getattr(dialect, "is_async", False)):
+            return None
+        return bind
+    except Exception:
+        return None
+
+
+def _ensure_tables_on_bind(bind: Any) -> None:
+    """Idempotently create `ai_usage_meters` and `ai_package_usage_meters` on a sync bind if needed."""
+    if bind is None:
+        return
+    dialect = getattr(bind, "dialect", None)
+    if dialect is None or bool(getattr(dialect, "is_async", False)):
+        return
+
+    target_eng = getattr(bind, "engine", bind)
+    dialect_name = getattr(dialect, "name", "")
+    url_obj = getattr(target_eng, "url", None)
+    db_path = getattr(url_obj, "database", None) if url_obj is not None else None
+    is_file_sqlite = bool(
+        dialect_name == "sqlite" and db_path and db_path != ":memory:" and "mode=memory" not in str(url_obj)
+    )
+
+    # Always verify file-backed SQLite (fixtures may unlink/recreate the .db file between tests);
+    # for in-memory SQLite and PostgreSQL, track initialized binds by id(bind).
+    if is_file_sqlite or (
+        id(bind) not in _INITIALIZED_ENGINE_IDS and id(target_eng) not in _INITIALIZED_ENGINE_IDS
+    ):
+        meter_tbl, pkg_meter_tbl = _get_usage_meter_tables()
+        meter_tbl.create(bind=target_eng, checkfirst=True)
+        pkg_meter_tbl.create(bind=target_eng, checkfirst=True)
+        _INITIALIZED_ENGINE_IDS.add(id(bind))
+        _INITIALIZED_ENGINE_IDS.add(id(target_eng))
+
+
+def _ensure_usage_meter_tables(db: Optional[Any] = None) -> None:
+    """Ensure `ai_usage_meters` and `ai_package_usage_meters` exist on custom unit-test engines."""
+    sync_bind = _extract_sync_bind_from_db(db)
+    if sync_bind is not None:
+        _ensure_tables_on_bind(sync_bind)
 
 
 def _extract_sync_url_from_db(db: Optional[Any]) -> Optional[str]:
@@ -216,10 +290,10 @@ def _build_engine(sync_url: str) -> Engine:
         return cached
 
     kwargs: Dict[str, Any] = {"future": True}
-    if sync_url == _SHARED_SQLITE_MEM_URL:
+    if sync_url == _SHARED_SQLITE_MEM_URL or ":memory:" in sync_url or "mode=memory" in sync_url:
         kwargs["connect_args"] = {"check_same_thread": False}
         kwargs["poolclass"] = StaticPool
-    elif sync_url.startswith("sqlite:"):
+    elif sync_url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
         kwargs["poolclass"] = NullPool
     else:
@@ -228,7 +302,12 @@ def _build_engine(sync_url: str) -> Engine:
             kwargs["connect_args"] = {"connect_timeout": 5}
 
     eng = create_engine(sync_url, **kwargs)
-    if sync_url.startswith("sqlite:") and sync_url != _SHARED_SQLITE_MEM_URL:
+    if (
+        sync_url.startswith("sqlite")
+        and sync_url != _SHARED_SQLITE_MEM_URL
+        and ":memory:" not in sync_url
+        and "mode=memory" not in sync_url
+    ):
 
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
@@ -301,15 +380,19 @@ def _resolve_target_sync_url(db: Optional[Any] = None) -> str:
 
 
 def _get_ready_engine(db: Optional[Any] = None) -> Engine:
+    _ensure_usage_meter_tables(db)
+    if not _CONFIGURED_DB_URL:
+        sync_bind = _extract_sync_bind_from_db(db)
+        if sync_bind is not None:
+            target_eng = getattr(sync_bind, "engine", sync_bind)
+            if isinstance(target_eng, Engine):
+                _ensure_tables_on_bind(target_eng)
+                return target_eng
+
     sync_url = _resolve_target_sync_url(db)
     eng = _build_engine(sync_url)
-    if sync_url.startswith("sqlite:") and sync_url != _SHARED_SQLITE_MEM_URL:
-        # File-backed SQLite DBs may be unlinked & recreated by test fixtures between runs
-        _metadata.create_all(eng, checkfirst=True)
-        _INITIALIZED_URLS.add(sync_url)
-    elif sync_url not in _INITIALIZED_URLS:
-        _metadata.create_all(eng, checkfirst=True)
-        _INITIALIZED_URLS.add(sync_url)
+    _ensure_tables_on_bind(eng)
+    _INITIALIZED_URLS.add(sync_url)
     return eng
 
 
@@ -331,12 +414,14 @@ def clear_engine_cache() -> None:
             pass
     _ENGINE_CACHE.clear()
     _INITIALIZED_URLS.clear()
+    _INITIALIZED_ENGINE_IDS.clear()
     _PROBED_PG_URLS.clear()
     _AUTO_PROBED_DEFAULT_URL = None
 
 
 def reset_telemetry_counters(db: Optional[Any] = None) -> None:
     """Xóa bộ đếm telemetry trong DB và RAM (dùng cho kiểm thử tự động)."""
+    _ensure_usage_meter_tables(db)
     _TELEMETRY_LOG.clear()
     eng = _get_ready_engine(db)
     with _SQLITE_WRITE_LOCK:
@@ -689,6 +774,7 @@ def record_llm_telemetry(
     package_id: Optional[Any] = None,
 ) -> Dict[str, Any]:
     """Ghi nhận nguyên tử telemetry vào DB cho mọi lượt gọi/sinh gói (SUCCESS, FAILED, RETRY, HOLD_BLOCKED)."""
+    _ensure_usage_meter_tables(db)
     now = _now()
     month = f"{now.year:04d}-{now.month:02d}"
     canonical_status = _normalize_status(status)
@@ -756,6 +842,7 @@ def record_llm_telemetry(
 
 def get_monthly_call_count(db: Optional[Any] = None) -> int:
     """Đếm tổng số lượt gọi/kiểm soát LLM trong tháng hiện tại trực tiếp từ bảng `ai_usage_meters`."""
+    _ensure_usage_meter_tables(db)
     month = _current_month_key()
     eng = _get_ready_engine(db)
     with eng.connect() as conn:
@@ -769,6 +856,7 @@ def get_monthly_call_count(db: Optional[Any] = None) -> int:
 
 def get_monthly_package_count(db: Optional[Any] = None) -> int:
     """Đếm tổng số gói hỗ trợ đã sinh/thực thi trong tháng hiện tại trực tiếp từ bảng `ai_usage_meters`."""
+    _ensure_usage_meter_tables(db)
     month = _current_month_key()
     eng = _get_ready_engine(db)
     with eng.connect() as conn:
@@ -782,6 +870,7 @@ def get_monthly_package_count(db: Optional[Any] = None) -> int:
 
 def is_package_counted_in_month(ticket_id: Optional[Any], db: Optional[Any] = None) -> bool:
     """Kiểm tra một `ticket_id` / `package_id` đã được tính vào `package_count` của tháng hiện tại hay chưa."""
+    _ensure_usage_meter_tables(db)
     pkg_key = _normalize_package_key(ticket_id)
     if pkg_key is None:
         return False
@@ -801,6 +890,7 @@ def is_package_counted_in_month(ticket_id: Optional[Any], db: Optional[Any] = No
 
 def get_package_call_count(ticket_id: Optional[Any], db: Optional[Any] = None) -> int:
     """Đếm số lượt gọi mô hình đã thực hiện cho một `ticket_id` / `package` từ DB (kèm đối soát `copilot_packages`)."""
+    _ensure_usage_meter_tables(db)
     pkg_key = _normalize_package_key(ticket_id)
     if pkg_key is None:
         return 0
@@ -859,6 +949,7 @@ def get_package_call_count(ticket_id: Optional[Any], db: Optional[Any] = None) -
 
 def get_telemetry_summary(db: Optional[Any] = None) -> Dict[str, Any]:
     """Trả về thống kê telemetry & ngân sách tháng hiện tại đọc trực tiếp từ DB (`ai_usage_meters`)."""
+    _ensure_usage_meter_tables(db)
     month = _current_month_key()
     eng = _get_ready_engine(db)
     with eng.connect() as conn:
@@ -948,6 +1039,7 @@ def reconcile_with_copilot_packages(
     year_month: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Đối soát số liệu `ai_usage_meters` với bảng `copilot_packages` trong cùng kỳ tháng."""
+    _ensure_usage_meter_tables(db)
     month = year_month or _current_month_key()
     summary = get_telemetry_summary(db)
     eng = _get_ready_engine(db)

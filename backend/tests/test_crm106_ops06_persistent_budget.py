@@ -365,3 +365,59 @@ def test_3_monthly_package_cap_and_failed_hold_status_metering(
         assert budget_body["max_monthly_packages"] == 2
         assert budget_body["remaining_packages"] == 0
         assert budget_body["is_budget_exhausted"] is True
+
+
+def test_4_custom_sqlite_engine_without_usage_tables_auto_initializes(monkeypatch: pytest.MonkeyPatch):
+    """Test 4: Custom SQLite in-memory engine that creates only legacy tables (without Base.metadata.create_all) auto-initializes usage meter tables."""
+    from sqlalchemy import create_engine, inspect as sa_inspect
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.services.copilot_engine import run_copilot_pipeline
+    from models import Category, CopilotPackage, KnowledgePassage, Product, Ticket
+
+    monkeypatch.setenv("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    copilot_repository.clear_engine_cache()
+    copilot_repository.configure_database_url(None)
+
+    custom_engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    # Cố tình chỉ tạo các bảng cũ mà KHÔNG gọi Base.metadata.create_all(custom_engine)
+    for legacy_tbl in (
+        Product.__table__,
+        Category.__table__,
+        KnowledgePassage.__table__,
+        Ticket.__table__,
+        CopilotPackage.__table__,
+    ):
+        legacy_tbl.create(bind=custom_engine, checkfirst=True)
+
+    assert not sa_inspect(custom_engine).has_table("ai_usage_meters")
+    assert not sa_inspect(custom_engine).has_table("ai_package_usage_meters")
+
+    CustomSession = sessionmaker(bind=custom_engine, expire_on_commit=False)
+    session = CustomSession()
+    try:
+        pkg = asyncio.run(
+            run_copilot_pipeline(
+                ticket_description=TICKET_DESC,
+                db=session,
+                api_key="",
+                limit=3,
+            )
+        )
+        assert pkg.status == "COMPLETED"
+        assert sa_inspect(custom_engine).has_table("ai_usage_meters")
+        assert sa_inspect(custom_engine).has_table("ai_package_usage_meters")
+        assert copilot_repository.get_monthly_call_count(session) == 1
+        summary = copilot_repository.get_telemetry_summary(session)
+        assert summary["total_calls"] == 1
+        assert summary["by_status"] == {"SUCCESS": 1}
+    finally:
+        session.close()
+        custom_engine.dispose()
+        copilot_repository.clear_engine_cache()
