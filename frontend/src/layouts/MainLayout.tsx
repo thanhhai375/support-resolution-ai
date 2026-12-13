@@ -37,7 +37,6 @@ const navigation = [
     accessibleLabel: 'Nạp dữ liệu CSV',
     icon: Database,
     roles: ['MANAGER', 'ADMIN'],
-    pending: true,
   },
   {
     to: '/knowledge-base',
@@ -97,7 +96,7 @@ export default function MainLayout() {
   const nameParts = userName.trim().split(/\s+/)
   const avatar = (nameParts.length > 1 ? [nameParts[0], nameParts[nameParts.length - 1]] : nameParts)
     .map(part => Array.from(part ?? '')[0]).join('').toLocaleUpperCase('vi')
-  const currentPage = navigation.find(item => item.to === location.pathname && !item.pending)
+  const currentPage = navigation.find(item => item.to === location.pathname)
   const isTicketDetail = location.pathname.startsWith('/tickets/')
   const workspaceLocation = isTicketDetail
     ? 'Chi tiết ticket'
@@ -231,11 +230,7 @@ export default function MainLayout() {
       </div>
       <nav className="navigation" aria-label="Điều hướng chính">
         {navigation.filter(item => role !== null && item.roles.includes(role))
-          .map(({ to, label, accessibleLabel, icon: Icon, pending }) => pending
-            ? <span key={to} className="nav-item nav-item-pending" aria-disabled="true">
-                <Icon size={21} aria-hidden="true" /><span>{label}<small>Chờ tích hợp</small></span>
-              </span>
-            : (
+          .map(({ to, label, accessibleLabel, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}

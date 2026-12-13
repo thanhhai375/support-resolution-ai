@@ -27,6 +27,7 @@ test('KnowledgeBase renders citation metadata from the API without demo data', a
         product_code: 'MOTORS',
         product_name: 'Motors',
         passage_content: 'Đoạn trích từ kho tri thức.',
+        metadata: { extraction_time: '2025-06-02T10:00:00+07:00', source_updated_at: '2025-06-01' },
         citation: {
           document_title: 'Tài liệu kỹ thuật',
           document_code: 'DOC-76',
@@ -52,8 +53,14 @@ test('KnowledgeBase renders citation metadata from the API without demo data', a
   await expect(page.getByText(/Bộ dữ liệu minh họa/)).toHaveCount(0)
   await page.getByRole('button', { name: 'Xem nguồn DOC-76' }).click()
   const dialog = page.getByRole('dialog')
-  const metadata = dialog.locator('dd')
-  await expect(metadata).toHaveText(['DOC-76', 'Trang 27', '4.2 - Kiểm tra thiết bị', 'DOC-77', 'REV 02'])
+  const metadata = dialog.getByRole('complementary', { name: 'Thông tin tài liệu nguồn' })
+  await expect(metadata.getByText('Chưa rõ hiệu lực')).toBeVisible()
+  await expect(metadata.locator('time').nth(0)).toHaveAttribute('datetime', '2025-06-02T10:00:00+07:00')
+  await expect(metadata.locator('time').nth(1)).toHaveAttribute('datetime', '2025-06-01')
+  await expect(metadata.getByRole('link', { name: 'DOC-77' })).toHaveAttribute('href', '/knowledge-base?ref=DOC-77')
+  for (const value of ['DOC-76', 'Trang 27', '4.2 - Kiểm tra thiết bị', 'REV 02']) {
+    await expect(metadata.getByText(value, { exact: true })).toBeVisible()
+  }
   await expect(dialog.getByText('Tài liệu đã hết hiệu lực')).toHaveCount(0)
 })
 

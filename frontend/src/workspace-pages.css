@@ -113,6 +113,42 @@
   color: var(--ui-muted);
 }
 
+.ingestion-filters { padding: 0 var(--page-card-padding); }
+.ingestion-page .workspace-filter-panel :is(input, select, textarea) { min-width: 0; width: 100%; }
+.ingestion-file-field { display: grid; gap: 8px; min-width: 0; }
+.ingestion-file-picker { position: relative; }
+.ingestion-page .workspace-filter-panel .ingestion-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  padding: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.ingestion-file-target {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+  border: 1px dashed var(--songnhat-sky);
+  border-radius: 10px;
+  background: var(--ui-soft);
+  cursor: pointer;
+}
+.ingestion-file-target > .enterprise-icon { width: 38px; height: 38px; }
+.ingestion-file-input:not(:disabled) + .ingestion-file-target:hover { background: var(--ui-accent); }
+.ingestion-file-input:focus-visible + .ingestion-file-target { outline: 2px solid var(--primary); outline-offset: 2px; }
+.ingestion-file-input:disabled + .ingestion-file-target { opacity: .65; cursor: wait; }
+.ingestion-file-status { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.ingestion-file-action { white-space: nowrap; }
+.ingestion-file-hint { display: grid; gap: 6px; color: var(--ui-muted); font-size: 12px; }
+.ingestion-file-hint ul { display: flex; flex-wrap: wrap; gap: 5px 7px; margin: 0; padding: 0; list-style: none; }
+.ingestion-file-hint li { max-width: 100%; padding: 3px 7px; border-radius: 5px; background: var(--ui-soft); overflow-wrap: anywhere; }
+.ingestion-page .workspace-data-card table { min-width: 640px; }
+.ingestion-page .workspace-data-card td { overflow-wrap: anywhere; }
+
 /* Ticket queue */
 .ticket-filter-grid { grid-template-columns: minmax(170px, 1.8fr) repeat(3, minmax(110px, 1fr)) auto; }
 .enterprise-tickets .ticket-feed .table-scroll { margin: 0; border-inline: 0; border-radius: 0; }
@@ -217,6 +253,9 @@
 .kb-passage-title h3 { margin: 2px 0 3px; font-size: 15px; color: var(--ui-ink); }
 .kb-passage-row .kb-card-excerpt { margin: 0; }
 .kb-passage-row .kb-card-tags { align-content: start; }
+.kb-passage-metadata, .workspace-source-meta { overflow-wrap: anywhere; }
+.kb-passage-metadata .kb-source-meta { grid-template-columns: minmax(0, 1fr); gap: 7px; margin: 8px 0 0; font-size: 12px; }
+.kb-passage-metadata .kb-source-meta dd { margin-top: 2px; }
 .kb-passage-row .enterprise-tag { white-space: normal; }
 .kb-passage-actions { display: grid; justify-items: end; gap: 8px; }
 .kb-passage-actions .subtitle { margin: 0; font-size: 12px; text-align: end; }

@@ -188,7 +188,7 @@ for (const role of ['STAFF', 'ENGINEER', 'MANAGER', 'ADMIN']) {
     await expect(nav.getByRole('link', { name: 'AI Settings' })).toHaveCount(privileged ? 1 : 0)
     await expect(nav.getByRole('link', { name: 'User Management' })).toHaveCount(role === 'ADMIN' ? 1 : 0)
     await expect(nav.getByText('Nạp dữ liệu CSV')).toHaveCount(privileged ? 1 : 0)
-    await expect(nav.getByRole('link', { name: 'Nạp dữ liệu CSV' })).toHaveCount(0)
+    await expect(nav.getByRole('link', { name: 'Nạp dữ liệu CSV' })).toHaveCount(privileged ? 1 : 0)
     await expect(page.locator('.sidebar-account')).toContainText('Nguyễn Thanh Tùng')
     if (!privileged) {
       await page.goto('/ai-settings')
