@@ -20,9 +20,12 @@ from app.schemas.copilot import (
     CopilotPackageResponse,
     IntentEnum,
 )
+from app.repositories import copilot_repository
 from app.repositories.copilot_repository import (
     get_monthly_call_count,
+    get_monthly_package_count,
     get_package_call_count,
+    is_package_counted_in_month,
     record_llm_telemetry,
 )
 from app.services.procedural_whitelist import (
@@ -376,17 +379,33 @@ def _build_hazard_emergency_package(
 
 
 DEFAULT_MAX_MONTHLY_CALLS = 1600
+DEFAULT_MAX_MONTHLY_PACKAGES = 800
 
 
 def get_max_monthly_calls() -> int:
     """Đọc trần lượt gọi LLM/tháng từ biến môi trường (mặc định 1,600 theo OPS 06)."""
-    raw = os.getenv("GEMINI_MAX_MONTHLY_CALLS") or os.getenv("COPILOT_MAX_MONTHLY_CALLS")
-    if raw:
+    raw = os.getenv("GEMINI_MAX_MONTHLY_CALLS")
+    if raw is None or not str(raw).strip():
+        raw = os.getenv("COPILOT_MAX_MONTHLY_CALLS")
+    if raw is not None and str(raw).strip():
         try:
-            return max(0, int(raw))
+            return max(0, int(str(raw).strip()))
         except ValueError:
             pass
     return DEFAULT_MAX_MONTHLY_CALLS
+
+
+def get_max_monthly_packages() -> int:
+    """Đọc trần số gói hỗ trợ/tháng từ biến môi trường (mặc định 800 theo OPS 06)."""
+    raw = os.getenv("GEMINI_MAX_MONTHLY_PACKAGES")
+    if raw is None or not str(raw).strip():
+        raw = os.getenv("COPILOT_MAX_MONTHLY_PACKAGES")
+    if raw is not None and str(raw).strip():
+        try:
+            return max(0, int(str(raw).strip()))
+        except ValueError:
+            pass
+    return DEFAULT_MAX_MONTHLY_PACKAGES
 
 
 _MANUAL_FALLBACK_STOPWORDS = {
@@ -1021,6 +1040,7 @@ async def run_copilot_pipeline(
     model_caller: Optional[Callable[..., Any]] = None,
     provider_timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
     max_monthly_calls: Optional[int] = None,
+    max_monthly_packages: Optional[int] = None,
 ) -> CopilotPackageResponse:
     """Hàm điều phối khép kín End-to-End Copilot Pipeline theo chuẩn SongNhat RFP (CRM-28, CRM-43 & CRM-61)."""
     start_time = time.perf_counter()
@@ -1076,32 +1096,6 @@ async def run_copilot_pipeline(
     missing_facts = _detect_missing_facts(ticket_description, intent)
 
     # =========================================================================
-    # BƯỚC 2.5: KIỂM SOÁT QUY TRÌNH WHITELIST CÓ CHỮ KÝ (SUP-02 & SUP-05)
-    # =========================================================================
-    matched_proc: Optional[WhitelistedProcedure] = None
-    if is_procedural_request(ticket_description):
-        matched_proc, missing_prereqs, proc_reject_reason = match_whitelisted_procedure(
-            ticket_description
-        )
-        if matched_proc is None:
-            combined_missing = list(dict.fromkeys(missing_facts + missing_prereqs))
-            hold_pkg = _build_hold_package(
-                ticket_description=ticket_description,
-                intent=intent,
-                citations=raw_citations,
-                missing_facts=combined_missing,
-                hold_reason=proc_reject_reason or "SUP-02: Thiếu điều kiện tiên quyết.",
-                quarantined_passages=[],
-                start_time=start_time,
-                input_tokens=0,
-                calls_used=0,
-                hold_reason_code="SUP_02_MISSING_PREREQUISITES",
-            )
-            if db is not None and ticket_id is not None:
-                await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
-            return hold_pkg
-
-    # =========================================================================
     # BƯỚC 3: KIỂM SOÁT TOKEN BUDGET CAP (8,000 INPUT / 1,200 OUTPUT / MAX 2 CALLS)
     # =========================================================================
     citations, quarantined_passages, input_tokens, budget_hold_reason = _apply_token_budget_to_context(
@@ -1109,7 +1103,7 @@ async def run_copilot_pipeline(
         citations=raw_citations,
     )
     if budget_hold_reason is not None:
-        record_llm_telemetry(
+        copilot_repository.record_llm_telemetry(
             db=db,
             ticket_id=ticket_id,
             status="HOLD_BLOCKED",
@@ -1134,18 +1128,19 @@ async def run_copilot_pipeline(
         return hold_pkg
 
     # =========================================================================
-    # BƯỚC 4: PHÂN TÍCH & SINH DRAFT (TRONG GIỚI HẠN 2 CALLS & 1,200 OUTPUT TOKENS)
+    # BƯỚC 3.5: KIỂM SOÁT TRẦN NGÂN SÁCH THÁNG & TRẦN GÓI TRỰC TIẾP TỪ DB (OPS 06)
     # =========================================================================
-    next_step = _build_next_step(intent)
-    summary = _build_case_summary(ticket_description, citations, missing_facts)
-    calls_used = 0
-    draft = ""
-    active_model_version = DEFAULT_MODEL_VERSION
-    effective_monthly_cap = max_monthly_calls if max_monthly_calls is not None else get_max_monthly_calls()
+    effective_monthly_cap = (
+        max_monthly_calls if max_monthly_calls is not None else get_max_monthly_calls()
+    )
+    effective_monthly_package_cap = (
+        max_monthly_packages
+        if max_monthly_packages is not None
+        else get_max_monthly_packages()
+    )
 
-    # OPS 06 & Section 2: Kiểm tra trần lượt gọi tháng & trần 2 lượt/gói trước khi gọi LLM
-    if get_monthly_call_count(db) >= effective_monthly_cap:
-        record_llm_telemetry(
+    if copilot_repository.get_monthly_call_count(db) >= effective_monthly_cap:
+        copilot_repository.record_llm_telemetry(
             db=db,
             ticket_id=ticket_id,
             status="HOLD_BLOCKED",
@@ -1169,8 +1164,37 @@ async def run_copilot_pipeline(
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
         return hold_pkg
 
-    if ticket_id is not None and get_package_call_count(ticket_id, db) >= MAX_MODEL_CALLS_PER_PACKAGE:
-        record_llm_telemetry(
+    if (ticket_id is None or not copilot_repository.is_package_counted_in_month(ticket_id, db)) and (
+        copilot_repository.get_monthly_package_count(db) >= effective_monthly_package_cap
+    ):
+        copilot_repository.record_llm_telemetry(
+            db=db,
+            ticket_id=ticket_id,
+            status="HOLD_BLOCKED",
+            input_tokens=input_tokens,
+            output_tokens=0,
+            reason_code="BUDGET_EXHAUSTED",
+        )
+        hold_pkg = _build_hold_package(
+            ticket_description=ticket_description,
+            intent=intent,
+            citations=citations,
+            missing_facts=missing_facts,
+            hold_reason=(
+                f"Đã chạm trần ngân sách {effective_monthly_package_cap} gói hỗ trợ/tháng (OPS 06)."
+            ),
+            quarantined_passages=quarantined_passages,
+            start_time=start_time,
+            input_tokens=input_tokens,
+            calls_used=0,
+            hold_reason_code="BUDGET_EXHAUSTED",
+        )
+        if db is not None and ticket_id is not None:
+            await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+        return hold_pkg
+
+    if ticket_id is not None and copilot_repository.get_package_call_count(ticket_id, db) >= MAX_MODEL_CALLS_PER_PACKAGE:
+        copilot_repository.record_llm_telemetry(
             db=db,
             ticket_id=ticket_id,
             status="HOLD_BLOCKED",
@@ -1193,6 +1217,51 @@ async def run_copilot_pipeline(
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
         return hold_pkg
+
+    # =========================================================================
+    # BƯỚC 3.8: KIỂM SOÁT QUY TRÌNH WHITELIST CÓ CHỮ KÝ (SUP-02 & SUP-05)
+    # =========================================================================
+    matched_proc: Optional[WhitelistedProcedure] = None
+    if is_procedural_request(ticket_description):
+        matched_proc, missing_prereqs, proc_reject_reason = match_whitelisted_procedure(
+            ticket_description
+        )
+        if matched_proc is None:
+            combined_missing = list(dict.fromkeys(missing_facts + missing_prereqs))
+            copilot_repository.record_llm_telemetry(
+                db=db,
+                ticket_id=ticket_id,
+                status="HOLD_BLOCKED",
+                input_tokens=input_tokens,
+                output_tokens=0,
+                reason_code="SUP_02_MISSING_PREREQUISITES",
+            )
+            hold_pkg = _build_hold_package(
+                ticket_description=ticket_description,
+                intent=intent,
+                citations=raw_citations,
+                missing_facts=combined_missing,
+                hold_reason=proc_reject_reason or "SUP-02: Thiếu điều kiện tiên quyết.",
+                quarantined_passages=[],
+                start_time=start_time,
+                input_tokens=0,
+                calls_used=0,
+                hold_reason_code="SUP_02_MISSING_PREREQUISITES",
+            )
+            if db is not None and ticket_id is not None:
+                await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+            return hold_pkg
+
+    # =========================================================================
+    # BƯỚC 4: PHÂN TÍCH & SINH DRAFT (TRONG GIỚI HẠN 2 CALLS & 1,200 OUTPUT TOKENS)
+    # =========================================================================
+    next_step = _build_next_step(intent)
+    summary = _build_case_summary(ticket_description, citations, missing_facts)
+    calls_used = 0
+    draft = ""
+    active_model_version = DEFAULT_MODEL_VERSION
+    already_metered = False
+    gemini_usage_tokens: Optional[Dict[str, int]] = None
 
     if model_caller is not None:
         max_out_cap = min(MAX_OUTPUT_TOKENS, 1200)
@@ -1237,13 +1306,14 @@ async def run_copilot_pipeline(
 
                 candidate_str = str(candidate_draft or "").strip()
                 out_tokens_est = estimate_tokens(candidate_str)
-                record_llm_telemetry(
+                copilot_repository.record_llm_telemetry(
                     db=db,
                     ticket_id=ticket_id,
                     status="SUCCESS" if attempt == 0 else "RETRY",
                     input_tokens=input_tokens,
                     output_tokens=out_tokens_est,
                 )
+                already_metered = True
                 if out_tokens_est <= MAX_OUTPUT_TOKENS and len(candidate_str.split()) < 180:
                     draft = candidate_str
                     break
@@ -1268,6 +1338,15 @@ async def run_copilot_pipeline(
                     await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
                 return hold_pkg
         except asyncio.TimeoutError:
+            copilot_repository.record_llm_telemetry(
+                db=db,
+                ticket_id=ticket_id,
+                status="FAILED",
+                input_tokens=input_tokens,
+                output_tokens=0,
+                reason_code="PROVIDER_TIMEOUT",
+            )
+            already_metered = True
             hold_pkg = _build_hold_package(
                 ticket_description=ticket_description,
                 intent=intent,
@@ -1284,7 +1363,7 @@ async def run_copilot_pipeline(
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
             return hold_pkg
         except Exception as exc:
-            record_llm_telemetry(
+            copilot_repository.record_llm_telemetry(
                 db=db,
                 ticket_id=ticket_id,
                 status="FAILED",
@@ -1292,6 +1371,7 @@ async def run_copilot_pipeline(
                 output_tokens=0,
                 reason_code="PROVIDER_UNAVAILABLE",
             )
+            already_metered = True
             hold_pkg = _build_hold_package(
                 ticket_description=ticket_description,
                 intent=intent,
@@ -1308,6 +1388,7 @@ async def run_copilot_pipeline(
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
             return hold_pkg
     elif matched_proc is not None:
+        calls_used = 1
         draft = render_whitelisted_procedure(matched_proc)
         active_model_version = f"{DEFAULT_MODEL_VERSION}-whitelist"
     else:
@@ -1322,6 +1403,7 @@ async def run_copilot_pipeline(
                 citations=citations,
                 missing_facts=missing_facts,
             )
+            gemini_in_est = estimate_tokens(SYSTEM_PROMPT_INSTRUCTIONS) + estimate_tokens(gemini_prompt)
             try:
                 gemini_draft, _gemini_usage = await call_gemini_api(
                     user_prompt=gemini_prompt,
@@ -1330,6 +1412,7 @@ async def run_copilot_pipeline(
                     max_output_tokens=MAX_OUTPUT_TOKENS,
                     timeout_seconds=provider_timeout_seconds,
                 )
+                gemini_usage_tokens = dict(_gemini_usage or {})
                 gemini_words = gemini_draft.split()
                 if len(gemini_words) >= 180:
                     gemini_draft = " ".join(gemini_words[:175]) + "..."
@@ -1363,6 +1446,15 @@ async def run_copilot_pipeline(
                     "Gemini API call failed (%s); falling back smoothly to local draft.",
                     exc,
                 )
+                copilot_repository.record_llm_telemetry(
+                    db=db,
+                    ticket_id=ticket_id,
+                    status="FAILED",
+                    input_tokens=max(input_tokens, gemini_in_est),
+                    output_tokens=0,
+                    reason_code="PROVIDER_UNAVAILABLE",
+                )
+                already_metered = True
 
         if not used_gemini:
             if matched_proc is not None:
@@ -1384,6 +1476,16 @@ async def run_copilot_pipeline(
     if matched_proc is not None:
         is_verbatim_valid, annex_b_reason = validate_verbatim_integrity(draft, matched_proc)
         if not is_verbatim_valid:
+            if not already_metered:
+                copilot_repository.record_llm_telemetry(
+                    db=db,
+                    ticket_id=ticket_id,
+                    status="HOLD_BLOCKED",
+                    input_tokens=input_tokens,
+                    output_tokens=0,
+                    reason_code="ANNEX_B_ALTERED_PROCEDURE",
+                )
+                already_metered = True
             hold_pkg = _build_hold_package(
                 ticket_description=ticket_description,
                 intent=intent,
@@ -1420,7 +1522,23 @@ async def run_copilot_pipeline(
             verified_draft = " ".join(words[:175]) + "..."
 
     output_tokens = estimate_tokens(verified_draft) + estimate_tokens(next_step)
+    metered_input_tokens = max(
+        int(input_tokens),
+        int((gemini_usage_tokens or {}).get("input_tokens") or 0),
+    )
+    metered_output_tokens = int((gemini_usage_tokens or {}).get("output_tokens") or output_tokens)
+
     if output_tokens > MAX_OUTPUT_TOKENS:
+        if not already_metered:
+            copilot_repository.record_llm_telemetry(
+                db=db,
+                ticket_id=ticket_id,
+                status="HOLD_BLOCKED",
+                input_tokens=metered_input_tokens,
+                output_tokens=output_tokens,
+                reason_code="OUTPUT_CAP_EXCEEDED",
+            )
+            already_metered = True
         hold_pkg = _build_hold_package(
             ticket_description=ticket_description,
             intent=intent,
@@ -1429,7 +1547,7 @@ async def run_copilot_pipeline(
             hold_reason=f"Output ({output_tokens} tokens) vượt trần {MAX_OUTPUT_TOKENS} output tokens.",
             quarantined_passages=quarantined_passages,
             start_time=start_time,
-            input_tokens=input_tokens,
+            input_tokens=metered_input_tokens,
             output_tokens=output_tokens,
             calls_used=calls_used,
             hold_reason_code="OUTPUT_CAP_EXCEEDED",
@@ -1437,6 +1555,16 @@ async def run_copilot_pipeline(
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
         return hold_pkg
+
+    if not already_metered:
+        copilot_repository.record_llm_telemetry(
+            db=db,
+            ticket_id=ticket_id,
+            status="SUCCESS",
+            input_tokens=metered_input_tokens,
+            output_tokens=metered_output_tokens,
+        )
+        already_metered = True
 
     latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
 
@@ -1456,9 +1584,9 @@ async def run_copilot_pipeline(
         model_version=active_model_version,
         prompt_version=DEFAULT_PROMPT_VERSION,
         token_usage={
-            "input_tokens": int(input_tokens),
-            "output_tokens": int(output_tokens),
-            "total_tokens": int(input_tokens + output_tokens),
+            "input_tokens": int(metered_input_tokens),
+            "output_tokens": int(metered_output_tokens),
+            "total_tokens": int(metered_input_tokens + metered_output_tokens),
             "calls_used": int(calls_used),
         },
         latency_ms=latency_ms,

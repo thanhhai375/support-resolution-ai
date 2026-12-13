@@ -31,7 +31,12 @@ approval_router = APIRouter(prefix="/api/v1/copilot", tags=["Copilot Approval"])
 
 from app.api.deps import get_current_user, require_role, require_role as _require_role  # noqa: E402
 from app.main import get_db  # noqa: E402  (imported after routers exist to prevent circular ImportError)
-from app.repositories import revocation_repository, ticket_repository, user_repository  # noqa: E402
+from app.repositories import (  # noqa: E402
+    copilot_repository,
+    revocation_repository,
+    ticket_repository,
+    user_repository,
+)
 from app.schemas.copilot import OutcomeStatusEnum, OutcomeUpdateRequest  # noqa: E402
 from app.services import auth_service  # noqa: E402
 
@@ -45,6 +50,8 @@ from app.services.copilot_engine import (  # noqa: E402
     DEFAULT_MODEL_VERSION,
     DEFAULT_PROMPT_VERSION,
     build_manual_fallback,
+    get_max_monthly_calls,
+    get_max_monthly_packages,
     run_copilot_pipeline,
 )
 from app.services.procedural_whitelist import (  # noqa: E402
@@ -323,7 +330,33 @@ async def compute_copilot_kpi_stats(db: Optional[AsyncSession] = None) -> dict[s
         "hasReviewData": has_review_data,
         "has_escalation_data": has_escalation_data,
         "hasEscalationData": has_escalation_data,
+        "monthly_budget": build_monthly_budget_report(db),
     }
+
+
+def build_monthly_budget_report(db: Optional[AsyncSession] = None) -> dict[str, Any]:
+    """Return persistent monthly OPS 06 call/package/token budget telemetry from DB (CRM-106)."""
+    summary = copilot_repository.get_telemetry_summary(db)
+    max_calls = get_max_monthly_calls()
+    max_packages = get_max_monthly_packages()
+    total_calls = int(summary.get("total_calls", 0))
+    pkg_count = int(summary.get("package_count", 0))
+    return {
+        **summary,
+        "max_monthly_calls": max_calls,
+        "max_monthly_packages": max_packages,
+        "remaining_calls": max(0, max_calls - total_calls),
+        "remaining_packages": max(0, max_packages - pkg_count),
+        "is_budget_exhausted": bool(total_calls >= max_calls or pkg_count >= max_packages),
+    }
+
+
+@router.get("/budget")
+async def get_copilot_monthly_budget(
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Return persistent monthly OPS 06 budget & telemetry counters from DB (CRM-106)."""
+    return build_monthly_budget_report(db)
 
 
 @router.get("/kpi")
@@ -457,7 +490,12 @@ def _infer_hold_reason_code(hold_reason: Optional[str]) -> Optional[str]:
         return "SUP_02_MISSING_PREREQUISITES"
     if "annex b" in low or "altered procedure" in low:
         return "ANNEX_B_ALTERED_PROCEDURE"
-    if "ngân sách" in low or "budget" in low:
+    if (
+        "ngân sách" in low
+        or "budget" in low
+        or "lượt gọi/tháng" in low
+        or "gói hỗ trợ/tháng" in low
+    ):
         return "BUDGET_EXHAUSTED"
     if "2 lượt gọi" in low or "model calls" in low:
         return "PACKAGE_CALL_CAP_EXCEEDED"
@@ -972,6 +1010,15 @@ async def get_copilot_kpi_v1_alias(
 ) -> dict[str, Any]:
     """v1 alias returning Copilot KPI statistics from DB (CRM-77)."""
     return await compute_copilot_kpi_stats(db=db)
+
+
+@approval_router.get("/budget")
+async def get_copilot_monthly_budget_v1_alias(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_viewer_role),
+) -> dict[str, Any]:
+    """v1 alias returning persistent monthly OPS 06 budget & telemetry counters from DB (CRM-106)."""
+    return build_monthly_budget_report(db)
 
 
 @approval_router.get("/{ticket_id}/approval")

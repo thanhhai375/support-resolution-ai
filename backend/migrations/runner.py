@@ -506,14 +506,102 @@ async def run_migrations(engine: Any) -> None:
                     "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS procedural_metadata JSONB",
                 ):
                     await conn.execute(text(ddl_008))
+
+                # CRM-106 / OPS 06: Migration 009 — durable monthly & per-package AI usage meters (idempotent)
+                logger.info("Thực thi migration 009: ai_usage_meters & ai_package_usage_meters...")
+                await conn.execute(text(
+                    "CREATE TABLE IF NOT EXISTS ai_usage_meters ("
+                    "    id                  UUID         PRIMARY KEY DEFAULT gen_random_uuid(),"
+                    "    year_month          VARCHAR(7)   NOT NULL UNIQUE,"
+                    "    package_count       INTEGER      NOT NULL DEFAULT 0,"
+                    "    call_count          INTEGER      NOT NULL DEFAULT 0,"
+                    "    total_calls         INTEGER      NOT NULL DEFAULT 0,"
+                    "    success_calls       INTEGER      NOT NULL DEFAULT 0,"
+                    "    failed_calls        INTEGER      NOT NULL DEFAULT 0,"
+                    "    retry_calls         INTEGER      NOT NULL DEFAULT 0,"
+                    "    hold_calls          INTEGER      NOT NULL DEFAULT 0,"
+                    "    input_tokens        INTEGER      NOT NULL DEFAULT 0,"
+                    "    output_tokens       INTEGER      NOT NULL DEFAULT 0,"
+                    "    extra_status_counts JSONB        NOT NULL DEFAULT '{}'::jsonb,"
+                    "    created_at          TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    updated_at          TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    CONSTRAINT chk_ai_usage_meters_non_negative CHECK ("
+                    "        package_count >= 0 AND call_count >= 0 AND total_calls >= 0 AND "
+                    "        success_calls >= 0 AND failed_calls >= 0 AND retry_calls >= 0 AND "
+                    "        hold_calls >= 0 AND input_tokens >= 0 AND output_tokens >= 0"
+                    "    )"
+                    ");"
+                ))
+                for ddl_009_monthly in (
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS package_count INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS call_count INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS total_calls INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS success_calls INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS failed_calls INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS retry_calls INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS hold_calls INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS input_tokens INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS output_tokens INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS extra_status_counts JSONB NOT NULL DEFAULT '{}'::jsonb",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_usage_meters_year_month ON ai_usage_meters(year_month)",
+                ):
+                    await conn.execute(text(ddl_009_monthly))
+
+                await conn.execute(text(
+                    "CREATE TABLE IF NOT EXISTS ai_package_usage_meters ("
+                    "    id                 UUID         PRIMARY KEY DEFAULT gen_random_uuid(),"
+                    "    year_month         VARCHAR(7)   NOT NULL,"
+                    "    package_key        VARCHAR(150) NOT NULL,"
+                    "    is_counted_package BOOLEAN      NOT NULL DEFAULT FALSE,"
+                    "    call_count         INTEGER      NOT NULL DEFAULT 0,"
+                    "    success_calls      INTEGER      NOT NULL DEFAULT 0,"
+                    "    failed_calls       INTEGER      NOT NULL DEFAULT 0,"
+                    "    retry_calls        INTEGER      NOT NULL DEFAULT 0,"
+                    "    hold_calls         INTEGER      NOT NULL DEFAULT 0,"
+                    "    input_tokens       INTEGER      NOT NULL DEFAULT 0,"
+                    "    output_tokens      INTEGER      NOT NULL DEFAULT 0,"
+                    "    last_status        VARCHAR(40),"
+                    "    last_reason_code   VARCHAR(100),"
+                    "    created_at         TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    updated_at         TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    CONSTRAINT uq_ai_package_usage_month_key UNIQUE (year_month, package_key),"
+                    "    CONSTRAINT chk_ai_package_usage_non_negative CHECK ("
+                    "        call_count >= 0 AND success_calls >= 0 AND failed_calls >= 0 AND "
+                    "        retry_calls >= 0 AND hold_calls >= 0 AND input_tokens >= 0 AND output_tokens >= 0"
+                    "    )"
+                    ");"
+                ))
+                for ddl_009_pkg in (
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS is_counted_package BOOLEAN NOT NULL DEFAULT FALSE",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS call_count INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS success_calls INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS failed_calls INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS retry_calls INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS hold_calls INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS input_tokens INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS output_tokens INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS last_status VARCHAR(40)",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS last_reason_code VARCHAR(100)",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_package_usage_month_key_idx ON ai_package_usage_meters(year_month, package_key)",
+                    "CREATE INDEX IF NOT EXISTS idx_ai_package_usage_key ON ai_package_usage_meters(package_key)",
+                ):
+                    await conn.execute(text(ddl_009_pkg))
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
             logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")
             logger.info("Hoàn tất migration 006: revoked_tokens & revoked_entities thành công!")
             logger.info("Hoàn tất migration 007: approval lifecycle & outcome_status thành công!")
             logger.info("Hoàn tất migration 008: hold_reason_code, manual_fallback & procedural_metadata thành công!")
+            logger.info("Hoàn tất migration 009: ai_usage_meters & ai_package_usage_meters thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
             async with engine.begin() as conn:
+                if dialect_name == "sqlite" and ":memory:" not in str(getattr(engine, "url", "")):
+                    await conn.execute(text("PRAGMA journal_mode=WAL"))
+                    await conn.execute(text("PRAGMA busy_timeout=10000"))
                 await conn.run_sync(Base.metadata.create_all)
                 if dialect_name == "sqlite":
                     pragma_res = await conn.execute(text("PRAGMA table_info(copilot_packages)"))
@@ -527,6 +615,26 @@ async def run_migrations(engine: Any) -> None:
                         if col_name not in existing_cols:
                             await conn.execute(
                                 text(f"ALTER TABLE copilot_packages ADD COLUMN {col_name} {col_type}")
+                            )
+
+                    pragma_usage = await conn.execute(text("PRAGMA table_info(ai_usage_meters)"))
+                    existing_usage_cols = {row[1] for row in pragma_usage.fetchall()}
+                    sqlite_usage_additions = {
+                        "package_count": "INTEGER NOT NULL DEFAULT 0",
+                        "call_count": "INTEGER NOT NULL DEFAULT 0",
+                        "total_calls": "INTEGER NOT NULL DEFAULT 0",
+                        "success_calls": "INTEGER NOT NULL DEFAULT 0",
+                        "failed_calls": "INTEGER NOT NULL DEFAULT 0",
+                        "retry_calls": "INTEGER NOT NULL DEFAULT 0",
+                        "hold_calls": "INTEGER NOT NULL DEFAULT 0",
+                        "input_tokens": "INTEGER NOT NULL DEFAULT 0",
+                        "output_tokens": "INTEGER NOT NULL DEFAULT 0",
+                        "extra_status_counts": "JSON NOT NULL DEFAULT '{}'",
+                    }
+                    for col_name, col_type in sqlite_usage_additions.items():
+                        if existing_usage_cols and col_name not in existing_usage_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE ai_usage_meters ADD COLUMN {col_name} {col_type}")
                             )
             logger.info("Khởi tạo cấu trúc bảng CSDL (%s) thành công.", dialect_name)
 
