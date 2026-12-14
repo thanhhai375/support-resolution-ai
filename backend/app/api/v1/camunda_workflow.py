@@ -53,6 +53,7 @@ from app.services.copilot_engine import (  # noqa: E402
     get_max_monthly_calls,
     get_max_monthly_packages,
     run_copilot_pipeline,
+    is_ai_generation_enabled,
 )
 from app.services.procedural_whitelist import (  # noqa: E402
     PROCEDURAL_WHITELIST,
@@ -127,6 +128,24 @@ async def analyze_with_camunda_workflow(
     This is the single `POST /api/copilot/analyze` handler: it uses the shared DB session
     (real retriever + saved `copilot_packages`) exactly like the legacy copilot router.
     """
+     # Emergency AI control: API-layer gate prevents workflow/provider work when disabled.
+    try:
+        ai_enabled = await is_ai_generation_enabled(db)
+    except Exception:
+        ai_enabled = False
+    if not ai_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_EMERGENCY_DISABLED",
+                "message": "AI generation is disabled by emergency control.",
+                "fallback": {
+                    "knowledge_base_path": "/api/knowledge",
+                    "instruction": "Tra cứu Kho tri thức thủ công và chuyển cấp kỹ sư theo quy trình hiện hành.",
+                },
+            },
+        )
+
     try:
         package = await run_copilot_pipeline(
             ticket_description=payload.ticket_description,
@@ -1651,3 +1670,43 @@ if _app_main._backend_components_registered and "/api/v1/copilot/{ticket_id}/app
 }:
     _app_main.app.include_router(router, dependencies=[Depends(_app_main._copilot_role_guard)])
     _app_main.app.include_router(approval_router)
+
+
+# Explicit generation endpoint, guarded by the durable AI control.
+@router.post("/generate")
+async def generate_copilot_response(
+    payload: CamundaAnalyzeRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    try:
+        ai_enabled = await is_ai_generation_enabled(db)
+    except Exception:
+        ai_enabled = False
+    if not ai_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_EMERGENCY_DISABLED",
+                "message": "AI generation is disabled by emergency control.",
+                "fallback": {
+                    "knowledge_base_path": "/api/knowledge",
+                    "instruction": "Tra cứu Kho tri thức thủ công và chuyển cấp kỹ sư theo quy trình hiện hành.",
+                },
+            },
+        )
+
+    try:
+        package = await run_copilot_pipeline(
+            ticket_description=payload.ticket_description,
+            ticket_id=payload.ticket_id,
+            db=db,
+        )
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    return package.model_dump(mode="json")

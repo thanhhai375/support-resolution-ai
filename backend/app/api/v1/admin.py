@@ -311,3 +311,128 @@ async def get_dashboard_kpis(
         "escalated_packages": escalated_packages,
         "total_tickets": total_tickets,
     }
+
+
+# ---------------------------------------------------------------------------
+# crm-119 SEC 08: PostgreSQL-backed emergency AI generation kill-switch.
+# This section is isolated from the existing export and KPI handlers.
+# ---------------------------------------------------------------------------
+from sqlalchemy import text as _sql_text
+from pydantic import BaseModel as _BaseModel, Field as _Field
+
+
+_AI_GENERATION_CONTROL_KEY = "ai_generation_enabled"
+_MANUAL_AI_FALLBACK = {
+    "message": "AI generation is disabled. Continue with manual technical handling.",
+    "knowledge_base_path": "/api/knowledge",
+    "instruction": "Tra cứu Kho tri thức thủ công, đối chiếu tài liệu gốc và chuyển cấp kỹ sư theo quy trình hiện hành.",
+}
+
+
+async def _ensure_ai_generation_control(db: AsyncSession) -> bool:
+    """Create the durable control row on first use; never overwrite an existing value."""
+    await db.execute(_sql_text("""
+        CREATE TABLE IF NOT EXISTS system_controls (
+            key TEXT PRIMARY KEY,
+            value BOOLEAN NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_by VARCHAR(255),
+            reason TEXT
+        )
+    """))
+    await db.execute(_sql_text("""
+        INSERT INTO system_controls (key, value)
+        VALUES (:key, TRUE)
+        ON CONFLICT (key) DO NOTHING
+    """), {"key": _AI_GENERATION_CONTROL_KEY})
+    result = await db.execute(
+        _sql_text("SELECT value FROM system_controls WHERE key = :key"),
+        {"key": _AI_GENERATION_CONTROL_KEY},
+    )
+    row = result.first()
+    await db.commit()
+    return bool(row[0]) if row else False
+
+
+def _require_manager_or_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    role = str(current_user.get("role") or "").strip().lower()
+    if role not in {"manager", "knowledge_steward", "admin", "administrator"}:
+        raise HTTPException(status_code=403, detail="Forbidden: MANAGER/ADMIN role required")
+    return current_user
+
+
+def _require_admin_for_ai_control(current_user: dict = Depends(get_current_user)) -> dict:
+    return _require_admin(current_user)
+
+
+class AIKillSwitchUpdate(_BaseModel):
+    enabled: bool
+    reason: str | None = _Field(default=None, max_length=2000)
+
+
+@router.get("/ai-kill-switch")
+async def get_ai_kill_switch(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(_require_manager_or_admin),
+):
+    """SEC 08: MANAGER/ADMIN may inspect the persisted AI generation control."""
+    try:
+        enabled = await _ensure_ai_generation_control(db)
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail="AI control store unavailable; generation is fail-closed") from exc
+    return {
+        "key": _AI_GENERATION_CONTROL_KEY,
+        "enabled": enabled,
+        "status": "ENABLED" if enabled else "DISABLED",
+        "fallback": None if enabled else _MANUAL_AI_FALLBACK,
+    }
+
+
+@router.patch("/ai-kill-switch")
+async def update_ai_kill_switch(
+    payload: AIKillSwitchUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(_require_admin_for_ai_control),
+):
+    """SEC 08: ADMIN-only toggle with a mandatory reason when disabling."""
+    reason = (payload.reason or "").strip()
+    if not payload.enabled and not reason:
+        raise HTTPException(status_code=422, detail="reason is required when disabling AI generation")
+
+    try:
+        # Ensure the table/initial row exists, then atomically update control + audit.
+        await _ensure_ai_generation_control(db)
+        await db.execute(_sql_text("""
+            UPDATE system_controls
+               SET value = :enabled, updated_at = CURRENT_TIMESTAMP,
+                   updated_by = :actor_email, reason = :reason
+             WHERE key = :key
+        """), {
+            "enabled": payload.enabled,
+            "actor_email": current_user.get("email") or current_user.get("sub"),
+            "reason": reason or None,
+            "key": _AI_GENERATION_CONTROL_KEY,
+        })
+        db.add(AuditLog(
+            action="AI_KILL_SWITCH_TOGGLE",
+            resource_type="system_control",
+            resource_id=_AI_GENERATION_CONTROL_KEY,
+            actor_email=current_user.get("email") or current_user.get("sub"),
+            actor_role=current_user.get("role"),
+            status_code=200,
+            details={"enabled": payload.enabled, "reason": reason or None},
+        ))
+        await db.commit()
+        return {
+            "key": _AI_GENERATION_CONTROL_KEY,
+            "enabled": payload.enabled,
+            "status": "ENABLED" if payload.enabled else "DISABLED",
+            "reason": reason or None,
+            "fallback": None if payload.enabled else _MANUAL_AI_FALLBACK,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail="Could not persist AI kill-switch state or audit event") from exc

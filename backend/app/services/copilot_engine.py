@@ -1045,6 +1045,36 @@ async def run_copilot_pipeline(
     """Hàm điều phối khép kín End-to-End Copilot Pipeline theo chuẩn SongNhat RFP (CRM-28, CRM-43 & CRM-61)."""
     start_time = time.perf_counter()
 
+     # SEC 08: fail-closed gate before safety/retrieval/provider work.
+    try:
+        ai_enabled = await is_ai_generation_enabled(db)
+    except Exception:
+        logger.exception("AI control store unavailable; blocking generation fail-closed")
+        ai_enabled = False
+    if not ai_enabled:
+        emergency_reason = (
+            "AI_EMERGENCY_DISABLED: chức năng sinh AI đang bị quản trị viên tắt khẩn cấp "
+            "hoặc không thể xác minh trạng thái công tắc. Không gửi request tới AI provider. "
+            "Tra cứu Kho tri thức thủ công tại /api/knowledge và chuyển cấp kỹ sư theo quy trình."
+        )
+        emergency_pkg = _build_hold_package(
+            ticket_description=ticket_description,
+            intent=IntentEnum.TECHNICAL_ESCALATION,
+            citations=[],
+            missing_facts=[],
+            hold_reason=emergency_reason,
+            quarantined_passages=[],
+            start_time=start_time,
+            input_tokens=estimate_tokens(ticket_description),
+            hold_reason_code="AI_EMERGENCY_DISABLED",
+        )
+        if db is not None and ticket_id is not None:
+            try:
+                await _save_copilot_package_to_db(db, ticket_id, emergency_pkg)
+            except Exception:
+                logger.exception("Could not persist AI_EMERGENCY_DISABLED HOLD package")
+        return emergency_pkg
+
     # =========================================================================
     # BƯỚC 1: QUÉT AN TOÀN KHẨN CẤP (MANDATORY SAFETY CHECKER)
     # =========================================================================
@@ -1645,3 +1675,46 @@ class CopilotEngineService:
             product_id=product_id,
             limit=limit,
         )
+
+
+# ---------------------------------------------------------------------------
+# Persistent AI generation control reader shared by API and engine layers.
+# ---------------------------------------------------------------------------
+async def is_ai_generation_enabled(db: Optional[Any] = None) -> bool:
+    """Read system_controls.ai_generation_enabled from PostgreSQL on every call.
+
+    Missing control rows default to enabled for a fresh deployment. Existing
+    FALSE values are never overwritten. If the store cannot be read, callers
+    must fail closed.
+    """
+    from sqlalchemy import text as _sql_text
+
+    async def _read(session: Any) -> bool:
+        await session.execute(_sql_text("""
+            CREATE TABLE IF NOT EXISTS system_controls (
+                key TEXT PRIMARY KEY,
+                value BOOLEAN NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_by VARCHAR(255),
+                reason TEXT
+            )
+        """))
+        await session.execute(_sql_text("""
+            INSERT INTO system_controls (key, value)
+            VALUES ('ai_generation_enabled', TRUE)
+            ON CONFLICT (key) DO NOTHING
+        """))
+        result = await session.execute(_sql_text("""
+            SELECT value FROM system_controls WHERE key = 'ai_generation_enabled'
+        """))
+        row = result.first()
+        await session.commit()
+        return bool(row[0]) if row else False
+
+    if db is not None:
+        return await _read(db)
+
+    import app.main as _app_main
+    await _app_main.ensure_db_initialized()
+    async with _app_main.AsyncSessionLocal() as _session:
+        return await _read(_session)
