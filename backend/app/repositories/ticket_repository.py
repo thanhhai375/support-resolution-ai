@@ -413,8 +413,52 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-def _resolve_ai_generation_enabled() -> bool:
-    """Read runtime AI generation kill-switch flag (SEC 08); defaults to True."""
+async def _resolve_ai_generation_enabled(session: Optional[AsyncSession] = None) -> bool:
+    """Read live AI generation kill-switch state (CRM-119 / SEC 08).
+
+    Resolution order (works seamlessly before and after CRM-119 is merged):
+      1. `await app.services.copilot_engine.is_ai_generation_enabled(session)` (canonical CRM-119 API).
+      2. Direct PostgreSQL/SQLite lookup in `system_controls` (`key = 'ai_generation_enabled'`, `value` BOOLEAN).
+      3. Fallback to `AI_GENERATION_ENABLED` env var (defaults to True).
+    """
+    import inspect
+    from sqlalchemy import text
+
+    if session is not None:
+        try:
+            from app.services import copilot_engine
+
+            helper = getattr(copilot_engine, "is_ai_generation_enabled", None)
+            if callable(helper):
+                result = helper(session)
+                if inspect.isawaitable(result):
+                    result = await result
+                if result is not None:
+                    return bool(result)
+        except Exception:
+            pass
+
+        try:
+            if await _table_exists(session, "system_controls"):
+                row = (
+                    await session.execute(
+                        text(
+                            "SELECT value FROM system_controls "
+                            "WHERE key = :ckey LIMIT 1"
+                        ),
+                        {"ckey": "ai_generation_enabled"},
+                    )
+                ).first()
+                if row is not None and row[0] is not None:
+                    raw_val = row[0]
+                    if isinstance(raw_val, bool):
+                        return raw_val
+                    if isinstance(raw_val, (int, float)):
+                        return bool(raw_val)
+                    return str(raw_val).strip().lower() not in {"0", "false", "f", "no", "off", "disabled"}
+        except Exception:
+            pass
+
     raw = os.getenv("AI_GENERATION_ENABLED")
     if raw is None or not str(raw).strip():
         return True
@@ -815,6 +859,7 @@ async def get_dashboard_summary(
             monthly_calls_used = max(db_month_calls, telemetry_calls)
             monthly_cost_vnd = round(db_month_cost_vnd, 2)
 
+        ai_enabled = await _resolve_ai_generation_enabled(session)
         operations_health.update(
             {
                 "monthly_packages_used": monthly_packages_used,
@@ -823,7 +868,7 @@ async def get_dashboard_summary(
                 "monthly_call_cap": _env_int("COPILOT_MAX_MONTHLY_CALLS", DEFAULT_MONTHLY_CALL_CAP),
                 "monthly_cost_vnd": monthly_cost_vnd,
                 "monthly_cost_cap_vnd": _env_float("COPILOT_MAX_MONTHLY_COST_VND", DEFAULT_MONTHLY_COST_CAP_VND),
-                "ai_generation_enabled": _resolve_ai_generation_enabled(),
+                "ai_generation_enabled": ai_enabled,
             }
         )
 

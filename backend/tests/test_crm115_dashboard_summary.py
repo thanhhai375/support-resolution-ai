@@ -594,3 +594,56 @@ def test_crm115_real_db_aggregation_priority_queue_9_states_and_rbac_redaction(
     } <= set(legacy_body.keys())
     assert legacy_body["total_packages"] == 27
     assert legacy_body["useful_packages"] == 25
+
+
+def test_crm115_kill_switch_reads_crm119_helper_and_system_controls_table(
+    dashboard_env, monkeypatch: pytest.MonkeyPatch
+):
+    """Verify seamless integration with CRM-119 (`system_controls` table & `is_ai_generation_enabled(db)`)."""
+    from app.services import copilot_engine
+
+    client: TestClient = dashboard_env["client"]
+    session_factory = dashboard_env["session_factory"]
+    admin_headers = dashboard_env["login_headers"]("admin115@songnhat.vn", "Admin115@123")
+
+    # 1) Direct DB table `system_controls(key='ai_generation_enabled', value=FALSE)`
+    async def _seed_system_control(enabled_val: bool) -> None:
+        async with session_factory() as session:
+            await session.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS system_controls ("
+                    "  key TEXT PRIMARY KEY,"
+                    "  value BOOLEAN NOT NULL"
+                    ")"
+                )
+            )
+            await session.execute(text("DELETE FROM system_controls WHERE key = 'ai_generation_enabled'"))
+            await session.execute(
+                text("INSERT INTO system_controls (key, value) VALUES ('ai_generation_enabled', :val)"),
+                {"val": enabled_val},
+            )
+            await session.commit()
+
+    asyncio.run(_seed_system_control(False))
+    res_off = client.get("/api/v1/dashboard/summary", headers=admin_headers)
+    assert res_off.status_code == 200
+    assert res_off.json()["operations_health"]["ai_generation_enabled"] is False
+
+    asyncio.run(_seed_system_control(True))
+    res_on = client.get("/api/v1/dashboard/summary", headers=admin_headers)
+    assert res_on.status_code == 200
+    assert res_on.json()["operations_health"]["ai_generation_enabled"] is True
+
+    # 2) Canonical CRM-119 helper `copilot_engine.is_ai_generation_enabled(db)` takes precedence
+    called_with_db: list[bool] = []
+
+    async def _fake_is_ai_generation_enabled(db):
+        called_with_db.append(db is not None)
+        return False
+
+    monkeypatch.setattr(copilot_engine, "is_ai_generation_enabled", _fake_is_ai_generation_enabled, raising=False)
+    res_helper = client.get("/api/v1/dashboard/summary", headers=admin_headers)
+    assert res_helper.status_code == 200
+    assert res_helper.json()["operations_health"]["ai_generation_enabled"] is False
+    assert called_with_db == [True]
+
