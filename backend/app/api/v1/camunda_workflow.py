@@ -633,6 +633,7 @@ async def _load_approval_from_db(
                 if inv_reason:
                     break
 
+        unresolved_placeholders = find_unresolved_placeholders(pkg.draft_response or draft_text)
         is_valid = bool(status_upper == "APPROVED" and not expired and not inv_reason)
         return {
             "ticket_id": str(ticket_id),
@@ -668,8 +669,9 @@ async def _load_approval_from_db(
             "approval_expires_at": exp_dt.isoformat() if exp_dt else None,
             "is_approval_expired": bool(status_upper == "APPROVED" and expired),
             "invalidation_reason": inv_reason,
+            "unresolved_placeholders": unresolved_placeholders,
             "is_approval_valid": is_valid,
-            "can_export": is_valid,
+            "can_export": bool(is_valid and not unresolved_placeholders),
             "outcome_status": ticket_repository.normalize_outcome_status(
                 getattr(pkg, "outcome_status", None)
             ),
@@ -885,14 +887,17 @@ async def _review(
     record = await _load_approval_from_db(ticket_id, db=db) or _APPROVAL_CACHE.get(str(ticket_id))
     if record and record.get("status") == "HOLD":
         raise HTTPException(status_code=409, detail="Copilot package is on hold")
-    if approved and record:
-        existing_draft_text = record.get("draft_response") or record.get("draft") or ""
+    if approved:
+        existing_draft_text = (record.get("draft_response") or record.get("draft") or "") if record else ""
         final_draft_text = draft if draft is not None else existing_draft_text
-        enforce_whitelist_approval_integrity(
-            final_draft=final_draft_text,
-            procedural_metadata=record.get("procedural_metadata") or record.get("whitelist_verification"),
-            existing_draft=existing_draft_text,
-        )
+        if record:
+            enforce_whitelist_approval_integrity(
+                final_draft=final_draft_text,
+                procedural_metadata=record.get("procedural_metadata") or record.get("whitelist_verification"),
+                existing_draft=existing_draft_text,
+            )
+        if final_draft_text:
+            enforce_no_unresolved_placeholders(final_draft_text, stage="approve")
     reviewed_dt = datetime.now(timezone.utc)
     reviewed_iso = reviewed_dt.isoformat()
 
@@ -1082,6 +1087,230 @@ def _export_user(current_user: dict = Depends(get_current_user)) -> dict:
 _INTERNAL_PASSAGE_TOKEN = (
     r"(?:\[(?:passage_id|ref)\s*:\s*[^\]]*\]|\bpassage_id\s*[=:]\s*[A-Za-z0-9._-]+)"
 )
+
+_DOUBLE_BRACE_PLACEHOLDER_RE = re.compile(r"\{\{[^{}\r\n]+\}\}")
+_ANGLE_PLACEHOLDER_RE = re.compile(r"<(?:\.\.\.|[A-Za-zÀ-ỹ_][A-Za-zÀ-ỹ0-9 _./-]{1,48})>")
+_BRACKET_CANDIDATE_RE = re.compile(r"\[([^\]\r\n]{1,60})\]")
+_STANDALONE_PLACEHOLDER_RE = re.compile(
+    r"(?<![A-Za-z0-9_À-ỹ])(?:TODO|TBD|XXX)(?![A-Za-z0-9_À-ỹ])",
+    re.IGNORECASE,
+)
+_NUMERIC_BRACKET_RE = re.compile(r"^\d+(?:\s*[,–-]\s*\d+)*$")
+_ELLIPSIS_OR_BLANK_RE = re.compile(r"^(?:\.{2,}|…+|_+|-{3,})$")
+
+_SAFE_BRACKET_LOWER = frozenset(
+    {
+        "đã ẩn",
+        "da an",
+        "ok",
+        "dc",
+        "ac",
+        "igbt",
+        "plc",
+        "vfd",
+        "hmi",
+        "pid",
+        "emc",
+        "stop",
+        "run",
+        "reset",
+        "led",
+        "lcd",
+        "usb",
+        "tcp",
+        "udp",
+        "rtu",
+        "rpm",
+        "vdc",
+        "vac",
+        "pwm",
+        "sto",
+        "cpu",
+        "ram",
+        "rom",
+        "ntc",
+        "ptc",
+        "nc",
+        "no",
+        "pe",
+        "gnd",
+        "com",
+        "on",
+        "off",
+        "auto",
+        "man",
+        "hand",
+        "local",
+        "remote",
+        "fault",
+        "alarm",
+        "warn",
+        "info",
+        "note",
+        "cảnh báo",
+        "chú ý",
+        "lưu ý",
+        "v",
+        "a",
+        "ma",
+        "kw",
+        "mw",
+        "w",
+        "hz",
+        "khz",
+        "mhz",
+        "nm",
+        "bar",
+        "pa",
+        "kpa",
+        "mpa",
+        "mm",
+        "cm",
+        "m",
+        "ms",
+        "s",
+        "min",
+        "h",
+        "°c",
+        "c",
+        "%",
+        "ω",
+        "ohm",
+        "kω",
+        "mω",
+        "μf",
+        "uf",
+        "mh",
+        "db",
+    }
+)
+
+_BRACKET_PLACEHOLDER_KEYWORDS = (
+    "placeholder",
+    "todo",
+    "tbd",
+    "xxx",
+    "tbc",
+    "tên khách hàng",
+    "ten khach hang",
+    "khách hàng",
+    "khach hang",
+    "customer",
+    "client",
+    "model",
+    "serial",
+    "số điện thoại",
+    "so dien thoai",
+    "địa chỉ",
+    "dia chi",
+    "công ty",
+    "cong ty",
+    "họ tên",
+    "ho ten",
+    "người nhận",
+    "nguoi nhan",
+    "recipient",
+    "ngày",
+    "date",
+    "insert",
+    "fill",
+    "replace",
+    "điền",
+    "dien",
+    "nhập",
+    "nhap",
+    "thay thế",
+    "thay the",
+    "chèn",
+    "chen",
+    "bổ sung",
+    "bo sung",
+    "mã thiết bị",
+    "mã sản phẩm",
+    "mã lỗi",
+    "tên thiết bị",
+    "tên sản phẩm",
+    "email",
+    "phone",
+    "company",
+    "blank",
+    "empty",
+)
+
+
+def _is_bracket_placeholder(inner_raw: str) -> bool:
+    inner = inner_raw.strip()
+    if not inner:
+        return True
+    low = inner.lower()
+    if low in _SAFE_BRACKET_LOWER:
+        return False
+    if low.startswith(("snippet_id:", "passage_id:", "ref:")):
+        return False
+    if _NUMERIC_BRACKET_RE.match(inner):
+        return False
+    if _ELLIPSIS_OR_BLANK_RE.match(inner):
+        return True
+    if any(kw in low for kw in _BRACKET_PLACEHOLDER_KEYWORDS):
+        return True
+    # Valid technical alphanumeric codes with digits (e.g. [E001], [F0001], [ACS580], [M3BP], [P3.05], [IP55])
+    if any(ch.isdigit() for ch in inner):
+        return False
+    # All-uppercase multi-char template slot without digits (e.g. [MÃ HỢP ĐỒNG], [TEN_NV])
+    letters = [ch for ch in inner if ch.isalpha()]
+    if len(letters) >= 3 and inner == inner.upper():
+        return True
+    return False
+
+
+def find_unresolved_placeholders(value: Any) -> list[str]:
+    """Deterministically detect unresolved customer-facing placeholders (CRM-105 / OPS 07 / SUP 07).
+
+    Detects: `{{...}}`, `[TÊN KHÁCH HÀNG]`, `[MODEL]`, `[...]`, `<placeholder>`, `<...>`, `TODO`, `TBD`, `XXX`.
+    Preserves valid engineering tokens (e.g. F0001, E001, ACS580, M3BP, electrical units, comparisons `I < 10A`).
+    """
+    sanitized = _public_text(value)
+    if not sanitized:
+        return []
+
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(token: str) -> None:
+        cleaned = token.strip()
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            found.append(cleaned)
+
+    for match in _DOUBLE_BRACE_PLACEHOLDER_RE.finditer(sanitized):
+        _add(match.group(0))
+
+    for match in _ANGLE_PLACEHOLDER_RE.finditer(sanitized):
+        _add(match.group(0))
+
+    for match in _BRACKET_CANDIDATE_RE.finditer(sanitized):
+        if _is_bracket_placeholder(match.group(1)):
+            _add(match.group(0))
+
+    for match in _STANDALONE_PLACEHOLDER_RE.finditer(sanitized):
+        _add(match.group(0))
+
+    return found
+
+
+def enforce_no_unresolved_placeholders(value: Any, *, stage: str = "export") -> None:
+    """Block approval or PDF export with HTTP 409 Conflict if unresolved placeholders remain (CRM-105)."""
+    unresolved = find_unresolved_placeholders(value)
+    if unresolved:
+        action_label = "phê duyệt" if stage == "approve" else "xuất PDF gửi khách"
+        joined = ", ".join(unresolved)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"OPS 07 / SUP 07: Không thể {action_label} vì bản nháp còn placeholder chưa điền: "
+                f"{joined}. Vui lòng điền đầy đủ thông tin trước khi tiếp tục."
+            ),
+        )
 
 
 def _public_text(value: Any) -> str:
@@ -1588,10 +1817,15 @@ async def export_approved_response(
                 ),
             )
 
+    # CRM-105 / OPS 07 / SUP 07: Re-check unresolved placeholders immediately before PDF export
+    # (catches drafts tampered directly in DB after approval; blocks 409 without generating PDF).
+    raw_export_draft = getattr(package, "draft_response", None) or getattr(package, "draft", None) or ""
+    enforce_no_unresolved_placeholders(raw_export_draft, stage="export")
+
     # CRM-92 / REV 02 & OPS 07: Live exact customer text SHA-256 hash verification.
     locked_hash = getattr(package, "approved_text_hash", None)
     if locked_hash:
-        live_customer_text = _public_text(getattr(package, "draft_response", None) or getattr(package, "draft", None) or "")
+        live_customer_text = _public_text(raw_export_draft)
         live_hash = ticket_repository.compute_text_sha256(live_customer_text)
         if live_hash != locked_hash:
             raise HTTPException(
