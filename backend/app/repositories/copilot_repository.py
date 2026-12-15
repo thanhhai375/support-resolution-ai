@@ -9,12 +9,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import uuid
 import weakref
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from sqlalchemy import (
     Boolean,
@@ -40,7 +42,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 from sqlalchemy.pool import NullPool, StaticPool
 
 # Giữ biến tương thích ngược cho các test mô phỏng xóa RAM (`telemetry._TELEMETRY_LOG.clear()`).
@@ -197,7 +199,7 @@ def _extract_sync_bind_from_db(db: Optional[Any]) -> Optional[Any]:
         return None
 
 
-def _ensure_tables_on_bind(bind: Any) -> None:
+def _ensure_tables_on_bind(bind: Any, *, force: bool = False) -> None:
     """Idempotently create `ai_usage_meters` and `ai_package_usage_meters` on a sync bind if needed."""
     if bind is None:
         return
@@ -207,25 +209,21 @@ def _ensure_tables_on_bind(bind: Any) -> None:
 
     target_eng = getattr(bind, "engine", bind)
     dialect_name = getattr(dialect, "name", "")
-    url_obj = getattr(target_eng, "url", None)
-    db_path = getattr(url_obj, "database", None) if url_obj is not None else None
-    is_file_sqlite = bool(
-        dialect_name == "sqlite" and db_path and db_path != ":memory:" and "mode=memory" not in str(url_obj)
-    )
 
-    # id() values can be reused after an Engine is garbage-collected, so a bare id cache may
-    # wrongly skip table creation on a brand-new engine. Validate ids against live weakrefs, and
-    # always re-verify SQLite (cheap; DB files/in-memory DBs are recreated between tests).
     def _is_tracked(obj: Any) -> bool:
         if id(obj) not in _INITIALIZED_ENGINE_IDS:
             return False
         ref = _INITIALIZED_ENGINE_REFS.get(id(obj))
         return ref is not None and ref() is obj
 
-    if dialect_name == "sqlite" or not (_is_tracked(bind) or _is_tracked(target_eng)):
+    if force or dialect_name == "sqlite" or not (_is_tracked(bind) or _is_tracked(target_eng)):
         meter_tbl, pkg_meter_tbl = _get_usage_meter_tables()
         meter_tbl.create(bind=target_eng, checkfirst=True)
         pkg_meter_tbl.create(bind=target_eng, checkfirst=True)
+        if meter_tbl is not _ai_usage_meters_table:
+            _ai_usage_meters_table.create(bind=target_eng, checkfirst=True)
+        if pkg_meter_tbl is not _ai_package_usage_table:
+            _ai_package_usage_table.create(bind=target_eng, checkfirst=True)
         for obj in (bind, target_eng):
             _INITIALIZED_ENGINE_IDS.add(id(obj))
             try:
@@ -234,22 +232,24 @@ def _ensure_tables_on_bind(bind: Any) -> None:
                 pass
 
 
-def _ensure_usage_meter_tables(db: Optional[Any] = None) -> None:
-    """Ensure `ai_usage_meters` and `ai_package_usage_meters` exist on custom unit-test engines."""
-    sync_bind = _extract_sync_bind_from_db(db)
-    if sync_bind is not None:
-        _ensure_tables_on_bind(sync_bind)
-
-
 def _extract_sync_url_from_db(db: Optional[Any]) -> Optional[str]:
     if db is None:
         return None
     try:
-        bind = getattr(db, "bind", None)
+        bind = None
+        if hasattr(db, "url") or hasattr(db, "sync_engine"):
+            bind = db
+        if bind is None:
+            bind = getattr(db, "bind", None)
         if bind is None:
             sync_sess = getattr(db, "sync_session", None)
             if sync_sess is not None:
                 bind = getattr(sync_sess, "bind", None)
+                if bind is None and hasattr(sync_sess, "get_bind"):
+                    try:
+                        bind = sync_sess.get_bind()
+                    except Exception:
+                        bind = None
         if bind is None and hasattr(db, "get_bind"):
             try:
                 bind = db.get_bind()
@@ -257,7 +257,11 @@ def _extract_sync_url_from_db(db: Optional[Any]) -> Optional[str]:
                 bind = None
         if bind is None:
             return None
-        url_obj = getattr(bind, "url", None) or getattr(getattr(bind, "engine", None), "url", None)
+        url_obj = (
+            getattr(bind, "url", None)
+            or getattr(getattr(bind, "sync_engine", None), "url", None)
+            or getattr(getattr(bind, "engine", None), "url", None)
+        )
         if url_obj is None:
             return None
         rendered = (
@@ -267,10 +271,7 @@ def _extract_sync_url_from_db(db: Optional[Any]) -> Optional[str]:
         )
         if not rendered:
             return None
-        sync_url = _to_sync_db_url(rendered)
-        if sync_url == _SHARED_SQLITE_MEM_URL:
-            return None
-        return sync_url
+        return _to_sync_db_url(rendered)
     except Exception:
         return None
 
@@ -280,6 +281,11 @@ def _is_pg_url_reachable(sync_pg_url: str) -> bool:
     if cached is not None:
         return cached
     try:
+        parsed = urlparse(sync_pg_url)
+        host = parsed.hostname or "localhost"
+        port = int(parsed.port or 5432)
+        with socket.create_connection((host, port), timeout=0.3):
+            pass
         probe_engine = create_engine(
             sync_pg_url,
             future=True,
@@ -390,8 +396,10 @@ def _resolve_target_sync_url(db: Optional[Any] = None) -> str:
     return _AUTO_PROBED_DEFAULT_URL
 
 
-def _get_ready_engine(db: Optional[Any] = None) -> Engine:
-    _ensure_usage_meter_tables(db)
+def _get_sync_engine(db: Optional[Any] = None) -> Engine:
+    """Resolve a synchronous SQLAlchemy `Engine` from `db` (sync Session/Engine or AsyncSession/AsyncEngine)
+    and idempotently ensure `ai_usage_meters` & `ai_package_usage_meters` exist on it.
+    """
     if not _CONFIGURED_DB_URL:
         sync_bind = _extract_sync_bind_from_db(db)
         if sync_bind is not None:
@@ -401,10 +409,24 @@ def _get_ready_engine(db: Optional[Any] = None) -> Engine:
                 return target_eng
 
     sync_url = _resolve_target_sync_url(db)
-    eng = _build_engine(sync_url)
-    _ensure_tables_on_bind(eng)
+    sync_engine = _build_engine(sync_url)
+    _ensure_tables_on_bind(sync_engine)
     _INITIALIZED_URLS.add(sync_url)
-    return eng
+    return sync_engine
+
+
+def _ensure_usage_meter_tables(db: Optional[Any] = None) -> Engine:
+    """Ensure `ai_usage_meters` and `ai_package_usage_meters` exist on the resolved sync `Engine`."""
+    sync_bind = _extract_sync_bind_from_db(db)
+    if sync_bind is not None:
+        _ensure_tables_on_bind(sync_bind)
+    sync_engine = _get_sync_engine(db)
+    _ensure_tables_on_bind(sync_engine)
+    return sync_engine
+
+
+def _get_ready_engine(db: Optional[Any] = None) -> Engine:
+    return _get_sync_engine(db)
 
 
 def configure_database_url(url: Optional[str]) -> None:
@@ -961,23 +983,26 @@ def get_package_call_count(ticket_id: Optional[Any], db: Optional[Any] = None) -
 
 def get_telemetry_summary(db: Optional[Any] = None) -> Dict[str, Any]:
     """Trả về thống kê telemetry & ngân sách tháng hiện tại đọc trực tiếp từ DB (`ai_usage_meters`)."""
-    _ensure_usage_meter_tables(db)
+    eng = _ensure_usage_meter_tables(db)
     month = _current_month_key()
-    eng = _get_ready_engine(db)
-    with eng.connect() as conn:
-        row = conn.execute(
-            select(
-                _ai_usage_meters_table.c.package_count,
-                _ai_usage_meters_table.c.total_calls,
-                _ai_usage_meters_table.c.success_calls,
-                _ai_usage_meters_table.c.failed_calls,
-                _ai_usage_meters_table.c.retry_calls,
-                _ai_usage_meters_table.c.hold_calls,
-                _ai_usage_meters_table.c.input_tokens,
-                _ai_usage_meters_table.c.output_tokens,
-                _ai_usage_meters_table.c.extra_status_counts,
-            ).where(_ai_usage_meters_table.c.year_month == month)
-        ).first()
+    stmt = select(
+        _ai_usage_meters_table.c.package_count,
+        _ai_usage_meters_table.c.total_calls,
+        _ai_usage_meters_table.c.success_calls,
+        _ai_usage_meters_table.c.failed_calls,
+        _ai_usage_meters_table.c.retry_calls,
+        _ai_usage_meters_table.c.hold_calls,
+        _ai_usage_meters_table.c.input_tokens,
+        _ai_usage_meters_table.c.output_tokens,
+        _ai_usage_meters_table.c.extra_status_counts,
+    ).where(_ai_usage_meters_table.c.year_month == month)
+    try:
+        with eng.connect() as conn:
+            row = conn.execute(stmt).first()
+    except (OperationalError, ProgrammingError):
+        _ensure_tables_on_bind(eng, force=True)
+        with eng.connect() as conn:
+            row = conn.execute(stmt).first()
 
     if row is None:
         return {

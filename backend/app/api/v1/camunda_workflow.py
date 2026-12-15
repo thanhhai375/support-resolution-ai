@@ -74,11 +74,24 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
     key = str(ticket_id)
     draft_text = package_dict.get("draft") or package_dict.get("draft_response") or ""
     proc_meta = package_dict.get("procedural_metadata") or package_dict.get("whitelist_verification")
+    ret_ms = package_dict.get("retrieval_latency_ms", 0.0)
+    gen_ms = package_dict.get("generation_latency_ms", 0.0)
+    tot_ms = package_dict.get("latency_ms", 0.0)
+    tel_obj = dict(package_dict.get("telemetry") or {})
+    tel_obj.setdefault("retrieval_latency_ms", ret_ms)
+    tel_obj.setdefault("generation_latency_ms", gen_ms)
+    tel_obj.setdefault("latency_ms", tot_ms)
+    tel_obj.setdefault("model_version", package_dict.get("model_version") or DEFAULT_MODEL_VERSION)
+    tel_obj.setdefault("prompt_version", package_dict.get("prompt_version") or DEFAULT_PROMPT_VERSION)
+    tel_obj.setdefault("token_usage", dict(package_dict.get("token_usage") or {}))
+    tel_obj.setdefault("grounding_score", package_dict.get("grounding_score"))
     _APPROVAL_CACHE[key] = {
         "ticket_id": key,
         "intent": package_dict.get("intent") or "TECHNICAL_ESCALATION",
         "draft": draft_text,
+        "customer_draft": draft_text,
         "draft_response": draft_text,
+        "internal_summary": package_dict.get("internal_summary"),
         "citations": list(package_dict.get("citations") or []),
         "missing_facts": list(package_dict.get("missing_facts") or []),
         "next_step": package_dict.get("next_step"),
@@ -89,11 +102,15 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
         "model_version": package_dict.get("model_version") or DEFAULT_MODEL_VERSION,
         "prompt_version": package_dict.get("prompt_version") or DEFAULT_PROMPT_VERSION,
         "token_usage": dict(package_dict.get("token_usage") or {}),
-        "latency_ms": package_dict.get("latency_ms"),
+        "retrieval_latency_ms": ret_ms,
+        "generation_latency_ms": gen_ms,
+        "latency_ms": tot_ms,
+        "telemetry": tel_obj,
         "grounding_score": package_dict.get("grounding_score"),
         "quarantined_passages": list(package_dict.get("quarantined_passages") or []),
         "procedural_metadata": dict(proc_meta) if isinstance(proc_meta, dict) else None,
         "whitelist_verification": dict(proc_meta) if isinstance(proc_meta, dict) else None,
+        "commercial_routing": package_dict.get("commercial_routing"),
         "is_hazard_escalated": bool(package_dict.get("is_hazard_escalated", False)),
         "approval_status": "PENDING",
         "rejection_reason": None,
@@ -113,8 +130,17 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
 
 
 class CamundaAnalyzeRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     ticket_description: str = Field(..., min_length=1)
     ticket_id: Optional[str] = Field(default=None)
+    product_id: Optional[uuid.UUID] = Field(default=None)
+    limit: Optional[int] = Field(default=3, ge=1, le=10)
+    internal_notes: Optional[Any] = Field(default=None)
+    approved_commercial_decision: Optional[dict[str, Any]] = Field(
+        default=None,
+        validation_alias=AliasChoices("approved_commercial_decision", "authoritative_decision"),
+    )
 
 
 @router.post("/analyze")
@@ -132,6 +158,10 @@ async def analyze_with_camunda_workflow(
             ticket_description=payload.ticket_description,
             ticket_id=payload.ticket_id,
             db=db,
+            product_id=payload.product_id,
+            limit=payload.limit or 3,
+            internal_notes=payload.internal_notes,
+            approved_commercial_decision=payload.approved_commercial_decision,
         )
     except (
         auth_service.PolicyServiceUnavailableError,
@@ -634,11 +664,18 @@ async def _load_approval_from_db(
                     break
 
         is_valid = bool(status_upper == "APPROVED" and not expired and not inv_reason)
+        ret_ms = getattr(pkg, "retrieval_latency_ms", None)
+        gen_ms = getattr(pkg, "generation_latency_ms", None)
+        tot_ms = getattr(pkg, "latency_ms", None)
+        tok_usage = dict(getattr(pkg, "token_usage", None) or {})
+        g_score = getattr(pkg, "grounding_score", None)
         return {
             "ticket_id": str(ticket_id),
             "intent": pkg.intent or "TECHNICAL_ESCALATION",
             "case_summary": pkg.case_summary,
+            "internal_summary": pkg.case_summary,
             "draft": draft_text,
+            "customer_draft": pkg.draft_response or draft_text,
             "draft_response": pkg.draft_response or draft_text,
             "citations": list(pkg.citations or []),
             "missing_facts": list(pkg.missing_facts or []),
@@ -649,9 +686,20 @@ async def _load_approval_from_db(
             "manual_fallback": manual_fallback,
             "model_version": model_version,
             "prompt_version": prompt_version,
-            "token_usage": dict(getattr(pkg, "token_usage", None) or {}),
-            "latency_ms": getattr(pkg, "latency_ms", None),
-            "grounding_score": getattr(pkg, "grounding_score", None),
+            "token_usage": tok_usage,
+            "retrieval_latency_ms": ret_ms if ret_ms is not None else 0.0,
+            "generation_latency_ms": gen_ms if gen_ms is not None else 0.0,
+            "latency_ms": tot_ms,
+            "telemetry": {
+                "retrieval_latency_ms": float(ret_ms or 0.0),
+                "generation_latency_ms": float(gen_ms or 0.0),
+                "latency_ms": float(tot_ms or 0.0),
+                "model_version": model_version,
+                "prompt_version": prompt_version,
+                "token_usage": tok_usage,
+                "grounding_score": float(g_score) if g_score is not None else 1.0,
+            },
+            "grounding_score": g_score,
             "procedural_metadata": proc_meta,
             "whitelist_verification": proc_meta,
             "is_hazard_escalated": bool(getattr(ticket_row, "is_hazard_escalated", False)) if ticket_row is not None else False,

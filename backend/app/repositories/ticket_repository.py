@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -229,3 +230,145 @@ def build_outcome_transition_evidence(
         "history": history,
     }
     return result
+
+
+# =============================================================================
+# CRM-117 / DAT 07 & SUP 06: RECIPIENT-DISCLOSABLE TICKET CONTEXT QUERIES
+# =============================================================================
+_DISCLOSABLE_VISIBILITIES = {"public", "customer", "external", "recipient_disclosable"}
+
+
+def is_note_recipient_disclosable(note: Any) -> bool:
+    """Return True ONLY when a note/comment is explicitly marked safe for customer disclosure (DAT 07)."""
+    if note is None:
+        return False
+    if isinstance(note, str):
+        # Raw string notes attached via internal_notes are never recipient-disclosable
+        return False
+    if isinstance(note, dict):
+        vis = str(note.get("visibility") or "internal").strip().lower()
+        explicit_flag = note.get("is_recipient_disclosable")
+        if explicit_flag is None:
+            explicit_flag = note.get("recipient_disclosable")
+        if vis == "internal" or vis not in _DISCLOSABLE_VISIBILITIES:
+            return False
+        return bool(explicit_flag is True or vis == "recipient_disclosable")
+
+    vis_attr = str(getattr(note, "visibility", None) or "internal").strip().lower()
+    flag_attr = getattr(note, "is_recipient_disclosable", False)
+    if vis_attr == "internal" or vis_attr not in _DISCLOSABLE_VISIBILITIES:
+        return False
+    return bool(flag_attr is True)
+
+
+def extract_note_content(note: Any) -> str:
+    if note is None:
+        return ""
+    if isinstance(note, str):
+        return note.strip()
+    if isinstance(note, dict):
+        return str(note.get("content") or note.get("text") or note.get("note") or "").strip()
+    return str(getattr(note, "content", None) or "").strip()
+
+
+async def fetch_ticket_context_for_copilot(
+    db: Any,
+    ticket_id: Any,
+) -> dict[str, Any]:
+    """Load Ticket and partitioned TicketNote records (sync or async session) for DAT 07 & SUP 06."""
+    empty: dict[str, Any] = {
+        "ticket": None,
+        "ticket_uuid": None,
+        "ticket_number": None,
+        "product_id": None,
+        "serial_number": None,
+        "firmware_version": None,
+        "intended_recipient": None,
+        "internal_notes": [],
+        "disclosable_notes": [],
+        "approved_commercial_decision": None,
+    }
+    if db is None or ticket_id is None or not hasattr(db, "execute"):
+        return empty
+
+    try:
+        try:
+            from models import Ticket, TicketNote
+        except ImportError:
+            from backend.models import Ticket, TicketNote
+
+        parsed_tid: Optional[uuid.UUID] = None
+        if isinstance(ticket_id, uuid.UUID):
+            parsed_tid = ticket_id
+        elif isinstance(ticket_id, int):
+            parsed_tid = uuid.UUID(int=ticket_id)
+        else:
+            try:
+                parsed_tid = uuid.UUID(str(ticket_id))
+            except ValueError:
+                parsed_tid = None
+
+        if parsed_tid is not None:
+            t_stmt = select(Ticket).where(Ticket.id == parsed_tid)
+        else:
+            t_stmt = select(Ticket).where(Ticket.ticket_number == str(ticket_id))
+
+        t_res = db.execute(t_stmt)
+        if inspect.isawaitable(t_res):
+            t_res = await t_res
+        ticket = t_res.scalars().first() if hasattr(t_res, "scalars") else None
+        if ticket is None:
+            return empty
+
+        internal_notes: list[str] = []
+        disclosable_notes: list[str] = []
+
+        raw_ticket_internal = getattr(ticket, "internal_notes", None)
+        if isinstance(raw_ticket_internal, str) and raw_ticket_internal.strip():
+            internal_notes.append(raw_ticket_internal.strip())
+        elif isinstance(raw_ticket_internal, (list, tuple)):
+            for item in raw_ticket_internal:
+                txt = extract_note_content(item)
+                if txt:
+                    internal_notes.append(txt)
+
+        try:
+            n_stmt = (
+                select(TicketNote)
+                .where(TicketNote.ticket_id == ticket.id)
+                .order_by(TicketNote.created_at.asc())
+            )
+            n_res = db.execute(n_stmt)
+            if inspect.isawaitable(n_res):
+                n_res = await n_res
+            note_rows = list(n_res.scalars().all()) if hasattr(n_res, "scalars") else []
+            for note_obj in note_rows:
+                txt = extract_note_content(note_obj)
+                if not txt:
+                    continue
+                if is_note_recipient_disclosable(note_obj):
+                    disclosable_notes.append(txt)
+                else:
+                    internal_notes.append(txt)
+        except Exception:
+            # Graceful fallback if unit-test schema did not create ticket_notes table
+            pass
+
+        raw_decision = getattr(ticket, "approved_commercial_decision", None)
+        if not isinstance(raw_decision, dict):
+            raw_decision = None
+
+        return {
+            "ticket": ticket,
+            "ticket_uuid": getattr(ticket, "id", None),
+            "ticket_number": getattr(ticket, "ticket_number", None),
+            "product_id": getattr(ticket, "product_id", None),
+            "serial_number": getattr(ticket, "serial_number", None),
+            "firmware_version": getattr(ticket, "firmware_version", None),
+            "intended_recipient": resolve_ticket_recipient(ticket),
+            "internal_notes": internal_notes,
+            "disclosable_notes": disclosable_notes,
+            "approved_commercial_decision": raw_decision,
+        }
+    except Exception:
+        return empty

@@ -590,12 +590,25 @@ async def run_migrations(engine: Any) -> None:
                     "CREATE INDEX IF NOT EXISTS idx_ai_package_usage_key ON ai_package_usage_meters(package_key)",
                 ):
                     await conn.execute(text(ddl_009_pkg))
+
+                # CRM-117 / OPS 02 / DAT 07 / SUP 06: Migration 010 — split retrieval/generation latency & context columns
+                logger.info("Thực thi migration 010: retrieval_latency_ms, generation_latency_ms & DAT 07/SUP 06 columns...")
+                for ddl_010 in (
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS retrieval_latency_ms DOUBLE PRECISION DEFAULT 0",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS generation_latency_ms DOUBLE PRECISION DEFAULT 0",
+                    "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS internal_notes TEXT",
+                    "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS approved_commercial_decision JSONB",
+                    "ALTER TABLE ticket_notes ADD COLUMN IF NOT EXISTS visibility VARCHAR(30) NOT NULL DEFAULT 'internal'",
+                    "ALTER TABLE ticket_notes ADD COLUMN IF NOT EXISTS is_recipient_disclosable BOOLEAN NOT NULL DEFAULT FALSE",
+                ):
+                    await conn.execute(text(ddl_010))
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
             logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")
             logger.info("Hoàn tất migration 006: revoked_tokens & revoked_entities thành công!")
             logger.info("Hoàn tất migration 007: approval lifecycle & outcome_status thành công!")
             logger.info("Hoàn tất migration 008: hold_reason_code, manual_fallback & procedural_metadata thành công!")
             logger.info("Hoàn tất migration 009: ai_usage_meters & ai_package_usage_meters thành công!")
+            logger.info("Hoàn tất migration 010: retrieval_latency_ms & generation_latency_ms thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
             async with engine.begin() as conn:
@@ -610,11 +623,35 @@ async def run_migrations(engine: Any) -> None:
                         "hold_reason_code": "VARCHAR(100)",
                         "manual_fallback": "JSON",
                         "procedural_metadata": "JSON",
+                        "retrieval_latency_ms": "FLOAT DEFAULT 0",
+                        "generation_latency_ms": "FLOAT DEFAULT 0",
                     }
                     for col_name, col_type in sqlite_additions.items():
                         if col_name not in existing_cols:
                             await conn.execute(
                                 text(f"ALTER TABLE copilot_packages ADD COLUMN {col_name} {col_type}")
+                            )
+
+                    pragma_tickets = await conn.execute(text("PRAGMA table_info(tickets)"))
+                    existing_ticket_cols = {row[1] for row in pragma_tickets.fetchall()}
+                    for col_name, col_type in {
+                        "internal_notes": "TEXT",
+                        "approved_commercial_decision": "JSON",
+                    }.items():
+                        if existing_ticket_cols and col_name not in existing_ticket_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE tickets ADD COLUMN {col_name} {col_type}")
+                            )
+
+                    pragma_notes = await conn.execute(text("PRAGMA table_info(ticket_notes)"))
+                    existing_note_cols = {row[1] for row in pragma_notes.fetchall()}
+                    for col_name, col_type in {
+                        "visibility": "VARCHAR(30) NOT NULL DEFAULT 'internal'",
+                        "is_recipient_disclosable": "BOOLEAN NOT NULL DEFAULT 0",
+                    }.items():
+                        if existing_note_cols and col_name not in existing_note_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE ticket_notes ADD COLUMN {col_name} {col_type}")
                             )
 
                     pragma_usage = await conn.execute(text("PRAGMA table_info(ai_usage_meters)"))

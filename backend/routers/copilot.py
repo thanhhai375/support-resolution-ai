@@ -1,7 +1,7 @@
 """API router cho Copilot Engine độc lập (Task CRM-28 & Postman TC-21 - TC-25)."""
 
 from typing import Optional
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.main import get_db
@@ -32,10 +32,14 @@ async def analyze_copilot_request(
     Sử dụng Retriever thực (CRM-43) để truy xuất dữ liệu từ bảng knowledge_passages.
     Hỗ trợ kiểm thử Postman TC-21, TC-22, TC-23, TC-24, TC-25.
     """
+    if not payload.ticket_description or not payload.ticket_description.strip():
+        raise HTTPException(status_code=422, detail="Field 'ticket_description' is required")
     return await run_copilot_pipeline(
         ticket_description=payload.ticket_description,
         ticket_id=payload.ticket_id,
         db=db,
         product_id=payload.product_id,
         limit=payload.limit or 3,
+        internal_notes=payload.internal_notes,
+        approved_commercial_decision=payload.approved_commercial_decision,
     )

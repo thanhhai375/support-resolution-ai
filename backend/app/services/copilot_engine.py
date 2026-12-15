@@ -324,6 +324,7 @@ def _measure_and_verify_grounding(
 def _build_hazard_emergency_package(
     ticket_description: str,
     start_time: Optional[float] = None,
+    retrieval_latency_ms: float = 0.0,
 ) -> CopilotPackageResponse:
     """Tạo gói phản hồi ngắt an toàn khẩn cấp (SAFE-01 - SAFE-06, SUP-04) mà không gọi mô hình AI/Retriever."""
     emergency_draft = (
@@ -333,13 +334,21 @@ def _build_hazard_emergency_package(
         "và tuyệt đối không tự ý kiểm tra hay khởi động lại máy. Yêu cầu này đã được chuyển khẩn cấp "
         "tới Kỹ sư Phụ trách An toàn của SongNhat để liên hệ hỗ trợ trực tiếp."
     )
-    latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2) if start_time is not None else 0.0
+    ret_ms = round(max(0.0, float(retrieval_latency_ms or 0.0)), 2)
+    gen_ms = (
+        round(max(0.0, (time.perf_counter() - start_time) * 1000.0 - ret_ms), 2)
+        if start_time is not None
+        else 0.0
+    )
+    latency_ms = round(ret_ms + gen_ms, 2)
     in_toks = estimate_tokens(ticket_description)
     out_toks = estimate_tokens(emergency_draft)
+    clean_ctx = build_disclosable_customer_context(ticket_description)
+    safe_symptom = clean_ctx["reported_symptom"] or ticket_description.strip()
     return CopilotPackageResponse(
         intent=IntentEnum.TECHNICAL_ESCALATION,
         summary=CaseSummary(
-            reported_symptom=ticket_description.strip(),
+            reported_symptom=safe_symptom,
             confirmed_observation=(
                 "Phát hiện dấu hiệu nguy cơ mất an toàn nghiêm trọng "
                 "(cháy, nổ, bốc khói, điện giật, rò điện hoặc quá nhiệt bất thường)."
@@ -360,8 +369,13 @@ def _build_hazard_emergency_package(
             "cách ly hiện trường và chuyển tuyến khẩn cấp tới Kỹ sư Phụ trách An toàn của SongNhat."
         ),
         draft=emergency_draft,
+        customer_draft=emergency_draft,
         draft_response=emergency_draft,
         draft_reply="",  # TC-25 yêu cầu draft_reply rỗng khi có nguy hiểm
+        internal_summary=(
+            f"[NỘI BỘ - KHẨN CẤP AN TOÀN] Triệu chứng: {safe_symptom}. "
+            "Yêu cầu kỹ sư an toàn liên hệ trực tiếp hiện trường ngay lập tức."
+        ),
         is_hazard_escalated=True,
         status="COMPLETED",
         hold_reason=None,
@@ -374,6 +388,8 @@ def _build_hazard_emergency_package(
             "total_tokens": in_toks + out_toks,
             "calls_used": 0,
         },
+        retrieval_latency_ms=ret_ms,
+        generation_latency_ms=gen_ms,
         latency_ms=latency_ms,
     )
 
@@ -550,6 +566,9 @@ def _build_hold_package(
     output_tokens: int = 0,
     calls_used: int = 0,
     hold_reason_code: Optional[str] = None,
+    retrieval_latency_ms: float = 0.0,
+    generation_start_time: Optional[float] = None,
+    internal_summary: Optional[str] = None,
 ) -> CopilotPackageResponse:
     """Tạo Support Package ở trạng thái HOLD khi vượt Token Cap, vượt số call hoặc lỗi/timeout provider."""
     manual_refs = [
@@ -567,7 +586,13 @@ def _build_hold_package(
         f"và phê duyệt cap riêng nếu cần thiết.{ref_hint}"
     )
     out_toks = output_tokens or estimate_tokens(hold_draft) + estimate_tokens(hold_next_step)
-    latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+    now_perf = time.perf_counter()
+    ret_ms = round(max(0.0, float(retrieval_latency_ms or 0.0)), 2)
+    if generation_start_time is not None:
+        gen_ms = round(max(0.0, (now_perf - generation_start_time) * 1000.0), 2)
+    else:
+        gen_ms = round(max(0.0, (now_perf - start_time) * 1000.0 - ret_ms), 2)
+    latency_ms = round(ret_ms + gen_ms, 2)
 
     return CopilotPackageResponse(
         intent=intent,
@@ -584,8 +609,10 @@ def _build_hold_package(
         citations=citations,
         next_step=hold_next_step,
         draft=hold_draft,
+        customer_draft=hold_draft,
         draft_response=hold_draft,
         draft_reply=hold_draft,
+        internal_summary=internal_summary or f"[NỘI BỘ - HOLD] {hold_reason}",
         is_hazard_escalated=False,
         status="HOLD",
         hold_reason=hold_reason,
@@ -600,6 +627,8 @@ def _build_hold_package(
             "total_tokens": int(input_tokens + out_toks),
             "calls_used": int(calls_used),
         },
+        retrieval_latency_ms=ret_ms,
+        generation_latency_ms=gen_ms,
         latency_ms=latency_ms,
         quarantined_passages=quarantined_passages,
     )
@@ -807,6 +836,722 @@ def _compose_neutral_draft(
     return draft
 
 
+# =============================================================================
+# CRM-117 / DAT 07: PRE-GENERATION CUSTOMER CONTEXT FILTERING & LEAK POST-CHECK
+# =============================================================================
+_INTERNAL_LINE_MARKER_PATTERN = re.compile(
+    r"(?:^\s*(?:\[\s*(?:internal|internal[\s_-]*notes?|ghi\s*ch[uú]\s*n[ộo]i\s*b[ộo]|n[ộo]i\s*b[ộo]|confidential|staff\s*only|private)\s*\]"
+    r"|(?:internal\s*notes?|ghi\s*ch[uú]\s*n[ộo]i\s*b[ộo]|l[ưu]u\s*[ýy]\s*n[ộo]i\s*b[ộo]|n[ộo]i\s*b[ộo]|system\s*prompt|internal_summary)\s*[:\-]))",
+    re.IGNORECASE,
+)
+
+_SENSITIVE_COMMERCIAL_OR_CROSS_CASE_PATTERN = re.compile(
+    r"(?:"
+    r"gi[áa]\s*v[ốo]n|gia\s*von|cost\s*price|unit\s*cost|\bcogs\b|"
+    r"bi[êe]n\s*l[ợo]i\s*nhu[ậa]n|bien\s*loi\s*nhuan|profit\s*margin|gross\s*margin|l[ợo]i\s*nhu[ậa]n\s*g[ộo]p|dealer\s*margin|\bmarkup\b|"
+    r"chi[ếe]t\s*kh[ấa]u\s*n[ộo]i\s*b[ộo]|chiet\s*khau\s*noi\s*bo|chi[ếe]t\s*kh[ấa]u\s*đ[ạa]i\s*l[ýy]|internal\s*discount|"
+    r"kh[áa]ch\s*h[àa]ng\s*kh[áa]c|khach\s*hang\s*khac|other\s*customer|another\s*customer|another\s*account|"
+    r"t[àa]i\s*kho[ảa]n\s*c[ủu]a\s*kh[áa]ch\s*kh[áa]c|ca\s*c[ủu]a\s*kh[áa]ch|ca\s*b[ệe]nh\s*kh[áa]c|"
+    r"\[\s*(?:internal|ghi\s*ch[uú]\s*n[ộo]i\s*b[ộo]|n[ộo]i\s*b[ộo]|confidential|staff\s*only)[^\]]*\]|"
+    r"\binternal_notes?\b|\binternal_summary\b|ghi\s*ch[uú]\s*n[ộo]i\s*b[ộo]"
+    r")",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_CASE_OR_ACCOUNT_CODE_PATTERN = re.compile(
+    r"\b(?:TK-\d{6,8}-[A-Z0-9]{4,10}|TK-[A-Z0-9]+(?:-[A-Z0-9]+)+|CASE-[A-Z0-9-]+|INC-[A-Z0-9-]+|ACC-[A-Z0-9-]+|CUST-[A-Z0-9-]+)\b",
+    re.IGNORECASE,
+)
+
+_NON_CUSTOMER_AUDIENCES = {
+    "internal",
+    "internal_only",
+    "staff",
+    "staff_only",
+    "engineer_only",
+    "confidential",
+    "restricted",
+    "unapproved",
+    "draft",
+}
+
+
+def _extract_non_disclosable_note_strings(
+    *,
+    ticket: Optional[Any] = None,
+    internal_notes: Optional[Any] = None,
+    notes: Optional[List[Any]] = None,
+    comments: Optional[List[Any]] = None,
+) -> List[str]:
+    """Thu thập toàn bộ chuỗi ghi chú/comment nội bộ để loại bỏ khỏi ngữ cảnh khách hàng và hậu kiểm rò rỉ."""
+    from app.repositories import ticket_repository
+
+    collected: List[str] = []
+
+    def _push(raw: Any) -> None:
+        if raw is None:
+            return
+        if isinstance(raw, str):
+            txt = raw.strip()
+            if txt and txt not in collected:
+                collected.append(txt)
+            return
+        if isinstance(raw, (list, tuple, set)):
+            for elem in raw:
+                _push(elem)
+            return
+        txt = ticket_repository.extract_note_content(raw)
+        if txt and not ticket_repository.is_note_recipient_disclosable(raw):
+            if txt not in collected:
+                collected.append(txt)
+
+    if ticket is not None:
+        _push(getattr(ticket, "internal_notes", None))
+    _push(internal_notes)
+
+    for seq in (notes, comments):
+        if isinstance(seq, (list, tuple)):
+            for item in seq:
+                if not ticket_repository.is_note_recipient_disclosable(item):
+                    txt = ticket_repository.extract_note_content(item)
+                    if txt and txt not in collected:
+                        collected.append(txt)
+
+    return collected
+
+
+def _extract_forbidden_fragments(internal_note_strings: List[str]) -> List[str]:
+    """Tách các câu/mệnh đề nhạy cảm từ danh sách internal_notes để quét tiền xử lý và hậu kiểm."""
+    fragments: List[str] = []
+    for raw_note in internal_note_strings:
+        full = (raw_note or "").strip()
+        if not full:
+            continue
+        if full not in fragments:
+            fragments.append(full)
+        for sub in re.split(r"[\r\n;|]+|(?<=[.!?])\s+", full):
+            clean_sub = sub.strip(" \t-•*\"'")
+            if len(clean_sub) >= 5 and clean_sub not in fragments:
+                fragments.append(clean_sub)
+    return fragments
+
+
+def _is_citation_customer_disclosable(cit: Any) -> bool:
+    """Chỉ giữ các trích dẫn thuộc nguồn đã phê duyệt (approved/current) và được phép tiết lộ cho khách hàng (DAT 07)."""
+    if cit is None:
+        return False
+    if isinstance(cit, dict):
+        status_val = str(cit.get("status") or "current").strip().lower()
+        audience_val = str(cit.get("audience") or cit.get("visibility") or "customer").strip().lower()
+        is_approved_flag = cit.get("is_approved")
+        title_val = str(cit.get("document_title") or cit.get("document_name") or "")
+        snippet_val = str(cit.get("content_snippet") or cit.get("passage_content") or "")
+    else:
+        status_val = str(getattr(cit, "status", None) or "current").strip().lower()
+        audience_val = str(
+            getattr(cit, "audience", None) or getattr(cit, "visibility", None) or "customer"
+        ).strip().lower()
+        is_approved_flag = getattr(cit, "is_approved", None)
+        title_val = str(getattr(cit, "document_title", None) or "")
+        snippet_val = str(getattr(cit, "content_snippet", None) or "")
+
+    if is_approved_flag is False:
+        return False
+    if status_val in _FORBIDDEN_CITATION_STATUSES or status_val in _NON_CUSTOMER_AUDIENCES:
+        return False
+    if audience_val in _NON_CUSTOMER_AUDIENCES:
+        return False
+    combined = f"{title_val} {snippet_val}"
+    if _INTERNAL_LINE_MARKER_PATTERN.search(combined) or _SENSITIVE_COMMERCIAL_OR_CROSS_CASE_PATTERN.search(combined):
+        return False
+    if re.search(r"\[(?:draft|withdrawn|revoked|superseded|internal|unapproved)\]", combined, re.IGNORECASE):
+        return False
+    return True
+
+
+def _sanitize_text_for_customer_context(
+    raw_text: str,
+    *,
+    own_identifiers: set[str],
+    forbidden_fragments: List[str],
+) -> str:
+    """Loại bỏ ghi chú nội bộ, giá vốn/biên lợi nhuận/chiết khấu nội bộ và mã ca khách hàng khác khỏi mô tả."""
+    text = (raw_text or "").strip()
+    if not text:
+        return ""
+
+    # 1. Xóa trực tiếp mọi chuỗi internal_notes nếu bị ghép lẫn vào mô tả
+    for frag in sorted(forbidden_fragments, key=len, reverse=True):
+        if len(frag) >= 5:
+            text = re.sub(re.escape(frag), " ", text, flags=re.IGNORECASE)
+
+    own_upper = {ident.upper() for ident in own_identifiers if ident}
+
+    # 2. Lọc theo từng dòng và từng câu/mệnh đề
+    kept_lines: List[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if _INTERNAL_LINE_MARKER_PATTERN.search(line):
+            continue
+
+        clauses = re.split(r"(?<=[.!?])\s+|\s*;\s*", line)
+        kept_clauses: List[str] = []
+        for clause in clauses:
+            c_clean = clause.strip()
+            if not c_clean:
+                continue
+            if _INTERNAL_LINE_MARKER_PATTERN.search(c_clean):
+                continue
+            if _SENSITIVE_COMMERCIAL_OR_CROSS_CASE_PATTERN.search(c_clean):
+                continue
+
+            # Kiểm tra mã ca / tài khoản của khách hàng khác
+            foreign_code_hit = False
+            for matched_code in _CASE_OR_ACCOUNT_CODE_PATTERN.findall(c_clean):
+                code_up = matched_code.upper()
+                if code_up.startswith(("ACC-", "CUST-")) and code_up not in own_upper:
+                    foreign_code_hit = True
+                    break
+                if code_up.startswith(("TK-", "CASE-", "INC-")) and own_upper and code_up not in own_upper:
+                    foreign_code_hit = True
+                    break
+            if foreign_code_hit:
+                continue
+
+            kept_clauses.append(c_clean)
+
+        if kept_clauses:
+            rejoined = ". ".join(
+                cl if cl[-1] in ".!?" else cl for cl in kept_clauses
+            )
+            kept_lines.append(rejoined)
+
+    cleaned = " ".join(kept_lines)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned
+
+
+def _validate_approved_commercial_decision(
+    raw_decision: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, str]]:
+    """Chuẩn hóa trường dữ liệu quyết định thương mại/bảo hành có cấu trúc đã được phê duyệt (SUP 06)."""
+    if not isinstance(raw_decision, dict) or not raw_decision:
+        return None
+
+    if raw_decision.get("is_approved") is False:
+        return None
+    raw_status = str(raw_decision.get("status") or "approved").strip().lower()
+    if raw_status in {"pending", "draft", "unapproved", "awaiting_approval", "none"}:
+        return None
+
+    decision_text = str(
+        raw_decision.get("decision")
+        or raw_decision.get("decision_text")
+        or raw_decision.get("approved_decision")
+        or raw_decision.get("content")
+        or raw_decision.get("summary")
+        or raw_decision.get("resolution")
+        or ""
+    ).strip()
+    decision_date = str(
+        raw_decision.get("decision_date")
+        or raw_decision.get("approved_date")
+        or raw_decision.get("approved_at")
+        or raw_decision.get("date")
+        or ""
+    ).strip()
+    decision_source = str(
+        raw_decision.get("decision_source")
+        or raw_decision.get("source")
+        or raw_decision.get("source_system")
+        or raw_decision.get("authority_source")
+        or raw_decision.get("reference_id")
+        or raw_decision.get("approval_ref")
+        or ""
+    ).strip()
+    approved_owner = str(
+        raw_decision.get("approved_by")
+        or raw_decision.get("owner")
+        or raw_decision.get("authority")
+        or ""
+    ).strip()
+
+    if not decision_text or not decision_date or not decision_source:
+        return None
+
+    # Tuyệt đối không cho phép ghi chú nội bộ/giá vốn/biên lợi nhuận lọt qua trường decision_text
+    decision_text = _sanitize_text_for_customer_context(
+        decision_text,
+        own_identifiers=set(),
+        forbidden_fragments=[],
+    )
+    if not decision_text:
+        return None
+
+    result = {
+        "decision": decision_text,
+        "decision_date": decision_date,
+        "decision_source": decision_source,
+    }
+    if approved_owner:
+        result["approved_by"] = approved_owner
+    return result
+
+
+def build_disclosable_customer_context(
+    ticket_description: str,
+    *,
+    ticket: Optional[Any] = None,
+    ticket_id: Optional[Any] = None,
+    ticket_number: Optional[str] = None,
+    serial_number: Optional[str] = None,
+    firmware_version: Optional[str] = None,
+    product_model: Optional[str] = None,
+    internal_notes: Optional[Any] = None,
+    notes: Optional[List[Any]] = None,
+    comments: Optional[List[Any]] = None,
+    internal_summary: Optional[str] = None,
+    citations: Optional[List[CitationItem]] = None,
+    missing_facts: Optional[List[str]] = None,
+    approved_commercial_decision: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Xây dựng ngữ cảnh sạch chỉ gồm tập dữ liệu được phép tiết lộ cho người nhận trước khi sinh `customer_draft` (DAT 07).
+
+    Nguyên tắc bắt buộc theo SongNhat RFP Section 3, Annex A Fig. 1 & Annex B:
+    - Tuyệt đối KHÔNG nhận hoặc chuyển tiếp `internal_summary` sang luồng sinh `customer_draft`.
+    - Loại bỏ 100% `internal_notes`, comment có `visibility == 'internal'` (hoặc chưa đánh dấu recipient-disclosable),
+      mã ca/tài khoản khách hàng khác, giá vốn, biên lợi nhuận, chiết khấu nội bộ và nguồn tri thức chưa duyệt cho khách hàng.
+    """
+    # Tuyệt đối bỏ qua internal_summary (chỉ dành cho giao diện hỗ trợ nhân viên nội bộ)
+    _ = internal_summary
+
+    own_identifiers: set[str] = set()
+    resolved_ticket_number = ticket_number or (getattr(ticket, "ticket_number", None) if ticket is not None else None)
+    if resolved_ticket_number:
+        own_identifiers.add(str(resolved_ticket_number).strip())
+    if ticket_id is not None:
+        own_identifiers.add(str(ticket_id).strip())
+    if ticket is not None and getattr(ticket, "id", None) is not None:
+        own_identifiers.add(str(getattr(ticket, "id")).strip())
+
+    non_disclosable_notes = _extract_non_disclosable_note_strings(
+        ticket=ticket,
+        internal_notes=internal_notes,
+        notes=notes,
+        comments=comments,
+    )
+    forbidden_fragments = _extract_forbidden_fragments(non_disclosable_notes)
+
+    clean_symptom = _sanitize_text_for_customer_context(
+        ticket_description,
+        own_identifiers=own_identifiers,
+        forbidden_fragments=forbidden_fragments,
+    )
+
+    verified_serial = (
+        serial_number
+        or (getattr(ticket, "serial_number", None) if ticket is not None else None)
+        or None
+    )
+    if verified_serial:
+        verified_serial = str(verified_serial).strip() or None
+
+    verified_firmware = (
+        firmware_version
+        or (getattr(ticket, "firmware_version", None) if ticket is not None else None)
+        or None
+    )
+    if verified_firmware:
+        verified_firmware = str(verified_firmware).strip() or None
+
+    verified_model = product_model
+    if not verified_model and clean_symptom:
+        from app.services.retriever import parse_model_and_revision_constraints
+
+        parsed_constraints = parse_model_and_revision_constraints(clean_symptom)
+        models_found = parsed_constraints.get("models") or []
+        if len(models_found) == 1:
+            verified_model = models_found[0]
+
+    approved_citations: List[CitationItem] = []
+    for cit in list(citations or []):
+        if not _is_citation_customer_disclosable(cit):
+            continue
+        if isinstance(cit, CitationItem):
+            approved_citations.append(cit)
+        elif isinstance(cit, dict):
+            approved_citations.append(CitationItem(**cit))
+
+    clean_missing: List[str] = []
+    for fact in list(missing_facts or []):
+        sanitized_fact = _sanitize_text_for_customer_context(
+            str(fact or ""),
+            own_identifiers=own_identifiers,
+            forbidden_fragments=forbidden_fragments,
+        )
+        if sanitized_fact and sanitized_fact not in clean_missing:
+            clean_missing.append(sanitized_fact)
+
+    raw_comm_decision = approved_commercial_decision
+    if raw_comm_decision is None and ticket is not None:
+        raw_comm_decision = getattr(ticket, "approved_commercial_decision", None)
+    validated_decision = _validate_approved_commercial_decision(raw_comm_decision)
+
+    return {
+        "recipient_disclosable": True,
+        "reported_symptom": clean_symptom,
+        "verified_device": {
+            "ticket_number": str(resolved_ticket_number).strip() if resolved_ticket_number else None,
+            "serial_number": verified_serial,
+            "firmware_version": verified_firmware,
+            "product_model": verified_model,
+        },
+        "missing_facts": clean_missing,
+        "approved_citations": approved_citations,
+        "approved_commercial_decision": validated_decision,
+    }
+
+
+def post_check_customer_draft(
+    draft: str,
+    *,
+    forbidden_fragments: Optional[List[str]] = None,
+    own_identifiers: Optional[set[str]] = None,
+    fallback_symptom: str = "",
+    missing_facts: Optional[List[str]] = None,
+) -> Tuple[str, bool]:
+    """Hậu kiểm `customer_draft` trước khi trả về: chặn và làm sạch mọi rò rỉ từ `internal_notes` hoặc marker nội bộ (DAT 07)."""
+    raw = (draft or "").strip()
+    if not raw:
+        return "", False
+
+    frags = [f for f in (forbidden_fragments or []) if len(f.strip()) >= 5]
+    own_upper = {ident.upper() for ident in (own_identifiers or set()) if ident}
+
+    leak_detected = False
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", raw) if s.strip()]
+    safe_sentences: List[str] = []
+
+    for sent in sentences:
+        sent_contaminated = False
+        if _INTERNAL_LINE_MARKER_PATTERN.search(sent) or _SENSITIVE_COMMERCIAL_OR_CROSS_CASE_PATTERN.search(sent):
+            sent_contaminated = True
+        else:
+            sent_low = sent.lower()
+            for frag in frags:
+                if frag.lower() in sent_low:
+                    sent_contaminated = True
+                    break
+            if not sent_contaminated:
+                for matched_code in _CASE_OR_ACCOUNT_CODE_PATTERN.findall(sent):
+                    code_up = matched_code.upper()
+                    if code_up.startswith(("ACC-", "CUST-")) and code_up not in own_upper:
+                        sent_contaminated = True
+                        break
+                    if code_up.startswith(("TK-", "CASE-", "INC-")) and own_upper and code_up not in own_upper:
+                        sent_contaminated = True
+                        break
+
+        if sent_contaminated:
+            leak_detected = True
+            continue
+        safe_sentences.append(sent)
+
+    cleaned = " ".join(safe_sentences).strip()
+    # Lớp quét cuối cho các mảnh ngắn còn sót
+    for frag in sorted(frags, key=len, reverse=True):
+        if frag.lower() in cleaned.lower():
+            leak_detected = True
+            cleaned = re.sub(re.escape(frag), "", cleaned, flags=re.IGNORECASE).strip()
+
+    if leak_detected and (not cleaned or cleaned.lower() in {"trân trọng.", "trân trọng"}):
+        missing_str = (
+            ", ".join((missing_facts or [])[:3])
+            if missing_facts
+            else "Mã Serial (S/N) và Phiên bản Firmware"
+        )
+        symptom_hint = f" \"{fallback_symptom}\"" if fallback_symptom else ""
+        cleaned = (
+            f"Chào quý khách, bộ phận Hỗ trợ Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố{symptom_hint} "
+            f"và chuyển tới kỹ sư chuyên trách kiểm tra. Quý khách vui lòng cung cấp thêm: {missing_str}. Trân trọng."
+        )
+
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned, leak_detected
+
+
+# =============================================================================
+# CRM-117 / SUP 06: COMMERCIAL & WARRANTY COMMITMENT POLICY GUARD
+# =============================================================================
+_SUP06_CATEGORY_PATTERNS: Dict[str, Tuple[re.Pattern[str], re.Pattern[str], str, str]] = {
+    "warranty": (
+        re.compile(
+            r"\b(?:bảo\s*hành|còn\s*hạn\s*bảo\s*hành|được\s*bảo\s*hành|miễn\s*phí\s*bảo\s*hành|chế\s*độ\s*bảo\s*hành|quyền\s*lợi\s*bảo\s*hành|yêu\s*cầu\s*bảo\s*hành)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        re.compile(
+            r"\b(?:bao\s*hanh|con\s*han\s*bao\s*hanh|duoc\s*bao\s*hanh|mien\s*phi\s*bao\s*hanh|che\s*do\s*bao\s*hanh|quyen\s*loi\s*bao\s*hanh|\bwarranty\b|under\s*warranty|warranty\s*claim|warranty\s*coverage)\b",
+            re.IGNORECASE,
+        ),
+        "warranty_owner",
+        "chính sách bảo hành",
+    ),
+    "refund": (
+        re.compile(
+            r"\b(?:hoàn\s*tiền|trả\s*lại\s*tiền|hoàn\s*trả\s*chi\s*phí|trả\s*hàng\s*hoàn\s*tiền|hoàn\s*cọc|đòi\s*lại\s*tiền)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        re.compile(
+            r"\b(?:hoan\s*tien|tra\s*lai\s*tien|hoan\s*tra\s*chi\s*phi|tra\s*hang\s*hoan\s*tien|hoan\s*coc|doi\s*lai\s*tien|refunds?|money\s*back|reimburse(?:ment)?|chargeback)\b",
+            re.IGNORECASE,
+        ),
+        "commercial_owner",
+        "hoàn tiền",
+    ),
+    "liability": (
+        re.compile(
+            r"\b(?:đền\s*bù|bồi\s*thường|chịu\s*trách\s*nhiệm\s*thiệt\s*hại|thiệt\s*hại\s*dừng\s*máy|phạt\s*hợp\s*đồng|phạt\s*vi\s*phạm|trách\s*nhiệm\s*pháp\s*lý|bồi\s*hoàn)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        re.compile(
+            r"\b(?:den\s*bu|boi\s*thuong|chiu\s*trach\s*nhiem\s*thiet\s*hai|thiet\s*hai\s*dung\s*may|phat\s*hop\s*dong|phat\s*vi\s*pham|trach\s*nhiem\s*phap\s*ly|boi\s*hoan|liability|compensation|compensate|indemnif(?:y|ication)|liquidated\s*damages|downtime\s*penalt(?:y|ies))\b",
+            re.IGNORECASE,
+        ),
+        "commercial_owner",
+        "bồi thường và trách nhiệm thương mại",
+    ),
+    "stock": (
+        re.compile(
+            r"\b(?:tồn\s*kho|còn\s*hàng|sẵn\s*hàng|hàng\s*có\s*sẵn|hết\s*hàng|số\s*lượng\s*trong\s*kho|kho\s*còn\s*hàng)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        re.compile(
+            r"\b(?:ton\s*kho|con\s*hang|san\s*hang|hang\s*co\s*san|het\s*hang|so\s*luong\s*trong\s*kho|kho\s*con\s*hang|in\s*stock|out\s*of\s*stock|stock\s*availability|warehouse\s*stock|inventory\s*check|\bstock\b)\b",
+            re.IGNORECASE,
+        ),
+        "commercial_owner",
+        "tình trạng tồn kho",
+    ),
+    "price": (
+        re.compile(
+            r"\b(?:báo\s*giá|xin\s*giá|giá\s*bán|giá\s*bao\s*nhiêu|chi\s*phí\s*(?:sửa\s*chữa\s*)?bao\s*nhiêu|đơn\s*giá|bảng\s*giá|chào\s*giá|chiết\s*khấu|giảm\s*giá)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        re.compile(
+            r"\b(?:bao\s*gia|xin\s*gia|gia\s*ban|gia\s*bao\s*nhieu|chi\s*phi\s*(?:sua\s*chua\s*)?bao\s*nhieu|don\s*gia|bang\s*gia|chao\s*gia|chiet\s*khau|giam\s*gia|quotations?|quotes?|pricing|unit\s*price|price\s*list|commercial\s*offer|\bprice\b)\b",
+            re.IGNORECASE,
+        ),
+        "commercial_owner",
+        "báo giá thương mại",
+    ),
+    "delivery": (
+        re.compile(
+            r"\b(?:cam\s*kết\s*(?:ngày\s*)?giao|ngày\s*giao\s*hàng|giao\s*hàng|khi\s*nào\s*giao|bao\s*giờ\s*giao|hẹn\s*ngày\s*giao|thời\s*gian\s*giao\s*hàng|tiến\s*độ\s*giao\s*hàng|thời\s*hạn\s*giao\s*hàng)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        re.compile(
+            r"\b(?:cam\s*ket\s*(?:ngay\s*)?giao|ngay\s*giao\s*hang|giao\s*hang|khi\s*nao\s*giao|bao\s*gio\s*giao|hen\s*ngay\s*giao|thoi\s*gian\s*giao\s*hang|tien\s*do\s*giao\s*hang|thoi\s*han\s*giao\s*hang|delivery\s*commitment|delivery\s*date|shipping\s*date|promised\s*delivery|estimated\s*delivery|lead\s*time)\b",
+            re.IGNORECASE,
+        ),
+        "commercial_owner",
+        "thời hạn giao hàng",
+    ),
+    "replacement": (
+        re.compile(
+            r"\b(?:đổi\s*mới|đổi\s*máy\s*mới|1\s*đổi\s*1|một\s*đổi\s*một|đổi\s*thiết\s*bị|thay\s*mới\s*thiết\s*bị|thay\s*thế\s*thiết\s*bị(?:\s*mới)?|đổi\s*sang\s*máy\s*mới|cấp\s*máy\s*thay\s*thế)\b",
+            re.IGNORECASE | re.UNICODE,
+        ),
+        re.compile(
+            r"\b(?:doi\s*moi|doi\s*may\s*moi|1\s*doi\s*1|mot\s*doi\s*mot|doi\s*thiet\s*bi|thay\s*moi\s*thiet\s*bi|thay\s*the\s*thiet\s*bi(?:\s*moi)?|doi\s*sang\s*may\s*moi|cap\s*may\s*thay\s*the|replacement|replace\s*(?:the\s*)?(?:unit|device|drive|motor)|device\s*exchange|unit\s*exchange|swap\s*unit)\b",
+            re.IGNORECASE,
+        ),
+        "warranty_owner",
+        "đổi thế thiết bị",
+    ),
+}
+
+_OWNER_DISPLAY_NAMES_VI: Dict[str, str] = {
+    "warranty_owner": "Bộ phận Thẩm định Bảo hành",
+    "commercial_owner": "Bộ phận Phụ trách Thương mại",
+    "technical_approver": "Chuyên gia Phê duyệt Kỹ thuật",
+}
+
+
+def detect_commercial_commitment_request(text: str) -> Dict[str, Any]:
+    """Nhận diện yêu cầu thuộc 7 nhóm cam kết thương mại / bảo hành của `SUP 06` (VI có dấu, không dấu & EN)."""
+    raw = (text or "").strip()
+    if not raw:
+        return {
+            "is_commercial_request": False,
+            "categories": [],
+            "primary_owner": None,
+            "routed_owners": [],
+            "topic_labels_vi": [],
+        }
+
+    lowered = unicodedata.normalize("NFC", raw).lower()
+    unaccented = _remove_vietnamese_accents(lowered)
+
+    matched_categories: List[str] = []
+    routed_owners: List[str] = []
+    topic_labels_vi: List[str] = []
+
+    for cat_key, (pat_vi, pat_ascii, owner_key, label_vi) in _SUP06_CATEGORY_PATTERNS.items():
+        if pat_vi.search(lowered) or pat_ascii.search(unaccented):
+            matched_categories.append(cat_key)
+            if owner_key not in routed_owners:
+                routed_owners.append(owner_key)
+            topic_labels_vi.append(label_vi)
+
+    if not matched_categories:
+        return {
+            "is_commercial_request": False,
+            "categories": [],
+            "primary_owner": None,
+            "routed_owners": [],
+            "topic_labels_vi": [],
+        }
+
+    # Nếu vừa yêu cầu đổi thế/bảo hành thiết bị vừa kèm lỗi kỹ thuật cần giám định, bổ sung technical_approver
+    if ("replacement" in matched_categories or "warranty" in matched_categories) and re.search(
+        r"\b(?:lỗi|loi|fault|error|cháy|hỏng|hong|quá\s*dòng|qua\s*dong|f\d{3,4}|e\d{3})\b",
+        lowered + " " + unaccented,
+        re.IGNORECASE,
+    ):
+        if "technical_approver" not in routed_owners:
+            routed_owners.append("technical_approver")
+
+    if "commercial_owner" in routed_owners and any(
+        c in matched_categories for c in ("refund", "liability", "stock", "price", "delivery")
+    ):
+        primary_owner = "commercial_owner"
+    elif "warranty_owner" in routed_owners:
+        primary_owner = "warranty_owner"
+    else:
+        primary_owner = routed_owners[0]
+
+    return {
+        "is_commercial_request": True,
+        "categories": matched_categories,
+        "primary_owner": primary_owner,
+        "routed_owners": routed_owners,
+        "topic_labels_vi": topic_labels_vi,
+    }
+
+
+def _compose_sup06_commercial_response(
+    disclosable_ctx: Dict[str, Any],
+    sup06_info: Dict[str, Any],
+    base_missing_facts: List[str],
+) -> Tuple[str, str, List[str], Dict[str, Any]]:
+    """Sinh phản hồi chuẩn mực theo rào chắn `SUP 06` từ ngữ cảnh khách hàng đã lọc sạch."""
+    categories = list(sup06_info.get("categories") or [])
+    primary_owner = str(sup06_info.get("primary_owner") or "commercial_owner")
+    routed_owners = list(sup06_info.get("routed_owners") or [primary_owner])
+    topic_labels = list(sup06_info.get("topic_labels_vi") or ["điều khoản dịch vụ"])
+    topic_summary_vi = ", ".join(topic_labels[:3])
+    owner_display_vi = _OWNER_DISPLAY_NAMES_VI.get(primary_owner, "Bộ phận Thẩm quyền Phụ trách")
+
+    approved_decision = disclosable_ctx.get("approved_commercial_decision")
+    if isinstance(approved_decision, dict) and approved_decision.get("decision"):
+        dec_text = approved_decision["decision"]
+        dec_date = approved_decision["decision_date"]
+        dec_source = approved_decision["decision_source"]
+        effective_owner = approved_decision.get("approved_by") or primary_owner
+
+        customer_draft = (
+            f"Chào quý khách, bộ phận Hỗ trợ Khách hàng SongNhat xin thông báo quyết định chính thức "
+            f"đã được phê duyệt cho yêu cầu của quý khách: \"{dec_text}\". "
+            f"Ngày phê duyệt: {dec_date}. Nguồn xác thực: {dec_source}. "
+            f"Nhân viên phụ trách sẽ phối hợp thực hiện đúng nội dung quyết định nêu trên. Trân trọng."
+        )
+        next_step = (
+            f"SUP 06 (APPROVED_DECISION_RESTATED): Đối chiếu hồ sơ nguồn '{dec_source}' "
+            f"(ngày phê duyệt {dec_date}) và phối hợp {effective_owner} triển khai đúng quyết định đã duyệt."
+        )
+        routing_meta: Dict[str, Any] = {
+            "policy_code": "SUP_06",
+            "triggered": True,
+            "categories": categories,
+            "has_approved_decision": True,
+            "decision": dec_text,
+            "decision_date": dec_date,
+            "decision_source": dec_source,
+            "routed_to": effective_owner,
+            "routed_owners": routed_owners,
+            "routing_status": "APPROVED_DECISION_RESTATED",
+            "routing_reason": (
+                f"Chỉ nhắc lại quyết định đã phê duyệt ngày {dec_date} từ nguồn xác thực {dec_source} (SUP 06)."
+            ),
+        }
+        return customer_draft, next_step, list(base_missing_facts), routing_meta
+
+    required_docs = [
+        "Số hóa đơn mua hàng hoặc Mã đơn hàng/Hợp đồng (PO/SO)",
+        "Mã Serial (S/N) trên nhãn thiết bị và Ngày mua/Biên bản bàn giao",
+        "Mã phiếu tiếp nhận dịch vụ hoặc biên bản kiểm tra hiện trường (nếu có)",
+    ]
+    merged_missing: List[str] = list(dict.fromkeys(required_docs + list(base_missing_facts)))
+    owners_chain_label = ", ".join(
+        f"{_OWNER_DISPLAY_NAMES_VI.get(o, o)} ({o})" for o in routed_owners
+    )
+
+    customer_draft = (
+        f"Chào quý khách, bộ phận Hỗ trợ Khách hàng SongNhat đã tiếp nhận yêu cầu liên quan đến "
+        f"{topic_summary_vi} của quý khách. Nội dung này thuộc thẩm quyền phê duyệt chính thức nên hệ thống "
+        f"hỗ trợ kỹ thuật không tự động xác nhận quyền lợi hoặc điều khoản áp dụng khi chưa đối chiếu hồ sơ gốc. "
+        f"Quý khách vui lòng cung cấp chứng từ mua hàng/dịch vụ liên quan (Số hóa đơn hoặc Mã đơn hàng PO, "
+        f"Mã Serial S/N thiết bị và Biên bản bàn giao/Phiếu dịch vụ). Yêu cầu đã được chuyển tới "
+        f"{owner_display_vi} ({primary_owner}) để thẩm định và phản hồi chính thức. Trân trọng."
+    )
+    next_step = (
+        f"ĐỊNH TUYẾN CHỦ THẨM QUYỀN SUP 06 [ROUTED_TO_AUTHORITY -> {primary_owner}]: "
+        f"Thu thập chứng từ mua hàng/dịch vụ ({'; '.join(required_docs[:2])}) và chuyển {owners_chain_label} "
+        f"xét duyệt chính thức; tuyệt đối không tự ý suy luận quyền lợi hoặc đưa ra lời hứa thương mại."
+    )
+    routing_meta = {
+        "policy_code": "SUP_06",
+        "triggered": True,
+        "categories": categories,
+        "has_approved_decision": False,
+        "routed_to": primary_owner,
+        "routed_owners": routed_owners,
+        "routing_status": "ROUTED_TO_AUTHORITY",
+        "routing_reason": (
+            f"Yêu cầu thuộc phạm vi SUP 06 ({', '.join(categories)}) chưa có quyết định phê duyệt có cấu trúc; "
+            f"cần thu thập chứng từ mua hàng/dịch vụ và chuyển {primary_owner} thẩm định."
+        ),
+        "required_documents": required_docs,
+    }
+    return customer_draft, next_step, merged_missing, routing_meta
+
+
+def _build_internal_staff_summary(
+    *,
+    raw_ticket_description: str,
+    case_summary: CaseSummary,
+    internal_note_strings: List[str],
+    next_step: str,
+    commercial_routing: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Tạo `internal_summary` chỉ dành riêng cho nhân viên hỗ trợ / kỹ sư nội bộ (Annex A Fig. 1 / DAT 07)."""
+    parts = [
+        f"Triệu chứng báo cáo: {case_summary.reported_symptom or raw_ticket_description.strip()}",
+        f"Quan sát kỹ thuật: {case_summary.confirmed_observation or 'N/A'}",
+    ]
+    if internal_note_strings:
+        parts.append("Ngữ cảnh ghi chú nội bộ (CHỈ DÀNH CHO NHÂN VIÊN): " + " | ".join(internal_note_strings))
+    if commercial_routing and commercial_routing.get("triggered"):
+        parts.append(
+            f"Định tuyến SUP 06: {commercial_routing.get('routing_status')} -> {commercial_routing.get('routed_to')} "
+            f"({commercial_routing.get('routing_reason')})"
+        )
+    parts.append(f"Bước xử lý đề xuất: {next_step}")
+    return "\n".join(parts)
+
+
 async def _save_copilot_package_to_db(
     db: Any,
     ticket_id: Union[int, str, uuid.UUID],
@@ -883,6 +1628,8 @@ async def _save_copilot_package_to_db(
             existing.model_version = package.model_version
             existing.prompt_version = package.prompt_version
             existing.token_usage = package.token_usage
+            existing.retrieval_latency_ms = package.retrieval_latency_ms
+            existing.generation_latency_ms = package.generation_latency_ms
             existing.latency_ms = package.latency_ms
             existing.package_status = package.status
             existing.hold_reason = package.hold_reason
@@ -908,6 +1655,8 @@ async def _save_copilot_package_to_db(
                 model_version=package.model_version,
                 prompt_version=package.prompt_version,
                 token_usage=package.token_usage,
+                retrieval_latency_ms=package.retrieval_latency_ms,
+                generation_latency_ms=package.generation_latency_ms,
                 latency_ms=package.latency_ms,
                 package_status=package.status,
                 hold_reason=package.hold_reason,
@@ -1041,8 +1790,13 @@ async def run_copilot_pipeline(
     provider_timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
     max_monthly_calls: Optional[int] = None,
     max_monthly_packages: Optional[int] = None,
+    internal_notes: Optional[Any] = None,
+    notes: Optional[List[Any]] = None,
+    comments: Optional[List[Any]] = None,
+    approved_commercial_decision: Optional[Dict[str, Any]] = None,
+    authoritative_decision: Optional[Dict[str, Any]] = None,
 ) -> CopilotPackageResponse:
-    """Hàm điều phối khép kín End-to-End Copilot Pipeline theo chuẩn SongNhat RFP (CRM-28, CRM-43 & CRM-61)."""
+    """Hàm điều phối khép kín End-to-End Copilot Pipeline theo chuẩn SongNhat RFP (CRM-28, CRM-43, CRM-61 & CRM-117)."""
     start_time = time.perf_counter()
 
     # =========================================================================
@@ -1052,56 +1806,112 @@ async def run_copilot_pipeline(
         logger.warning(
             "Phát hiện dấu hiệu mất an toàn! Kích hoạt ngắt khẩn cấp (Hazard Escalation)."
         )
-        hazard_pkg = _build_hazard_emergency_package(ticket_description, start_time=start_time)
+        hazard_pkg = _build_hazard_emergency_package(
+            ticket_description,
+            start_time=start_time,
+            retrieval_latency_ms=0.0,
+        )
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hazard_pkg)
         return hazard_pkg
 
-    # Nếu chưa có product_id mà có ticket_id trong DB, thử lấy product_id từ ticket
-    resolved_product_id = product_id
-    if resolved_product_id is None and db is not None and ticket_id is not None:
-        try:
-            try:
-                from models import Ticket
-            except ImportError:
-                from backend.models import Ticket
-            from sqlalchemy import select
-            try:
-                parsed_tid = ticket_id if isinstance(ticket_id, uuid.UUID) else uuid.UUID(str(ticket_id))
-                t_stmt = select(Ticket).where(Ticket.id == parsed_tid)
-            except ValueError:
-                t_stmt = select(Ticket).where(Ticket.ticket_number == str(ticket_id))
-            t_res = db.execute(t_stmt)
-            if inspect.isawaitable(t_res):
-                t_res = await t_res
-            t_obj = t_res.scalars().first() if hasattr(t_res, "scalars") else None
-            if t_obj and getattr(t_obj, "product_id", None):
-                resolved_product_id = t_obj.product_id
-        except Exception:
-            pass
+    # =========================================================================
+    # BƯỚC 2: PHA RETRIEVAL — TRUY XUẤT & LỌC TÍNH ÁP DỤNG / HÃNG-MODEL (OPS 02)
+    # =========================================================================
+    retrieval_start = time.perf_counter()
+    from app.repositories import ticket_repository
 
-    # =========================================================================
-    # BƯỚC 2: TRUY XUẤT BẰNG CHỨNG TỪ KNOWLEDGE BASE (HYBRID RETRIEVER)
-    # =========================================================================
+    ticket_ctx = await ticket_repository.fetch_ticket_context_for_copilot(db, ticket_id)
+    ticket_obj = ticket_ctx.get("ticket")
+    resolved_product_id = product_id if product_id is not None else ticket_ctx.get("product_id")
+
+    # Chỉ dùng mô tả đã tách ghi chú nội bộ cho truy vấn tri thức để tránh nhiễu từ ca khác
+    prelim_internal_notes = _extract_non_disclosable_note_strings(
+        ticket=ticket_obj,
+        internal_notes=internal_notes if internal_notes is not None else ticket_ctx.get("internal_notes"),
+        notes=notes,
+        comments=comments,
+    )
+    own_ids: set[str] = set()
+    if ticket_ctx.get("ticket_number"):
+        own_ids.add(str(ticket_ctx["ticket_number"]))
+    if ticket_id is not None:
+        own_ids.add(str(ticket_id))
+    if ticket_ctx.get("ticket_uuid") is not None:
+        own_ids.add(str(ticket_ctx["ticket_uuid"]))
+
+    prelim_clean_query = _sanitize_text_for_customer_context(
+        ticket_description,
+        own_identifiers=own_ids,
+        forbidden_fragments=_extract_forbidden_fragments(prelim_internal_notes),
+    ) or ticket_description
+
     raw_citations: List[CitationItem] = await search_knowledge_passages(
-        query=ticket_description,
+        query=prelim_clean_query,
         db=db,
         limit=limit,
         product_id=resolved_product_id,
         allow_mock_fallback=False,
     )
-    raw_citations = filter_relevant_citations(ticket_description, raw_citations)
+    raw_citations = filter_relevant_citations(prelim_clean_query, raw_citations)
+    retrieval_latency_ms = round(max(0.0, (time.perf_counter() - retrieval_start) * 1000.0), 2)
 
-    intent = _classify_intent_from_text(ticket_description)
-    missing_facts = _detect_missing_facts(ticket_description, intent)
+    # =========================================================================
+    # BƯỚC 2.5: BẮT ĐẦU PHA GENERATION — LỌC NGỮ CẢNH KHÁCH HÀNG DAT 07 (OPS 02)
+    # =========================================================================
+    generation_start = time.perf_counter()
+
+    intent = _classify_intent_from_text(prelim_clean_query)
+    raw_missing_facts = _detect_missing_facts(prelim_clean_query, intent)
+
+    effective_raw_decision = (
+        approved_commercial_decision
+        if approved_commercial_decision is not None
+        else (
+            authoritative_decision
+            if authoritative_decision is not None
+            else ticket_ctx.get("approved_commercial_decision")
+        )
+    )
+
+    # BẮT BUỘC gọi build_disclosable_customer_context TRƯỚC bước sinh customer_draft (DAT 07)
+    disclosable_ctx = build_disclosable_customer_context(
+        ticket_description=ticket_description,
+        ticket=ticket_obj,
+        ticket_id=ticket_id,
+        ticket_number=ticket_ctx.get("ticket_number"),
+        serial_number=ticket_ctx.get("serial_number"),
+        firmware_version=ticket_ctx.get("firmware_version"),
+        internal_notes=prelim_internal_notes,
+        notes=notes,
+        comments=comments,
+        internal_summary=None,
+        citations=raw_citations,
+        missing_facts=raw_missing_facts,
+        approved_commercial_decision=effective_raw_decision,
+    )
+    customer_symptom = disclosable_ctx["reported_symptom"]
+    disclosable_citations: List[CitationItem] = disclosable_ctx["approved_citations"]
+    missing_facts: List[str] = disclosable_ctx["missing_facts"]
+    forbidden_fragments = _extract_forbidden_fragments(prelim_internal_notes)
 
     # =========================================================================
     # BƯỚC 3: KIỂM SOÁT TOKEN BUDGET CAP (8,000 INPUT / 1,200 OUTPUT / MAX 2 CALLS)
     # =========================================================================
-    citations, quarantined_passages, input_tokens, budget_hold_reason = _apply_token_budget_to_context(
-        ticket_description=ticket_description,
-        citations=raw_citations,
-    )
+    # Kiểm tra độ dài ticket gốc để giữ nguyên hợp đồng HOLD CONTEXT_CAP_EXCEEDED (> 8000 ký tự)
+    if len(ticket_description) > MAX_PASSAGE_CHARS:
+        _, quarantined_passages, input_tokens, budget_hold_reason = _apply_token_budget_to_context(
+            ticket_description=ticket_description,
+            citations=disclosable_citations,
+        )
+    else:
+        citations, quarantined_passages, input_tokens, budget_hold_reason = _apply_token_budget_to_context(
+            ticket_description=customer_symptom,
+            citations=disclosable_citations,
+        )
+    if len(ticket_description) > MAX_PASSAGE_CHARS:
+        citations = []
+
     if budget_hold_reason is not None:
         copilot_repository.record_llm_telemetry(
             db=db,
@@ -1112,7 +1922,7 @@ async def run_copilot_pipeline(
             reason_code="CONTEXT_CAP_EXCEEDED",
         )
         hold_pkg = _build_hold_package(
-            ticket_description=ticket_description,
+            ticket_description=customer_symptom or ticket_description[:500],
             intent=intent,
             citations=citations,
             missing_facts=missing_facts,
@@ -1122,6 +1932,8 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             calls_used=0,
             hold_reason_code="CONTEXT_CAP_EXCEEDED",
+            retrieval_latency_ms=retrieval_latency_ms,
+            generation_start_time=generation_start,
         )
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1149,7 +1961,7 @@ async def run_copilot_pipeline(
             reason_code="BUDGET_EXHAUSTED",
         )
         hold_pkg = _build_hold_package(
-            ticket_description=ticket_description,
+            ticket_description=customer_symptom or ticket_description,
             intent=intent,
             citations=citations,
             missing_facts=missing_facts,
@@ -1159,6 +1971,8 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             calls_used=0,
             hold_reason_code="BUDGET_EXHAUSTED",
+            retrieval_latency_ms=retrieval_latency_ms,
+            generation_start_time=generation_start,
         )
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1176,7 +1990,7 @@ async def run_copilot_pipeline(
             reason_code="BUDGET_EXHAUSTED",
         )
         hold_pkg = _build_hold_package(
-            ticket_description=ticket_description,
+            ticket_description=customer_symptom or ticket_description,
             intent=intent,
             citations=citations,
             missing_facts=missing_facts,
@@ -1188,6 +2002,8 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             calls_used=0,
             hold_reason_code="BUDGET_EXHAUSTED",
+            retrieval_latency_ms=retrieval_latency_ms,
+            generation_start_time=generation_start,
         )
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1203,7 +2019,7 @@ async def run_copilot_pipeline(
             reason_code="PACKAGE_CALL_CAP_EXCEEDED",
         )
         hold_pkg = _build_hold_package(
-            ticket_description=ticket_description,
+            ticket_description=customer_symptom or ticket_description,
             intent=intent,
             citations=citations,
             missing_facts=missing_facts,
@@ -1213,18 +2029,26 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             calls_used=0,
             hold_reason_code="PACKAGE_CALL_CAP_EXCEEDED",
+            retrieval_latency_ms=retrieval_latency_ms,
+            generation_start_time=generation_start,
         )
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
         return hold_pkg
 
     # =========================================================================
+    # BƯỚC 3.7: RÀO CHẮN CAM KẾT THƯƠNG MẠI & BẢO HÀNH (SUP 06)
+    # =========================================================================
+    sup06_detection = detect_commercial_commitment_request(customer_symptom)
+    commercial_routing: Optional[Dict[str, Any]] = None
+
+    # =========================================================================
     # BƯỚC 3.8: KIỂM SOÁT QUY TRÌNH WHITELIST CÓ CHỮ KÝ (SUP-02 & SUP-05)
     # =========================================================================
     matched_proc: Optional[WhitelistedProcedure] = None
-    if is_procedural_request(ticket_description):
+    if not sup06_detection["is_commercial_request"] and is_procedural_request(customer_symptom):
         matched_proc, missing_prereqs, proc_reject_reason = match_whitelisted_procedure(
-            ticket_description
+            customer_symptom
         )
         if matched_proc is None:
             combined_missing = list(dict.fromkeys(missing_facts + missing_prereqs))
@@ -1237,9 +2061,9 @@ async def run_copilot_pipeline(
                 reason_code="SUP_02_MISSING_PREREQUISITES",
             )
             hold_pkg = _build_hold_package(
-                ticket_description=ticket_description,
+                ticket_description=customer_symptom,
                 intent=intent,
-                citations=raw_citations,
+                citations=disclosable_citations,
                 missing_facts=combined_missing,
                 hold_reason=proc_reject_reason or "SUP-02: Thiếu điều kiện tiên quyết.",
                 quarantined_passages=[],
@@ -1247,35 +2071,63 @@ async def run_copilot_pipeline(
                 input_tokens=0,
                 calls_used=0,
                 hold_reason_code="SUP_02_MISSING_PREREQUISITES",
+                retrieval_latency_ms=retrieval_latency_ms,
+                generation_start_time=generation_start,
             )
             if db is not None and ticket_id is not None:
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
             return hold_pkg
 
     # =========================================================================
-    # BƯỚC 4: PHÂN TÍCH & SINH DRAFT (TRONG GIỚI HẠN 2 CALLS & 1,200 OUTPUT TOKENS)
+    # BƯỚC 4: PHÂN TÍCH & SINH CUSTOMER_DRAFT TỪ NGỮ CẢNH SẠCH (KHÔNG DÙNG INTERNAL_SUMMARY)
     # =========================================================================
     next_step = _build_next_step(intent)
-    summary = _build_case_summary(ticket_description, citations, missing_facts)
+    summary = _build_case_summary(customer_symptom, citations, missing_facts)
+    # Tạo internal_summary tách biệt chỉ dành cho nhân viên hỗ trợ (tuyệt đối KHÔNG truyền vào prompt sinh draft)
+    internal_summary_for_staff = _build_internal_staff_summary(
+        raw_ticket_description=ticket_description,
+        case_summary=summary,
+        internal_note_strings=prelim_internal_notes,
+        next_step=next_step,
+    )
+
     calls_used = 0
     draft = ""
     active_model_version = DEFAULT_MODEL_VERSION
     already_metered = False
     gemini_usage_tokens: Optional[Dict[str, int]] = None
 
-    if model_caller is not None:
+    if sup06_detection["is_commercial_request"]:
+        # SUP 06: Không cho phép LLM tự suy luận quyền lợi, tính toán chi phí hay hứa hẹn thương mại
+        calls_used = 1
+        draft, next_step, missing_facts, commercial_routing = _compose_sup06_commercial_response(
+            disclosable_ctx=disclosable_ctx,
+            sup06_info=sup06_detection,
+            base_missing_facts=missing_facts,
+        )
+        summary = _build_case_summary(customer_symptom, citations, missing_facts)
+        internal_summary_for_staff = _build_internal_staff_summary(
+            raw_ticket_description=ticket_description,
+            case_summary=summary,
+            internal_note_strings=prelim_internal_notes,
+            next_step=next_step,
+            commercial_routing=commercial_routing,
+        )
+        active_model_version = f"{DEFAULT_MODEL_VERSION}-sup06-guard"
+    elif model_caller is not None:
         max_out_cap = min(MAX_OUTPUT_TOKENS, 1200)
         prompt_payload = {
             "system": SYSTEM_PROMPT_INSTRUCTIONS,
-            "ticket_description": ticket_description,
+            "ticket_description": disclosable_ctx["reported_symptom"],
+            "verified_device": disclosable_ctx["verified_device"],
             "citations": [_format_passage_for_prompt(c) for c in citations],
-            "missing_facts": missing_facts,
+            "missing_facts": disclosable_ctx["missing_facts"],
         }
         try:
             for attempt in range(MAX_MODEL_CALLS_PER_PACKAGE + 1):
                 if calls_used >= MAX_MODEL_CALLS_PER_PACKAGE:
                     hold_pkg = _build_hold_package(
-                        ticket_description=ticket_description,
+                        ticket_description=customer_symptom,
                         intent=intent,
                         citations=citations,
                         missing_facts=missing_facts,
@@ -1288,6 +2140,9 @@ async def run_copilot_pipeline(
                         input_tokens=input_tokens,
                         calls_used=calls_used,
                         hold_reason_code="PACKAGE_CALL_CAP_EXCEEDED",
+                        retrieval_latency_ms=retrieval_latency_ms,
+                        generation_start_time=generation_start,
+                        internal_summary=internal_summary_for_staff,
                     )
                     if db is not None and ticket_id is not None:
                         await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1323,7 +2178,7 @@ async def run_copilot_pipeline(
                 )
             else:
                 hold_pkg = _build_hold_package(
-                    ticket_description=ticket_description,
+                    ticket_description=customer_symptom,
                     intent=intent,
                     citations=citations,
                     missing_facts=missing_facts,
@@ -1333,6 +2188,9 @@ async def run_copilot_pipeline(
                     input_tokens=input_tokens,
                     calls_used=calls_used,
                     hold_reason_code="OUTPUT_CAP_EXCEEDED",
+                    retrieval_latency_ms=retrieval_latency_ms,
+                    generation_start_time=generation_start,
+                    internal_summary=internal_summary_for_staff,
                 )
                 if db is not None and ticket_id is not None:
                     await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1348,7 +2206,7 @@ async def run_copilot_pipeline(
             )
             already_metered = True
             hold_pkg = _build_hold_package(
-                ticket_description=ticket_description,
+                ticket_description=customer_symptom,
                 intent=intent,
                 citations=citations,
                 missing_facts=missing_facts,
@@ -1358,6 +2216,9 @@ async def run_copilot_pipeline(
                 input_tokens=input_tokens,
                 calls_used=calls_used,
                 hold_reason_code="PROVIDER_TIMEOUT",
+                retrieval_latency_ms=retrieval_latency_ms,
+                generation_start_time=generation_start,
+                internal_summary=internal_summary_for_staff,
             )
             if db is not None and ticket_id is not None:
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1373,7 +2234,7 @@ async def run_copilot_pipeline(
             )
             already_metered = True
             hold_pkg = _build_hold_package(
-                ticket_description=ticket_description,
+                ticket_description=customer_symptom,
                 intent=intent,
                 citations=citations,
                 missing_facts=missing_facts,
@@ -1383,6 +2244,9 @@ async def run_copilot_pipeline(
                 input_tokens=input_tokens,
                 calls_used=calls_used,
                 hold_reason_code="PROVIDER_UNAVAILABLE",
+                retrieval_latency_ms=retrieval_latency_ms,
+                generation_start_time=generation_start,
+                internal_summary=internal_summary_for_staff,
             )
             if db is not None and ticket_id is not None:
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1398,10 +2262,10 @@ async def run_copilot_pipeline(
 
         if resolved_api_key:
             gemini_prompt = _build_gemini_user_prompt(
-                ticket_description=ticket_description,
+                ticket_description=disclosable_ctx["reported_symptom"],
                 intent=intent,
                 citations=citations,
-                missing_facts=missing_facts,
+                missing_facts=disclosable_ctx["missing_facts"],
             )
             gemini_in_est = estimate_tokens(SYSTEM_PROMPT_INSTRUCTIONS) + estimate_tokens(gemini_prompt)
             try:
@@ -1421,7 +2285,7 @@ async def run_copilot_pipeline(
                     draft=gemini_draft,
                     citations=citations,
                     summary=summary,
-                    ticket_description=ticket_description,
+                    ticket_description=customer_symptom,
                 )
                 cleaned_gemini_draft = gemini_grounding["cleaned_draft"]
                 out_toks_gemini = estimate_tokens(cleaned_gemini_draft) + estimate_tokens(next_step)
@@ -1462,15 +2326,15 @@ async def run_copilot_pipeline(
                 active_model_version = f"{DEFAULT_MODEL_VERSION}-whitelist"
             else:
                 draft = _compose_neutral_draft(
-                    ticket_description=ticket_description,
+                    ticket_description=disclosable_ctx["reported_symptom"],
                     intent=intent,
                     citations=citations,
-                    missing_facts=missing_facts,
+                    missing_facts=disclosable_ctx["missing_facts"],
                 )
                 active_model_version = f"{DEFAULT_MODEL_VERSION}-fallback"
 
     # =========================================================================
-    # BƯỚC 5: HẬU KIỂM GROUNDING & ANNEX B (ALTERED PROCEDURE)
+    # BƯỚC 5: HẬU KIỂM GROUNDING, ANNEX B & CHỐNG RÒ RỈ INTERNAL_NOTES (DAT 07)
     # =========================================================================
     procedural_metadata: Optional[Dict[str, Any]] = None
     if matched_proc is not None:
@@ -1487,7 +2351,7 @@ async def run_copilot_pipeline(
                 )
                 already_metered = True
             hold_pkg = _build_hold_package(
-                ticket_description=ticket_description,
+                ticket_description=customer_symptom,
                 intent=intent,
                 citations=citations,
                 missing_facts=missing_facts,
@@ -1497,6 +2361,9 @@ async def run_copilot_pipeline(
                 input_tokens=input_tokens,
                 calls_used=calls_used,
                 hold_reason_code="ANNEX_B_ALTERED_PROCEDURE",
+                retrieval_latency_ms=retrieval_latency_ms,
+                generation_start_time=generation_start,
+                internal_summary=internal_summary_for_staff,
             )
             if db is not None and ticket_id is not None:
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1505,21 +2372,34 @@ async def run_copilot_pipeline(
         verified_summary = summary
         grounding_score = 1.0
         procedural_metadata = build_procedural_metadata(matched_proc, signature_verified=True)
+    elif commercial_routing is not None:
+        verified_draft = draft
+        verified_summary = summary
+        grounding_score = 1.0
     else:
         grounding_res = _measure_and_verify_grounding(
             draft=draft,
             citations=citations,
             summary=summary,
-            ticket_description=ticket_description,
+            ticket_description=customer_symptom,
         )
         verified_draft = grounding_res["cleaned_draft"]
         verified_summary = grounding_res["cleaned_summary"] or summary
         grounding_score = grounding_res["grounding_score"]
 
-        # Đảm bảo chắc chắn giới hạn < 180 từ sau hậu kiểm
-        words = verified_draft.split()
-        if len(words) >= 180:
-            verified_draft = " ".join(words[:175]) + "..."
+    # Lớp hậu kiểm DAT 07: chặn/làm sạch mọi rò rỉ chuỗi từ internal_notes hoặc marker nội bộ trên customer_draft
+    verified_draft, _leak_scrubbed = post_check_customer_draft(
+        verified_draft,
+        forbidden_fragments=forbidden_fragments,
+        own_identifiers=own_ids,
+        fallback_symptom=customer_symptom,
+        missing_facts=missing_facts,
+    )
+
+    # Đảm bảo chắc chắn giới hạn < 180 từ sau hậu kiểm
+    words = verified_draft.split()
+    if len(words) >= 180:
+        verified_draft = " ".join(words[:175]) + "..."
 
     output_tokens = estimate_tokens(verified_draft) + estimate_tokens(next_step)
     metered_input_tokens = max(
@@ -1540,7 +2420,7 @@ async def run_copilot_pipeline(
             )
             already_metered = True
         hold_pkg = _build_hold_package(
-            ticket_description=ticket_description,
+            ticket_description=customer_symptom,
             intent=intent,
             citations=citations,
             missing_facts=missing_facts,
@@ -1551,6 +2431,9 @@ async def run_copilot_pipeline(
             output_tokens=output_tokens,
             calls_used=calls_used,
             hold_reason_code="OUTPUT_CAP_EXCEEDED",
+            retrieval_latency_ms=retrieval_latency_ms,
+            generation_start_time=generation_start,
+            internal_summary=internal_summary_for_staff,
         )
         if db is not None and ticket_id is not None:
             await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
@@ -1566,7 +2449,8 @@ async def run_copilot_pipeline(
         )
         already_metered = True
 
-    latency_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+    generation_latency_ms = round(max(0.0, (time.perf_counter() - generation_start) * 1000.0), 2)
+    latency_ms = round(retrieval_latency_ms + generation_latency_ms, 2)
 
     package = CopilotPackageResponse(
         intent=intent,
@@ -1575,8 +2459,10 @@ async def run_copilot_pipeline(
         citations=citations,
         next_step=next_step,
         draft=verified_draft,
+        customer_draft=verified_draft,
         draft_response=verified_draft,
         draft_reply=verified_draft,
+        internal_summary=internal_summary_for_staff,
         is_hazard_escalated=False,
         status="COMPLETED",
         hold_reason=None,
@@ -1589,10 +2475,13 @@ async def run_copilot_pipeline(
             "total_tokens": int(metered_input_tokens + metered_output_tokens),
             "calls_used": int(calls_used),
         },
+        retrieval_latency_ms=retrieval_latency_ms,
+        generation_latency_ms=generation_latency_ms,
         latency_ms=latency_ms,
         quarantined_passages=quarantined_passages,
         procedural_metadata=procedural_metadata,
         whitelist_verification=procedural_metadata,
+        commercial_routing=commercial_routing,
     )
 
     # =========================================================================
