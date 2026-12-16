@@ -16,6 +16,7 @@ import {
 } from '../services/ticketService'
 
 import type { UpdateTicketInput } from '../services/ticketService'
+import { copilotSafetyDenial, escalateTicketWithoutCopilot } from '../services/copilotService'
 
 const statuses: Partial<Record<TicketStatus, string>> = {
   PENDING_REVIEW: 'Chờ duyệt',
@@ -118,7 +119,7 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
     getDeviceLabel
   } = useTickets()
   const navigate = useNavigate()
-  const { role } = useAuth()
+  const { role, token } = useAuth()
 
   const canDelete =
   role === 'MANAGER' || role === 'ADMIN'
@@ -135,6 +136,11 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
   const [savingTicket, setSavingTicket] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [saveSuccess, setSaveSuccess] = useState('')
+  const [escalating, setEscalating] = useState(false)
+  const [escalationAccepted, setEscalationAccepted] = useState(false)
+  const [escalationError, setEscalationError] = useState('')
+  const escalationRequest = useRef(false)
+  const canEscalate = role === 'STAFF' || role === 'ENGINEER'
 
   const [notes, setNotes] = useState<TicketNote[]>([])
   const [notePending, setNotePending] = useState(false)
@@ -241,10 +247,37 @@ function toggleFact(fact: string) {
   }
 
   const replies = dataSource === 'mock' ? ticket.replies ?? [] : notes
+  const alreadyEscalated = ticket.safetyLabel || normalizeStatus(ticket.status) === 'HAZARD_ESCALATED'
+  const ticketActive = !['RESOLVED', 'AI_SOLVED', 'CLOSED'].includes(ticket.status)
+  const escalationPending = escalating || (escalationAccepted && !alreadyEscalated)
+
+  async function emergencyEscalation() {
+    if (!ticket || !canEscalate || !ticketActive || alreadyEscalated || escalationRequest.current || savingTicket || dataSource !== 'api' || !ticket.backendId) return
+    escalationRequest.current = true
+    setEscalating(true); setEscalationError('')
+    try {
+      if (!escalationAccepted) {
+        await escalateTicketWithoutCopilot(ticket, token)
+        setEscalationAccepted(true)
+      }
+      const updated = await getTicketDetail(ticket.backendId)
+      if (!updated.safetyLabel || updated.priority !== 'URGENT') {
+        throw new Error('Đã gửi yêu cầu nhưng chưa xác minh được trạng thái chuyển cấp. Hãy kiểm tra lại.')
+      }
+      syncTicketDetail(updated)
+      setOutcomeRefresh(value => value + 1)
+    } catch (cause) {
+      const denial = copilotSafetyDenial(cause)
+      setEscalationError(denial?.message ?? (cause instanceof Error ? cause.message : 'Không thể chuyển cấp khẩn.'))
+    } finally {
+      escalationRequest.current = false
+      setEscalating(false)
+    }
+  }
 
 
   async function saveTicketChanges(input: UpdateTicketInput) {
-    if (!ticket || savingTicket) return
+    if (!ticket || savingTicket || escalationPending) return
 
     setSaveError('')
     setSaveSuccess('')
@@ -331,6 +364,20 @@ return <div className="enterprise-page enterprise-detail workspace-page">
 
   <TicketOverview key="overview" ticket={ticket} />
 
+  {canEscalate && (ticketActive || alreadyEscalated) && <section className="panel" aria-label="Chuyển cấp khẩn" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 16px' }}>
+    <div style={{ display: 'grid', gap: 4, flex: '1 1 220px' }}>
+      <strong className="enterprise-icon-title"><ShieldAlert size={20} aria-hidden="true" /> {alreadyEscalated ? 'Đã chuyển cấp khẩn' : 'Chuyển tuyến an toàn'}</strong>
+      <span className="subtitle">{alreadyEscalated ? 'Cờ an toàn đã được ghi nhận. Chuyển xử lý chuyên trách, không cần sinh phản hồi AI.' : 'Ghi nhận cờ an toàn và ưu tiên khẩn cấp trực tiếp trên ticket.'}</span>
+    </div>
+    {!alreadyEscalated && <button type="button" className="danger-button" style={{ whiteSpace: 'normal', minHeight: 44, padding: '8px 14px', fontWeight: 700 }}
+      disabled={escalating || savingTicket || deletingTicket || !ticket.backendId || dataSource !== 'api'}
+      onClick={() => void emergencyEscalation()}>
+      <ShieldAlert size={18} aria-hidden="true" /> {escalating ? 'Đang chuyển cấp…' : escalationAccepted ? 'Kiểm tra lại chuyển cấp' : 'Chuyển cấp khẩn ngay (không cần đợi AI)'}
+    </button>}
+    {escalationError && <div role="alert" className="enterprise-notice is-error" style={{ width: '100%' }}><ShieldAlert size={18} aria-hidden="true" /><div>{escalationError} <Link to="/knowledge-base">Mở Kho tri thức tra cứu thủ công</Link></div></div>}
+    {escalationAccepted && alreadyEscalated && <p role="status" className="enterprise-notice is-success" style={{ width: '100%' }}>Backend đã xác nhận chuyển cấp khẩn và cập nhật mức ưu tiên.</p>}
+  </section>}
+
   <div className="ticket-record-layout">
     <div className="ticket-record-primary">
       <section className="panel ticket-conversation" aria-labelledby="ticket-conversation-title">
@@ -388,6 +435,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
         key={ticket.id}
         ticket={ticket}
         refreshVersion={outcomeRefresh}
+        escalationPending={escalationPending}
         onSuggestionBlocked={setSuggestionBlocked}
         onApproved={async () => {
           if (!ticket.backendId || dataSource !== 'api') return
@@ -427,7 +475,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
               aria-label="Trạng thái"
               value={normalizeStatus(ticket.status)}
               disabled={
-                savingTicket ||
+                savingTicket || escalationPending ||
                 dataSource !== 'api' ||
                 !ticket.backendId
               }
@@ -455,7 +503,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
               aria-label="Mức ưu tiên"
               value={ticket.priority}
               disabled={
-                savingTicket ||
+                savingTicket || escalationPending ||
                 dataSource !== 'api' ||
                 !ticket.backendId
               }
