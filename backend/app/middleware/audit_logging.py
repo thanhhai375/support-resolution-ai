@@ -45,6 +45,18 @@ class AuditLoggingMiddleware(BaseHTTPMiddleware):
             try:
                 # Read only the login identifier; never persist the password/body.
                 login_payload = await request.json()
+                if hasattr(request, "_receive") and getattr(request, "_body", None) is not None:
+                    cached_body = request._body
+                    replayed = False
+
+                    async def _replay_receive():
+                        nonlocal replayed
+                        if not replayed:
+                            replayed = True
+                            return {"type": "http.request", "body": cached_body, "more_body": False}
+                        return {"type": "http.disconnect"}
+
+                    request._receive = _replay_receive
                 if isinstance(login_payload, dict):
                     login_email = str(login_payload.get("email") or "").strip().lower() or None
             except Exception:

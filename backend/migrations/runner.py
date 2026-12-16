@@ -750,6 +750,24 @@ async def run_migrations(engine: Any) -> None:
                 ):
                     await conn.execute(text(ddl_010_copilot))
 
+                # CRM-118 / OPS 06 / DEL 06: Migration 011 — durable VND cost budget columns
+                logger.info("Thực thi migration 011: estimated_cost_vnd trên ai_usage_meters, ai_package_usage_meters & copilot_packages...")
+                for ddl_011_cost in (
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS estimated_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS total_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0",
+                    "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS monthly_cost_cap_vnd NUMERIC(14,2)",
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN IF NOT EXISTS estimated_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS estimated_cost_vnd NUMERIC(12,2) DEFAULT 0",
+                ):
+                    await conn.execute(text(ddl_011_cost))
+
+                await conn.execute(text(
+                    "UPDATE ai_usage_meters SET "
+                    "estimated_cost_vnd = GREATEST(COALESCE(estimated_cost_vnd, 0), COALESCE(total_cost_vnd, 0)), "
+                    "total_cost_vnd = GREATEST(COALESCE(estimated_cost_vnd, 0), COALESCE(total_cost_vnd, 0)) "
+                    "WHERE COALESCE(estimated_cost_vnd, 0) <> COALESCE(total_cost_vnd, 0)"
+                ))
+
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
             logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")
             logger.info("Hoàn tất migration 006: revoked_tokens & revoked_entities thành công!")
@@ -757,6 +775,7 @@ async def run_migrations(engine: Any) -> None:
             logger.info("Hoàn tất migration 008: hold_reason_code, manual_fallback & procedural_metadata thành công!")
             logger.info("Hoàn tất migration 009: ai_usage_meters & ai_package_usage_meters thành công!")
             logger.info("Hoàn tất migration 010: ai_usage_meters (CRM-116), system_controls & copilot_packages latency split thành công!")
+            logger.info("Hoàn tất migration 011: estimated_cost_vnd budget metering (CRM-118) thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
             async with engine.begin() as conn:
@@ -799,6 +818,7 @@ async def run_migrations(engine: Any) -> None:
                         "output_tokens": "INTEGER NOT NULL DEFAULT 0",
                         "input_tokens_total": "BIGINT NOT NULL DEFAULT 0",
                         "output_tokens_total": "BIGINT NOT NULL DEFAULT 0",
+                        "estimated_cost_vnd": "NUMERIC(14,2) NOT NULL DEFAULT 0",
                         "total_cost_vnd": "NUMERIC(14,2) NOT NULL DEFAULT 0",
                         "monthly_package_cap": "INTEGER NOT NULL DEFAULT 800",
                         "monthly_call_cap": "INTEGER NOT NULL DEFAULT 1600",
@@ -810,6 +830,13 @@ async def run_migrations(engine: Any) -> None:
                             await conn.execute(
                                 text(f"ALTER TABLE ai_usage_meters ADD COLUMN {col_name} {col_type}")
                             )
+
+                    pragma_pkg_usage = await conn.execute(text("PRAGMA table_info(ai_package_usage_meters)"))
+                    existing_pkg_usage_cols = {row[1] for row in pragma_pkg_usage.fetchall()}
+                    if existing_pkg_usage_cols and "estimated_cost_vnd" not in existing_pkg_usage_cols:
+                        await conn.execute(
+                            text("ALTER TABLE ai_package_usage_meters ADD COLUMN estimated_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0")
+                        )
 
                     await conn.execute(text(
                         "INSERT OR IGNORE INTO system_controls (control_key, is_enabled) "

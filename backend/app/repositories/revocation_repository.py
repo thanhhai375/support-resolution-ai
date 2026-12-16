@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import socket
 import sys
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -190,6 +191,8 @@ def _resolve_target_sync_url() -> str:
     pg_db = os.getenv("POSTGRES_DB", "songnhat_copilot")
     candidate_pg = f"postgresql+psycopg2://{pg_user}:{pg_pass}@{pg_host}:{pg_port}/{pg_db}"
     try:
+        with socket.create_connection((pg_host, int(pg_port)), timeout=0.3):
+            pass
         probe_engine = create_engine(
             candidate_pg,
             future=True,
