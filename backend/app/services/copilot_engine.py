@@ -334,9 +334,9 @@ def _build_hazard_emergency_package(
         "và tuyệt đối không tự ý kiểm tra hay khởi động lại máy. Yêu cầu này đã được chuyển khẩn cấp "
         "tới Kỹ sư Phụ trách An toàn của SongNhat để liên hệ hỗ trợ trực tiếp."
     )
-    ret_ms = round(max(0.0, float(retrieval_latency_ms or 0.0)), 2)
+    ret_ms = float(int(round(max(0.0, float(retrieval_latency_ms or 0.0)))))
     gen_ms = (
-        round(max(0.0, (time.perf_counter() - start_time) * 1000.0 - ret_ms), 2)
+        float(int(round(max(0.0, (time.perf_counter() - start_time) * 1000.0 - ret_ms))))
         if start_time is not None
         else 0.0
     )
@@ -587,11 +587,11 @@ def _build_hold_package(
     )
     out_toks = output_tokens or estimate_tokens(hold_draft) + estimate_tokens(hold_next_step)
     now_perf = time.perf_counter()
-    ret_ms = round(max(0.0, float(retrieval_latency_ms or 0.0)), 2)
+    ret_ms = float(int(round(max(0.0, float(retrieval_latency_ms or 0.0)))))
     if generation_start_time is not None:
-        gen_ms = round(max(0.0, (now_perf - generation_start_time) * 1000.0), 2)
+        gen_ms = float(int(round(max(0.0, (now_perf - generation_start_time) * 1000.0))))
     else:
-        gen_ms = round(max(0.0, (now_perf - start_time) * 1000.0 - ret_ms), 2)
+        gen_ms = float(int(round(max(0.0, (now_perf - start_time) * 1000.0 - ret_ms))))
     latency_ms = round(ret_ms + gen_ms, 2)
 
     return CopilotPackageResponse(
@@ -1628,8 +1628,8 @@ async def _save_copilot_package_to_db(
             existing.model_version = package.model_version
             existing.prompt_version = package.prompt_version
             existing.token_usage = package.token_usage
-            existing.retrieval_latency_ms = package.retrieval_latency_ms
-            existing.generation_latency_ms = package.generation_latency_ms
+            existing.retrieval_latency_ms = int(round(float(package.retrieval_latency_ms or 0)))
+            existing.generation_latency_ms = int(round(float(package.generation_latency_ms or 0)))
             existing.latency_ms = package.latency_ms
             existing.package_status = package.status
             existing.hold_reason = package.hold_reason
@@ -1655,8 +1655,8 @@ async def _save_copilot_package_to_db(
                 model_version=package.model_version,
                 prompt_version=package.prompt_version,
                 token_usage=package.token_usage,
-                retrieval_latency_ms=package.retrieval_latency_ms,
-                generation_latency_ms=package.generation_latency_ms,
+                retrieval_latency_ms=int(round(float(package.retrieval_latency_ms or 0))),
+                generation_latency_ms=int(round(float(package.generation_latency_ms or 0))),
                 latency_ms=package.latency_ms,
                 package_status=package.status,
                 hold_reason=package.hold_reason,
@@ -1854,7 +1854,7 @@ async def run_copilot_pipeline(
         allow_mock_fallback=False,
     )
     raw_citations = filter_relevant_citations(prelim_clean_query, raw_citations)
-    retrieval_latency_ms = round(max(0.0, (time.perf_counter() - retrieval_start) * 1000.0), 2)
+    retrieval_latency_ms = float(int(round(max(0.0, (time.perf_counter() - retrieval_start) * 1000.0))))
 
     # =========================================================================
     # BƯỚC 2.5: BẮT ĐẦU PHA GENERATION — LỌC NGỮ CẢNH KHÁCH HÀNG DAT 07 (OPS 02)
@@ -2449,7 +2449,7 @@ async def run_copilot_pipeline(
         )
         already_metered = True
 
-    generation_latency_ms = round(max(0.0, (time.perf_counter() - generation_start) * 1000.0), 2)
+    generation_latency_ms = float(int(round(max(0.0, (time.perf_counter() - generation_start) * 1000.0))))
     latency_ms = round(retrieval_latency_ms + generation_latency_ms, 2)
 
     package = CopilotPackageResponse(

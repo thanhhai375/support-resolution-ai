@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration 010: add_split_latency_columns (CRM-117 / OPS 02 / DAT 07 / SUP 06)
+-- Migration 011: add_customer_context_and_commitment_columns (CRM-117 / OPS 02 / DAT 07 / SUP 06)
 -- 1. OPS 02: Persist separated retrieval_latency_ms and generation_latency_ms
 --    alongside total latency_ms on copilot_packages.
 -- 2. DAT 07 & SUP 06: Add optional internal_notes & approved_commercial_decision
@@ -8,8 +8,8 @@
 -- ============================================================
 
 ALTER TABLE copilot_packages
-    ADD COLUMN IF NOT EXISTS retrieval_latency_ms DOUBLE PRECISION DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS generation_latency_ms DOUBLE PRECISION DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS retrieval_latency_ms INT,
+    ADD COLUMN IF NOT EXISTS generation_latency_ms INT;
 
 ALTER TABLE tickets
     ADD COLUMN IF NOT EXISTS internal_notes TEXT,

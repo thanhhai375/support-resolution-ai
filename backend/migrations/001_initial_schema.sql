@@ -256,12 +256,13 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
     reviewed_at TIMESTAMPTZ,
     review_note TEXT,
 
-    -- CRM-61 / CRM-96 / CRM-117: Telemetry, Split Latency (OPS 02), Grounding, HOLD & Procedural Whitelist metadata
+    -- CRM-61 / CRM-96 / CRM-116 / CRM-117: Telemetry, Split Latency (OPS 02), Grounding, HOLD & Procedural Whitelist metadata
     model_version VARCHAR(100),
     prompt_version VARCHAR(100),
     token_usage JSONB DEFAULT '{}'::JSONB,
-    retrieval_latency_ms DOUBLE PRECISION DEFAULT 0,
-    generation_latency_ms DOUBLE PRECISION DEFAULT 0,
+    retrieval_latency_ms INT,
+    generation_latency_ms INT,
+    estimated_cost_vnd NUMERIC(12,2),
     latency_ms DOUBLE PRECISION,
     package_status VARCHAR(30) DEFAULT 'COMPLETED',
     hold_reason TEXT,

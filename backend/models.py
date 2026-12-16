@@ -2,6 +2,7 @@ import enum
 import uuid
 from typing import Any
 from sqlalchemy import (
+    BigInteger,
     CheckConstraint,
     Column,
     String,
@@ -12,10 +13,12 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     JSON,
+    Numeric,
     Enum as SQLEnum,
     UniqueConstraint,
     Uuid as UUID,
     func,
+    true,
 )
 
 from app.main import Base
@@ -251,9 +254,11 @@ class CopilotPackage(Base):
     model_version = Column(String(100), nullable=True)
     prompt_version = Column(String(100), nullable=True)
     token_usage = Column(JSON, default=dict, nullable=True)
-    retrieval_latency_ms = Column(Float, nullable=True, default=0.0)
-    generation_latency_ms = Column(Float, nullable=True, default=0.0)
     latency_ms = Column(Float, nullable=True)
+    # CRM-116 / CRM-117 / OPS 02: Tách độ trễ truy xuất vs sinh nội dung & chi phí ước tính
+    retrieval_latency_ms = Column(Integer, nullable=True)
+    generation_latency_ms = Column(Integer, nullable=True)
+    estimated_cost_vnd = Column(Numeric(12, 2), nullable=True)
     package_status = Column(String(30), nullable=True, default="COMPLETED")
     hold_reason = Column(Text, nullable=True)
     hold_reason_code = Column(String(100), nullable=True)
@@ -339,10 +344,11 @@ class DeletionLedger(Base):
 
 
 class AIUsageMeter(Base):
-    """CRM-106 / OPS 06: Bảng tổng hợp ngân sách call, package và token bền vững theo tháng (YYYY-MM)."""
+    """CRM-106 / CRM-116 / OPS 06: Bảng tổng hợp ngân sách call, package, token và chi phí bền vững theo tháng (YYYY-MM)."""
     __tablename__ = "ai_usage_meters"
     __table_args__ = (
         UniqueConstraint("year_month", name="uq_ai_usage_meters_year_month"),
+        UniqueConstraint("month_key", name="uq_ai_usage_meters_month_key"),
         CheckConstraint(
             "package_count >= 0 AND call_count >= 0 AND total_calls >= 0 "
             "AND success_calls >= 0 AND failed_calls >= 0 AND retry_calls >= 0 "
@@ -354,17 +360,72 @@ class AIUsageMeter(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     year_month = Column(String(7), unique=True, nullable=False, index=True)
+    month_key = Column(String(7), unique=True, nullable=True, index=True)
     package_count = Column(Integer, nullable=False, default=0, server_default="0")
+    packages_count = Column(Integer, nullable=False, default=0, server_default="0")
     call_count = Column(Integer, nullable=False, default=0, server_default="0")
+    calls_count = Column(Integer, nullable=False, default=0, server_default="0")
     total_calls = Column(Integer, nullable=False, default=0, server_default="0")
     success_calls = Column(Integer, nullable=False, default=0, server_default="0")
     failed_calls = Column(Integer, nullable=False, default=0, server_default="0")
     retry_calls = Column(Integer, nullable=False, default=0, server_default="0")
     hold_calls = Column(Integer, nullable=False, default=0, server_default="0")
+    hold_packages = Column(Integer, nullable=False, default=0, server_default="0")
     input_tokens = Column(Integer, nullable=False, default=0, server_default="0")
     output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    input_tokens_total = Column(BigInteger, nullable=False, default=0, server_default="0")
+    output_tokens_total = Column(BigInteger, nullable=False, default=0, server_default="0")
+    total_cost_vnd = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
+    monthly_package_cap = Column(Integer, nullable=False, default=800, server_default="800")
+    monthly_call_cap = Column(Integer, nullable=False, default=1600, server_default="1600")
+    monthly_cost_cap_vnd = Column(Numeric(14, 2), nullable=True)
     extra_status_counts = Column(JSON, nullable=False, default=dict)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    def __init__(self, **kwargs: Any) -> None:
+        if "month_key" in kwargs and "year_month" not in kwargs:
+            kwargs["year_month"] = kwargs["month_key"]
+        elif "year_month" in kwargs and "month_key" not in kwargs:
+            kwargs["month_key"] = kwargs["year_month"]
+
+        if "packages_count" in kwargs and "package_count" not in kwargs:
+            kwargs["package_count"] = kwargs["packages_count"]
+        elif "package_count" in kwargs and "packages_count" not in kwargs:
+            kwargs["packages_count"] = kwargs["package_count"]
+
+        if "calls_count" in kwargs and "call_count" not in kwargs:
+            kwargs["call_count"] = kwargs["calls_count"]
+        elif "call_count" in kwargs and "calls_count" not in kwargs:
+            kwargs["calls_count"] = kwargs["call_count"]
+
+        if "hold_packages" in kwargs and "hold_calls" not in kwargs:
+            kwargs["hold_calls"] = kwargs["hold_packages"]
+        elif "hold_calls" in kwargs and "hold_packages" not in kwargs:
+            kwargs["hold_packages"] = kwargs["hold_calls"]
+
+        if "input_tokens_total" in kwargs and "input_tokens" not in kwargs:
+            kwargs["input_tokens"] = min(int(kwargs["input_tokens_total"]), 2147483647)
+        elif "input_tokens" in kwargs and "input_tokens_total" not in kwargs:
+            kwargs["input_tokens_total"] = int(kwargs["input_tokens"])
+
+        if "output_tokens_total" in kwargs and "output_tokens" not in kwargs:
+            kwargs["output_tokens"] = min(int(kwargs["output_tokens_total"]), 2147483647)
+        elif "output_tokens" in kwargs and "output_tokens_total" not in kwargs:
+            kwargs["output_tokens_total"] = int(kwargs["output_tokens"])
+
+        super().__init__(**kwargs)
+
+
+class SystemControl(Base):
+    """CRM-116 / SEC-08: Bảng công tắc kiểm soát vận hành hệ thống bền vững (AI Kill-Switch)."""
+    __tablename__ = "system_controls"
+    __table_args__ = {"extend_existing": True}
+
+    control_key = Column(String(64), primary_key=True)
+    is_enabled = Column(Boolean, nullable=False, default=True, server_default=true())
+    reason = Column(Text, nullable=True)
+    updated_by = Column(String(255), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
 

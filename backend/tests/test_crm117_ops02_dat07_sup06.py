@@ -40,7 +40,7 @@ from app.services.copilot_engine import (
 )
 from models import Category, CopilotPackage, KnowledgePassage, Product
 
-MIGRATION_010 = BACKEND_DIR / "migrations" / "010_add_split_latency_columns.sql"
+MIGRATION_011 = BACKEND_DIR / "migrations" / "011_add_customer_context_and_commitment_columns.sql"
 
 
 @pytest.fixture
@@ -167,12 +167,12 @@ def crm117_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 # =============================================================================
 def test_1_ops02_split_retrieval_and_generation_latency_in_api_and_db(crm117_env):
     """OPS 02: API `telemetry` and DB `copilot_packages` must store & return separate retrieval_latency_ms >= 0, generation_latency_ms >= 0, and consistent latency_ms >= 0."""
-    assert MIGRATION_010.exists(), "Migration 010_add_split_latency_columns.sql must exist"
-    sql_010 = MIGRATION_010.read_text(encoding="utf-8")
+    assert MIGRATION_011.exists(), "Migration 011_add_customer_context_and_commitment_columns.sql must exist"
+    sql_011 = MIGRATION_011.read_text(encoding="utf-8")
     for forbidden in ("DROP ", "TRUNCATE", "RENAME "):
-        assert forbidden not in sql_010.upper()
-    assert "ADD COLUMN IF NOT EXISTS retrieval_latency_ms" in sql_010
-    assert "ADD COLUMN IF NOT EXISTS generation_latency_ms" in sql_010
+        assert forbidden not in sql_011.upper()
+    assert "ADD COLUMN IF NOT EXISTS retrieval_latency_ms" in sql_011
+    assert "ADD COLUMN IF NOT EXISTS generation_latency_ms" in sql_011
 
     client: TestClient = crm117_env["client"]
     staff_headers = crm117_env["staff_headers"]

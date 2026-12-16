@@ -16,7 +16,7 @@ import uuid
 import weakref
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from sqlalchemy import (
     Boolean,
@@ -153,7 +153,8 @@ def _to_sync_db_url(raw_url: str) -> str:
         return re.sub(r"^postgresql(\+\w+)?://", "postgresql+psycopg2://", url)
     if re.match(r"^sqlite(\+\w+)?://", url):
         sqlite_tail = re.sub(r"^sqlite(\+\w+)?://", "", url)
-        if ":memory:" in sqlite_tail or "mode=memory" in sqlite_tail or sqlite_tail.strip("/") == "":
+        unquoted_tail = unquote(sqlite_tail)
+        if ":memory:" in unquoted_tail or "mode=memory" in unquoted_tail or unquoted_tail.strip("/") == "":
             return _SHARED_SQLITE_MEM_URL
         return "sqlite://" + sqlite_tail
     return url
