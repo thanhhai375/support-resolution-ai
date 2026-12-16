@@ -317,6 +317,13 @@ def test_2_dat07_filters_internal_notes_cost_and_foreign_case_before_generation(
     assert len(disclosable["approved_citations"]) == 1
     assert disclosable["approved_citations"][0].passage_id == "public-doc-001"
 
+    # Regression (OPS 06 / CRM-104 boundary): clean 8000-char multi-sentence Unicode input must never inflate to 8001 chars
+    exact_8000 = "Biến tần SD700 lỗi E001. " + "ế" * (8000 - len("Biến tần SD700 lỗi E001. "))
+    assert len(exact_8000) == 8000
+    clean_8000_ctx = build_disclosable_customer_context(ticket_description=exact_8000)
+    assert len(clean_8000_ctx["reported_symptom"]) == 8000
+    assert "E001.." not in clean_8000_ctx["reported_symptom"]
+
     # 2b) Full E2E API verification through TestClient(app) + SQLite
     create_res = client.post(
         "/api/tickets",

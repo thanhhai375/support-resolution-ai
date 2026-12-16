@@ -998,13 +998,16 @@ def _sanitize_text_for_customer_context(
 
         clauses = re.split(r"(?<=[.!?])\s+|\s*;\s*", line)
         kept_clauses: List[str] = []
+        removed_in_line = False
         for clause in clauses:
             c_clean = clause.strip()
             if not c_clean:
                 continue
             if _INTERNAL_LINE_MARKER_PATTERN.search(c_clean):
+                removed_in_line = True
                 continue
             if _SENSITIVE_COMMERCIAL_OR_CROSS_CASE_PATTERN.search(c_clean):
+                removed_in_line = True
                 continue
 
             # Kiểm tra mã ca / tài khoản của khách hàng khác
@@ -1018,15 +1021,20 @@ def _sanitize_text_for_customer_context(
                     foreign_code_hit = True
                     break
             if foreign_code_hit:
+                removed_in_line = True
                 continue
 
             kept_clauses.append(c_clean)
 
         if kept_clauses:
-            rejoined = ". ".join(
-                cl if cl[-1] in ".!?" else cl for cl in kept_clauses
-            )
-            kept_lines.append(rejoined)
+            if not removed_in_line:
+                kept_lines.append(line)
+            else:
+                rejoined = " ".join(
+                    cl if (idx == len(kept_clauses) - 1 or cl[-1] in ".!?") else f"{cl}."
+                    for idx, cl in enumerate(kept_clauses)
+                )
+                kept_lines.append(rejoined)
 
     cleaned = " ".join(kept_lines)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
