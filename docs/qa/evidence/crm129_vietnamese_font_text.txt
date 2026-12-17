@@ -1,0 +1,14 @@
+SONGNHAT
+PHẢN HỒI HỖ TRỢ KỸ THUẬT CHÍNH THỨC
+Mã Ticket: TK-20261217-4780AD
+Tiêu đề: CRM129 VN font
+Nội dung hướng dẫn kỹ thuật
+Kính gửi quý khách, biến tần SD700 báo lỗi quá dòng khi tăng tốc.
+Đề nghị kiểm tra tải cơ khí và đặt lại thông số giới hạn dòng.
+Mã tham chiếu: VNFONT-QA-2026
+Trích dẫn chứng cứ công khai
+1. document: Hướng dẫn cài đặt biến tần SD700 | document_code: SD700-UM-V3-E2E-fab69018e8d7 | section: 5.1 -
+Bảo vệ quá dòng | page: 62 | version: v1.0 | status: current | evidence: Lỗi OC (Over Current) E001: Kiểm tra (1) tải cơ
+khí có bị kẹt không, (2) cáp động lực đủ tiết diện, (3) cài đặt current limit tại P3.05 không vượt 150% định mức.
+Kỹ sư phê duyệt: E2E engineer
+Tài liệu được tạo tự động từ phản hồi đã được phê duyệt trên hệ thống SongNhat.
