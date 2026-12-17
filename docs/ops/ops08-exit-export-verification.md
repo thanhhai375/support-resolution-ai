@@ -188,3 +188,105 @@ Chỉ đánh dấu OPS 08 PASS về mặt kỹ thuật khi:
 Nếu dataset rỗng, phải ghi rõ số lượng bản ghi và đánh giá ảnh hưởng. Dataset rỗng không tự động làm kiểm chứng kỹ thuật thất bại, nhưng không được dùng kết quả PASS để khẳng định đã bàn giao đầy đủ dữ liệu nghiệp vụ thực tế.
 
 **Kết quả hiện tại:** PASS về mặt kỹ thuật; chưa xác nhận đầy đủ dữ liệu nghiệp vụ vì `cases`, `knowledge_references` và `mappings` đều có 0 bản ghi.
+
+## 7. CRM-125 verification snapshot — 2026-12-18
+
+This section records an isolated DEMO verification performed for CRM-125. It supplements the historical CRM-99 evidence and does not replace or rewrite the CRM-99 snapshot.
+
+**Environment classification:** DEMO / STAGING verification only. This result is not Production acceptance.
+
+### 7.1. Export execution and manifest
+
+| Item | CRM-125 result |
+|---|---|
+| Environment | Local Docker Compose with isolated DEMO database |
+| Database | `songnhat_ops08_verify` |
+| Existing application database | `songnhat_copilot` was not used as the export test database |
+| Endpoint | `GET /api/v1/admin/exit-export?format=zip` |
+| Authorization | ADMIN |
+| Exported by | `admin@example.com` |
+| Export timestamp | `2026-12-17T22:30:22.645762+00:00` |
+| Local time (UTC+07) | `2026-12-18 05:30:22` |
+| ZIP size | 16,310 bytes |
+| ZIP CRC / JSON parsing | PASS |
+| ZIP contents | `manifest.json` and all five required datasets |
+
+Dataset counts read from the exported ZIP:
+
+| Dataset | CRM-125 count |
+|---|---:|
+| `cases.json` | 19 |
+| `knowledge_references.json` | 38 |
+| `mappings.json` | 19 |
+| `versions.json` | 1 metadata object |
+| `audit_logs.json` | 78 |
+
+The `audit_logs.json` dataset combines 59 persisted audit records with 19 telemetry records serialized from `copilot_packages`. The 78 exported entries must not be interpreted as 78 rows in the source `audit_logs` table.
+
+### 7.2. Neutral verifier result
+
+The independent verifier `scripts/verify_exit_export.py` was run against the exported ZIP using Python Standard Library only. It does not import Backend application modules.
+
+| Check | CRM-125 result |
+|---|---|
+| Verifier result | `PASS` |
+| Process exit code | `0` |
+| Case IDs unique | PASS |
+| Knowledge IDs unique | PASS |
+| Package IDs unique | PASS |
+| Mapping ticket links valid | PASS |
+| Citation-to-passage links valid | PASS |
+| Citation ID lists match | PASS |
+| Knowledge versions covered | PASS |
+| Neutral SQLite created | PASS |
+| Neutral SQLite size | 159,744 bytes |
+
+Verifier limitations recorded in its report:
+
+- `product_id` and `category_id` reference tables not included in the five OPS-08 datasets.
+- `audit_logs.resource_id` is polymorphic and is not asserted as a foreign key.
+
+### 7.3. Independent SQLite checks
+
+The neutral SQLite database was reopened using Python Standard Library after the verifier completed.
+
+| Check | CRM-125 result |
+|---|---|
+| `PRAGMA integrity_check` | `ok` |
+| `PRAGMA foreign_key_check` | 0 violations |
+| Imported tables | 5 expected tables |
+| `audit_logs` | 78 rows |
+| `cases` | 19 rows |
+| `knowledge_references` | 38 rows |
+| `mappings` | 19 rows |
+| `versions` | 1 row |
+
+The five imported tables were `audit_logs`, `cases`, `knowledge_references`, `mappings`, and `versions`.
+
+The ZIP SHA-256 recorded by the verifier matches the independently recorded SHA-256.
+
+### 7.4. CRM-125 evidence artifacts and SHA-256
+
+Evidence is retained outside the Git repository under:
+
+`%USERPROFILE%\songnhat-production\evidence\CRM-125`
+
+| Artifact | File | SHA-256 |
+|---|---|---|
+| Export ZIP | `CRM125-DEMO-exit-export-20261218_053021.zip` | `0219DF67424D3B997401E6E0AA35B02E7D3EAA39BBD68DB895A0C1A58406FEBF` |
+| Neutral SQLite | `CRM125-DEMO-neutral-20261218_053343.sqlite3` | `E765B5E7E8333AB46B32D3F5F7C34EFD5898CC2DFACED507D6FD69F9574F5C2E` |
+| Verifier report | `CRM125-DEMO-verification-20261218_053343.json` | `EBFB7BE7A626076D6D6283C04CBE567DF031483ADF6167081EAA272DA0C7267D` |
+
+These evidence artifacts must not be committed to Git.
+
+### 7.5. Scope and acceptance limitations
+
+CRM-125 demonstrates that the OPS-08 export endpoint can produce the five required datasets from an isolated DEMO database, and that the exported package can be independently parsed, imported into neutral SQLite, and validated by the neutral verifier.
+
+Unlike the earlier CRM-99 snapshot, the CRM-125 DEMO dataset contains non-empty cases, knowledge references, and mappings. This demonstrates linkage validation against populated test data, but does not establish completeness of actual customer or Production business data.
+
+The export endpoint does not constitute a full-system backup. Other database and runtime information is not independently exported as a dataset by this endpoint, including users, revoked tokens, system controls, AI usage meters, deletion ledgers, revoked entities, products, categories, ticket notes, case events, ingestion/quarantine records, attachments, and Operaton runtime/process state.
+
+The isolated verification backend was stopped after testing and its final container state was confirmed as `exited`. The isolated DEMO database was retained. The existing application database `songnhat_copilot` was not used as the test database.
+
+**CRM-125 OPS-08 result:** PASS for the observed DEMO technical export, neutral verification, and independent SQLite integrity checks. Production acceptance, completeness of actual business-data handover, full-system recovery, and timed RTO/RPO remain NOT VERIFIED.

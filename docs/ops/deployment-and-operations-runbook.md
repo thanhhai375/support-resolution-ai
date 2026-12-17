@@ -332,3 +332,112 @@ Lưu ý: script mặc định dò container `songnhat-db` hoặc Compose contain
 - [ ] Người vận hành biết chạy OPS 04 backup/restore và tìm deletion ledger.
 - [ ] Alerting, owner/on-call và lịch restore drill được cấu hình, kiểm tra hoặc ghi rõ trạng thái chưa thực hiện.
 - [ ] Exit Export OPS 08 được kiểm chứng theo [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md).
+
+## 11. CRM-125 Production overlay validation — 2026-12-17
+
+CRM-125 added a separate `docker-compose.prod.yml` overlay and `.env.production.example`. The actual `.env.production` used for rendering is kept outside the repository at `%USERPROFILE%\songnhat-production\.env.production`. Never commit or disclose its secret values.
+
+### 11.1. Compose configuration validation
+
+The merged Compose configuration was rendered successfully using the external production environment file. This was a configuration-only validation. No Production deployment, container recreation, migration or database mutation was performed.
+
+| Item | Validated result |
+|---|---|
+| Compose project | `songnhat-copilot-production` |
+| PostgreSQL image | `postgres:17` |
+| DB-init image | `postgres:17` |
+| Operaton image | `operaton/operaton@sha256:5e6fcf15868877232b93a6313cc39c59f499f47c10b774d62c721e6acbe38b32` |
+| DB, db-init, Operaton, Backend ports | No published host ports |
+| Frontend port | `127.0.0.1:8080` to container port `80` |
+
+The rendered configuration preserved these named volume identities:
+
+- `songnhat-copilot-production_pgdata`
+- `songnhat-copilot-production_camunda_data`
+- `songnhat-copilot-production_backend_data`
+
+The PostgreSQL image is specified by the mutable `postgres:17` tag. Before a reproducible Production release, approve and record immutable image references for all service images.
+
+### 11.2. Production readiness findings
+
+The inspected `.env.production` contained all required variable names, but the secret-quality checks flagged the PostgreSQL password and seed-admin password as known development defaults and below the tested minimum length. The JWT secret passed only the basic length/default heuristic; this is not a complete secret-management assessment.
+
+Before Production deployment:
+
+1. Generate unique high-entropy PostgreSQL and bootstrap-admin credentials and store them in the approved secret manager.
+2. Rotate the PostgreSQL role password in PostgreSQL and update the application environment as one coordinated change. Changing only `.env.production` will break database authentication.
+3. Update the seed-admin credential using the supported account-management/bootstrap procedure. Changing an environment variable does not necessarily update an existing user's stored password.
+4. Configure `CORS_ORIGINS` with the approved HTTPS frontend origin.
+5. Deploy and verify an approved TLS reverse proxy or ingress, certificate management and external access controls.
+6. Approve immutable image references and record release image digests.
+7. Complete Production database, Backend, Operaton and Frontend smoke tests, backup/restore rehearsal, monitoring and alerting checks.
+
+The production overlay binds the Frontend to loopback. It does not, by itself, provide external HTTPS access.
+
+### 11.3. CRM-125 readiness status
+
+| Area | Status |
+|---|---|
+| Production Compose rendering | PASS |
+| Port exposure in rendered overlay | PASS |
+| Named volume identity preservation in rendered overlay | PASS |
+| PostgreSQL secret readiness | NOT VERIFIED — development default detected |
+| Seed-admin secret readiness | NOT VERIFIED — development default detected |
+| JWT secret management and rotation | NOT VERIFIED |
+| HTTPS CORS origin | NOT CONFIGURED in inspected environment |
+| TLS reverse proxy / external HTTPS | NOT VERIFIED |
+| Actual Production deployment | NOT PERFORMED |
+| Production smoke tests and acceptance | NOT VERIFIED |
+| Timed RTO/RPO exercise | NOT VERIFIED |
+
+Successful `docker compose config` rendering is not evidence that Production has been deployed or accepted. Do not use `docker compose down -v` during routine operations or this verification.
+
+## 12. CRM-125 OPS-08 Exit Export verification — 2026-12-18
+
+### 12.1. Verification scope
+
+OPS-08 Exit Export was verified against an isolated DEMO database named `songnhat_ops08_verify`.
+
+The verification did not use the existing `songnhat_copilot` application database. The isolated DEMO database was retained after the test. The temporary verification Backend container was stopped successfully after testing.
+
+This is DEMO evidence only. It does not establish Production acceptance, full-system recovery, or completion of a real customer-data handover.
+
+### 12.2. Export and neutral verification results
+
+The authenticated admin endpoint `GET /api/v1/admin/exit-export?format=zip` returned a ZIP export successfully.
+
+| Dataset | Exported entries |
+|---|---:|
+| cases | 19 |
+| knowledge_references | 38 |
+| mappings | 19 |
+| versions | 1 |
+| audit_logs | 78 |
+
+The 78 exported audit entries consist of 59 persisted audit records and 19 serialized Copilot package telemetry entries. They must not be interpreted as 78 rows in the database `audit_logs` table.
+
+The neutral verifier in `scripts/verify_exit_export.py` completed with PASS and exit code 0. Independent SQLite checks also passed:
+
+- `PRAGMA integrity_check`: `ok`.
+- `PRAGMA foreign_key_check`: no violations.
+- Imported dataset tables: `audit_logs`, `cases`, `knowledge_references`, `mappings`, `versions`.
+
+### 12.3. Evidence location
+
+Evidence is stored outside the Git repository:
+
+`%USERPROFILE%\songnhat-production\evidence\CRM-125`
+
+| Artifact | SHA-256 |
+|---|---|
+| `CRM125-DEMO-exit-export-20261218_053021.zip` | `0219DF67424D3B997401E6E0AA35B02E7D3EAA39BBD68DB895A0C1A58406FEBF` |
+| `CRM125-DEMO-neutral-20261218_053343.sqlite3` | `E765B5E7E8333AB46B32D3F5F7C34EFD5898CC2DFACED507D6FD69F9574F5C2E` |
+| `CRM125-DEMO-verification-20261218_053343.json` | `EBFB7BE7A626076D6D6283C04CBE567DF031483ADF6167081EAA272DA0C7267D` |
+
+### 12.4. Operational limitations and next steps
+
+The OPS-08 ZIP is a logical export of the five listed datasets. It is not a complete infrastructure backup or a full-system exit package.
+
+Before accepting a Production exit/handover, separately verify the required database backup, attachments and files, user and access data, revocation state, configuration and secrets handover, and Operaton runtime/process data according to the approved scope.
+
+Production verification, full restore rehearsal, and timed RTO/RPO measurements remain separate acceptance activities. Do not mark them PASS based on this DEMO test.

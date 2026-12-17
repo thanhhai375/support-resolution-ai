@@ -114,3 +114,137 @@ Chỉ thực hiện sau khi Data Owner/Legal/Security xác nhận đã nhận đ
 - Triển khai, healthcheck, log, secret rotation: [`deployment-and-operations-runbook.md`](./deployment-and-operations-runbook.md).
 - Backup/restore và DR drill OPS 04: [`disaster-recovery-drill.md`](./disaster-recovery-drill.md).
 - Export và neutral verification OPS 08: [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md).
+
+## 9. Historical CRM-125 evidence snapshot — 2026-12-17
+
+This section preserves the earlier local export and Production configuration findings recorded on 2026-12-17. It is historical evidence and is superseded by the separate 2026-12-18 isolated DEMO verification in Section 10 for the latest OPS-08 test results. It does not replace the CRM-99 report or constitute Production acceptance.
+
+### 9.1. OPS-08 export evidence
+
+The local Docker Compose export was downloaded and independently checked using the neutral verifier.
+
+| Dataset | Records |
+|---|---:|
+| `cases.json` | 0 |
+| `knowledge_references.json` | 0 |
+| `mappings.json` | 0 |
+| `versions.json` | 1 metadata object |
+| `audit_logs.json` | 8 |
+
+The ZIP contained `manifest.json` and all five required datasets. ZIP CRC, JSON parsing and manifest counts passed. The neutral verifier returned `PASS` with exit code `0`. Its SQLite output passed `PRAGMA integrity_check` (`ok`) and had zero `PRAGMA foreign_key_check` violations.
+
+Evidence artifacts are stored outside the Git repository under `%USERPROFILE%\songnhat-production\evidence\CRM-125`. Their hashes and detailed results are recorded in `ops08-exit-export-verification.md`.
+
+**Interpretation:** this is a technical verification of the observed local export. The three principal business datasets are empty, so it does not demonstrate successful transfer of populated business/customer records.
+
+### 9.2. Source inventory and export boundary
+
+The observed database snapshot contained 18 public tables. In addition to the five OPS-08 datasets, it included operational data such as `system_controls`, `ai_usage_meters`, `ai_package_usage_meters`, `revoked_tokens`, `deletion_ledgers`, `revoked_entities`, `run_ingestion_batches`, `import_quarantine` and `users`.
+
+The OPS-08 export endpoint does not independently export all of these tables or all runtime assets. Products, categories, ticket notes, attachments and Operaton process/runtime state also require explicit handover-scope decisions.
+
+The observed source counts and export counts must be retained as separate inventories. Do not infer that an empty export dataset proves that all related information is absent from every external store.
+
+### 9.3. Production overlay findings
+
+The merged `docker-compose.yml` and `docker-compose.prod.yml` configuration rendered successfully without deploying or recreating containers.
+
+| Item | Result |
+|---|---|
+| Compose project identity | `songnhat-copilot-production` |
+| PostgreSQL image | `postgres:17` |
+| Operaton image | Pinned to the locally verified digest |
+| DB, DB-init, Backend, Operaton host ports | Not published |
+| Frontend binding | `127.0.0.1:8080` |
+| Named volume identities | Preserved in rendered configuration |
+
+The inspected production environment file still contained a development-default PostgreSQL password and seed-admin password. HTTPS CORS was not configured, and an external TLS reverse proxy was not verified.
+
+Therefore, the Production overlay validation is a configuration-rendering result only. It is not evidence of a deployed, externally accessible or security-accepted Production environment.
+
+### 9.4. Exit acceptance status
+
+| Acceptance item | CRM-125 status |
+|---|---|
+| Local OPS-08 export and neutral verification | PASS — technical scope only |
+| Populated business-data handover | NOT VERIFIED |
+| Supplemental export of out-of-scope data | OPEN |
+| Production secret remediation | OPEN |
+| HTTPS ingress / TLS | OPEN |
+| Actual Production deployment | NOT PERFORMED |
+| Production smoke tests | NOT VERIFIED |
+| OPS-04 restore rehearsal and measured RTO/RPO | NOT VERIFIED |
+| Recipient transfer acknowledgement | OPEN |
+| Provider deletion evidence | OPEN |
+
+**CRM-125 conclusion:** local OPS-08 technical verification and Production Compose rendering passed. Full data handover, Production readiness, disaster-recovery objectives and final Exit Acceptance remain open. No exit or provider-deletion claim may be made from these results alone.
+
+## 10. CRM-125 isolated DEMO Exit Export verification — 2026-12-18
+
+This section records the subsequent OPS-08 verification using an isolated DEMO database. It is separate from the historical 2026-12-17 snapshot in Section 9.
+
+### 10.1. Test environment and isolation
+
+- Database: `songnhat_ops08_verify`.
+- Environment: isolated DEMO verification environment.
+- The existing `songnhat_copilot` application database was not used as the test database.
+- The isolated DEMO database was retained after verification.
+- The temporary verification Backend container was stopped successfully after testing.
+
+This verification does not establish Production acceptance, full-system recovery, or completion of a real customer-data handover.
+
+### 10.2. Export and verification results
+
+The authenticated admin endpoint `GET /api/v1/admin/exit-export?format=zip` returned the ZIP export successfully.
+
+| Dataset | Exported entries |
+|---|---:|
+| `cases.json` | 19 |
+| `knowledge_references.json` | 38 |
+| `mappings.json` | 19 |
+| `versions.json` | 1 metadata object |
+| `audit_logs.json` | 78 |
+
+The 78 exported audit entries consist of 59 persisted audit records and 19 serialized Copilot package telemetry entries. This is not equivalent to 78 rows in the database `audit_logs` table.
+
+The independent verifier `scripts/verify_exit_export.py` completed with `PASS` and exit code `0`.
+
+Additional checks:
+
+- Unique case, knowledge and package identifiers: passed.
+- Ticket and citation references: passed.
+- Knowledge version coverage: passed.
+- SQLite `PRAGMA integrity_check`: `ok`.
+- SQLite `PRAGMA foreign_key_check`: no violations.
+- Imported SQLite tables: `audit_logs`, `cases`, `knowledge_references`, `mappings`, `versions`.
+
+The verifier does not assert every reference to tables outside the five exported datasets. Product/category references and polymorphic audit resource references remain outside its asserted foreign-key scope.
+
+### 10.3. Evidence artifacts
+
+Evidence is stored outside the Git repository:
+
+`%USERPROFILE%\songnhat-production\evidence\CRM-125`
+
+| Artifact | SHA-256 |
+|---|---|
+| `CRM125-DEMO-exit-export-20261218_053021.zip` | `0219DF67424D3B997401E6E0AA35B02E7D3EAA39BBD68DB895A0C1A58406FEBF` |
+| `CRM125-DEMO-neutral-20261218_053343.sqlite3` | `E765B5E7E8333AB46B32D3F5F7C34EFD5898CC2DFACED507D6FD69F9574F5C2E` |
+| `CRM125-DEMO-verification-20261218_053343.json` | `EBFB7BE7A626076D6D6283C04CBE567DF031483ADF6167081EAA272DA0C7267D` |
+
+### 10.4. Exit acceptance interpretation
+
+The 2026-12-18 test demonstrates that the five OPS-08 datasets could be exported from the isolated DEMO database and independently imported and checked.
+
+It does not demonstrate:
+
+- Production export or Production acceptance.
+- Completeness of all customer or business data.
+- Transfer of users, revoked tokens, deletion ledgers, products, categories, ticket notes, attachments or external file storage.
+- Transfer or restoration of Operaton H2 runtime/process state.
+- Full-system disaster recovery or measured RTO/RPO.
+- Recipient acceptance, provider access revocation or provider deletion.
+
+The five-dataset ZIP must therefore be treated as a logical Exit Export artifact, not as a complete system backup or a complete exit/handover package.
+
+Final Exit Acceptance remains subject to the approvals, supplemental exports, OPS-04 restore rehearsal, secure transfer, recipient acknowledgement, access revocation and deletion evidence defined in Sections 1–8.
