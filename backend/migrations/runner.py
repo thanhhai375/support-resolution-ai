@@ -750,6 +750,17 @@ async def run_migrations(engine: Any) -> None:
                 ):
                     await conn.execute(text(ddl_010_copilot))
 
+                # CRM-117 / OPS 02 / DAT 07 / SUP 06: Migration 011 — disclosable customer context & commitment decision columns
+                logger.info("Thực thi migration 011: DAT 07 internal_notes/visibility & SUP 06 approved_commercial_decision...")
+                for ddl_011 in (
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS retrieval_latency_ms INT",
+                    "ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS generation_latency_ms INT",
+                    "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS internal_notes TEXT",
+                    "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS approved_commercial_decision JSONB",
+                    "ALTER TABLE ticket_notes ADD COLUMN IF NOT EXISTS visibility VARCHAR(30) NOT NULL DEFAULT 'internal'",
+                    "ALTER TABLE ticket_notes ADD COLUMN IF NOT EXISTS is_recipient_disclosable BOOLEAN NOT NULL DEFAULT FALSE",
+                ):
+                    await conn.execute(text(ddl_011))
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
             logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")
             logger.info("Hoàn tất migration 006: revoked_tokens & revoked_entities thành công!")
@@ -757,6 +768,7 @@ async def run_migrations(engine: Any) -> None:
             logger.info("Hoàn tất migration 008: hold_reason_code, manual_fallback & procedural_metadata thành công!")
             logger.info("Hoàn tất migration 009: ai_usage_meters & ai_package_usage_meters thành công!")
             logger.info("Hoàn tất migration 010: ai_usage_meters (CRM-116), system_controls & copilot_packages latency split thành công!")
+            logger.info("Hoàn tất migration 011: DAT 07 & SUP 06 context/commitment columns thành công!")
         else:
             # SQLite hoặc cơ sở dữ liệu thử nghiệm khác
             async with engine.begin() as conn:
@@ -779,6 +791,28 @@ async def run_migrations(engine: Any) -> None:
                         if col_name not in existing_cols:
                             await conn.execute(
                                 text(f"ALTER TABLE copilot_packages ADD COLUMN {col_name} {col_type}")
+                            )
+
+                    pragma_tickets = await conn.execute(text("PRAGMA table_info(tickets)"))
+                    existing_ticket_cols = {row[1] for row in pragma_tickets.fetchall()}
+                    for col_name, col_type in {
+                        "internal_notes": "TEXT",
+                        "approved_commercial_decision": "JSON",
+                    }.items():
+                        if existing_ticket_cols and col_name not in existing_ticket_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE tickets ADD COLUMN {col_name} {col_type}")
+                            )
+
+                    pragma_notes = await conn.execute(text("PRAGMA table_info(ticket_notes)"))
+                    existing_note_cols = {row[1] for row in pragma_notes.fetchall()}
+                    for col_name, col_type in {
+                        "visibility": "VARCHAR(30) NOT NULL DEFAULT 'internal'",
+                        "is_recipient_disclosable": "BOOLEAN NOT NULL DEFAULT 0",
+                    }.items():
+                        if existing_note_cols and col_name not in existing_note_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE ticket_notes ADD COLUMN {col_name} {col_type}")
                             )
 
                     pragma_usage = await conn.execute(text("PRAGMA table_info(ai_usage_meters)"))
