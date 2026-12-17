@@ -131,6 +131,8 @@ def _serialize_package_telemetry_audit(pkg: CopilotPackage) -> Dict[str, Any]:
         "model_version": pkg.model_version,
         "prompt_version": pkg.prompt_version,
         "token_usage": pkg.token_usage if isinstance(pkg.token_usage, dict) else {},
+        "retrieval_latency_ms": getattr(pkg, "retrieval_latency_ms", None),
+        "generation_latency_ms": getattr(pkg, "generation_latency_ms", None),
         "latency_ms": pkg.latency_ms,
         "grounding_score": pkg.grounding_score,
         "package_status": pkg.package_status,

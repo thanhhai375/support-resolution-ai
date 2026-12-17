@@ -2,7 +2,7 @@
 
 > **Dự án:** SongNhat Copilot  
 > **Phiên bản:** CRM-63 / CRM-80 (WP-06 & Infra)  
-> **Cập nhật:** 2026-12-05  
+> **Cập nhật:** 2026-12-15 (diễn tập CRM-124)  
 > **Phụ trách:** Tấn Triều (WP-06 & Infra)
 
 ---
@@ -476,6 +476,108 @@ curl -s "http://localhost:8000/api/v1/deletion-ledger?entity_type=KNOWLEDGE_PASS
 | `scripts/replay_deletion_ledger.sql` | Logic SQL idempotent phát lại `deletion_ledgers` sau restore |
 | `backend/tests/test_crm80_backup_restore_replay.py` | Unit tests cho 4 script (`.sh`, `.ps1`) và Deletion Ledger Replay |
 | `docs/ops/disaster-recovery-drill.md` | Tài liệu này |
+
+---
+
+## 6. Bằng chứng diễn tập CRM-124 (OPS 04) — 2026-12-15 (UTC)
+
+> Nhánh `CRM-124-DB-DR-Nạp-Dữ-liệu-Nghiệp-vụ-Mẫu-Đầy-đủ-Diễn-tập-Backup-Restore-Ledger-Replay-OPS-04`. Diễn tập trên dữ liệu nghiệp vụ mẫu đầy đủ (`docs/database/seed_songnhat_demo.sql`), phục hồi sang CSDL kiểm chứng `songnhat_verify` (cùng container `songnhat-copilot-production-db-1`).
+
+### 6.1 Mốc thời gian (UTC)
+
+| Mốc | Thời điểm | Ghi chú |
+|-----|-----------|---------|
+| Reset sạch + seed lần 1 & 2 | 2026-12-15 17:22Z | `docker compose down -v && up -d`, schema từ `schema.sql` |
+| Backup toàn phần | 2026-12-15T17:23:16Z → 17:23:17Z | 1 giây (wall-clock 2 giây) |
+| Sự kiện sau backup (thu hồi nguồn + xóa ticket) | 2026-12-15T17:23:45Z | sau mốc backup 29 giây |
+| Bắt đầu restore + replay | 2026-12-15T17:24:05Z | `restore_db.ps1 -Latest -Yes -PostgresDb songnhat_verify` |
+| Kết thúc restore + replay | 2026-12-15T17:24:08Z | wall-clock 3,1 giây |
+
+| Chỉ số | Mục tiêu | Thực tế | Kết quả |
+|--------|----------|---------|---------|
+| **RTO** | < 4 giờ (14400s) | 3,1 giây (restore + replay + health check) | ✅ PASS |
+| **RPO** | ≤ 24 giờ | Sự kiện mới nhất mất nếu chỉ dùng dump: 29 giây sau backup; được khôi phục lại bằng ledger snapshot ngoài DB | ✅ PASS |
+
+### 6.2 Câu lệnh đã chạy
+
+```bash
+# 1. Reset sạch & nạp seed 2 lần (idempotent)
+docker compose down -v && docker compose up -d
+docker cp docs/database/seed_songnhat_demo.sql songnhat-copilot-production-db-1:/tmp/seed.sql
+docker exec -e PGCLIENTENCODING=UTF8 songnhat-copilot-production-db-1 psql -v ON_ERROR_STOP=1 -q -U songnhat -d songnhat_copilot -f /tmp/seed.sql   # chạy 2 lần
+```
+
+```powershell
+# 2. Backup toàn phần
+.\scripts\backup_db.ps1
+#   -> backups/songnhat_copilot_20261215_172316.dump (92.511 bytes)
+#   -> backups/songnhat_copilot_20261215_172316.dump.sha256
+#   -> backups/songnhat_copilot_20261215_172316.ledger.csv
+
+# 3. Sự kiện sau backup (SQL: thu hồi nguồn + yêu cầu xóa) rồi xuất lại snapshot ledger ngoài DB
+docker exec songnhat-copilot-production-db-1 psql -v ON_ERROR_STOP=1 -U songnhat -d songnhat_copilot -f /tmp/pb.sql
+docker exec songnhat-copilot-production-db-1 psql -U songnhat -d songnhat_copilot -c "\copy (SELECT id, entity_type, entity_id, action, reason, requested_by, requested_at, sla_deadline_at, invalidated_at, status, audit_metadata FROM deletion_ledgers ORDER BY requested_at ASC) TO '/tmp/ledger_new.csv' WITH (FORMAT csv, HEADER true)"
+docker cp songnhat-copilot-production-db-1:/tmp/ledger_new.csv backups/songnhat_copilot_20261215_172316.ledger.csv
+
+# 4. Phục hồi sang CSDL kiểm chứng + replay (restore_db.ps1 tự chạy scripts/replay_deletion_ledger.sql)
+docker exec songnhat-copilot-production-db-1 psql -U songnhat -d postgres -c "CREATE DATABASE songnhat_verify"
+.\scripts\restore_db.ps1 -Latest -Yes -PostgresDb songnhat_verify
+```
+
+### 6.3 Sự kiện phát sinh SAU backup
+
+| Sự kiện | Chi tiết | Thực thi |
+|---------|----------|----------|
+| (a) Thu hồi nguồn tri thức | `knowledge_passages.id = 392f84b7-f7c6-5541-a9a6-62a63877b59b` (SD700-UM-V3, mục 8.3, trang 118) | ghi `revoked_entities` (`source`), `is_approved = FALSE`, `approved_at = NULL`, `metadata.status = withdrawn`, vô hiệu hóa gói duyệt đang trích dẫn (REV 07) |
+| (b) Yêu cầu xóa hợp lệ | `deletion_ledgers`: `entity_type = TICKET`, `entity_id = TK-20261215-E10`, `action = DELETE_REQUEST` | xóa `case_events` và `tickets` (cascade `copilot_packages`) |
+| (a') Ledger thu hồi nguồn | `deletion_ledgers`: `KNOWLEDGE_PASSAGE` / `392f84b7-…` / `WITHDRAW` | cả 2 dòng ledger được xuất ra `.ledger.csv` (snapshot ngoài DB), đúng tên song hành `<dump>.ledger.csv` mà `restore_db.ps1` tự phát hiện |
+
+Bản dump chỉ chứa trạng thái trước các sự kiện này (ticket `TK-20261215-E10` còn tồn tại, passage `392f84b7-…` còn `is_approved = TRUE`).
+
+### 6.4 Đối chiếu `row-count` từng bảng
+
+| Bảng | Sau seed 1 | Sau seed 2 (trước backup) | CSDL gốc sau sự kiện | CSDL kiểm chứng sau restore + replay | Khớp |
+|------|-----------:|-------------------------:|---------------------:|-------------------------------------:|:----:|
+| `ai_package_usage_meters` | 0 | 0 | 0 | 0 | ✅ |
+| `ai_usage_meters` | 1 | 1 | 1 | 1 | ✅ |
+| `audit_logs` | 58 | 58 | 58 | 58 | ✅ |
+| `case_events` | 38 | 38 | 36 | 36 | ✅ |
+| `categories` | 3 | 3 | 3 | 3 | ✅ |
+| `copilot_packages` | 19 | 19 | 18 | 18 | ✅ |
+| `customer_product_links` | 22 | 22 | 22 | 22 | ✅ |
+| `deletion_ledgers` | 0 | 0 | 2 | 2 | ✅ |
+| `import_quarantine` | 0 | 0 | 0 | 0 | ✅ |
+| `knowledge_passages` | 38 | 38 | 38 | 38 | ✅ |
+| `products` | 2 | 2 | 2 | 2 | ✅ |
+| `revoked_entities` | 0 | 0 | 1 | 1 | ✅ |
+| `revoked_tokens` | 0 | 0 | 0 | 0 | ✅ |
+| `run_ingestion_batches` | 4 | 4 | 4 | 4 | ✅ |
+| `system_controls` | 1 | 1 | 1 | 1 | ✅ |
+| `ticket_notes` | 0 | 0 | 0 | 0 | ✅ |
+| `tickets` | 19 | 19 | 18 | 18 | ✅ |
+| `users` | 0 | 0 | 0 | 0 | ✅ |
+
+Ghi chú: `knowledge_passages` = 34 đã duyệt + 4 `superseded`/`withdrawn` (sau thu hồi: 33 đã duyệt + 5 `withdrawn`/`superseded`); `tickets` giảm 19 → 18 và `copilot_packages` 19 → 18 (cascade), `case_events` 38 → 36 do yêu cầu xóa.
+
+### 6.5 Bằng chứng SQL: replay `deletion_ledgers` / `revoked_entities` thành công
+
+Log `restore_db.ps1`: `Deletion Ledger Replay: SYNCED=2 | REPLAYED=2 | AFFECTED_TARGETS=4 (knowledge=1, tickets=1, customer_links=0, case_events=2)`.
+
+Truy vấn trực tiếp trên `songnhat_verify` (trước khi mở truy cập):
+
+```sql
+SELECT id, is_approved, metadata->>'status' FROM knowledge_passages WHERE id = '392f84b7-f7c6-5541-a9a6-62a63877b59b';
+-- 392f84b7-... | false | withdrawn            (KHÔNG bị hồi sinh từ dump cũ)
+SELECT target_type, target_id FROM revoked_entities;
+-- source | 392f84b7-f7c6-5541-a9a6-62a63877b59b
+SELECT entity_type, entity_id, action, status FROM deletion_ledgers ORDER BY id;
+-- KNOWLEDGE_PASSAGE | 392f84b7-... | WITHDRAW       | COMPLETED
+-- TICKET            | TK-20261215-E10 | DELETE_REQUEST | COMPLETED
+SELECT count(*) FROM tickets WHERE ticket_number = 'TK-20261215-E10';   -- 0
+SELECT count(*) FROM case_events WHERE case_key = 'TK-20261215-E10';    -- 0
+```
+
+Điều chỉnh script: `scripts/replay_deletion_ledger.sql` bổ sung bước ghi lại các dòng ledger `WITHDRAW`/`DELETE_REQUEST`/`TOMBSTONE` của `DOCUMENT`/`KNOWLEDGE_PASSAGE` vào `revoked_entities` (`ON CONFLICT (target_type, target_id) DO NOTHING`), vì `.dump` cũ không chứa bản ghi thu hồi này. Các assertion của `test_crm80_backup_restore_replay.py` được giữ nguyên.
 
 ---
 

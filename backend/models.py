@@ -130,6 +130,8 @@ class Ticket(Base):
     created_by = Column(String(150), nullable=True)
     assigned_to = Column(String(150), nullable=True)
     intended_recipient = Column(String(255), nullable=True)
+    internal_notes = Column(Text, nullable=True)
+    approved_commercial_decision = Column(JSON, default=None, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
@@ -138,9 +140,18 @@ class Ticket(Base):
         """Alias tương thích ngược cho code/test cũ dùng trường title."""
         return self.subject
 
+    @property
+    def authoritative_decision(self) -> Any:
+        """Alias SUP 06 cho trường quyết định thương mại/bảo hành đã phê duyệt."""
+        return self.approved_commercial_decision
+
     def __init__(self, **kwargs: Any) -> None:
         if "title" in kwargs and "subject" not in kwargs:
             kwargs["subject"] = kwargs.pop("title")
+        if "authoritative_decision" in kwargs and "approved_commercial_decision" not in kwargs:
+            kwargs["approved_commercial_decision"] = kwargs.pop("authoritative_decision")
+        if "internal_notes" in kwargs and isinstance(kwargs["internal_notes"], (list, tuple)):
+            kwargs["internal_notes"] = "\n".join(str(item) for item in kwargs["internal_notes"] if item)
         if "status" in kwargs and isinstance(kwargs["status"], str):
             kwargs["status"] = kwargs["status"].upper()
         if "priority" in kwargs and isinstance(kwargs["priority"], str):
@@ -154,11 +165,14 @@ class Ticket(Base):
 
 class TicketNote(Base):
     __tablename__ = "ticket_notes"
+    __table_args__ = {"extend_existing": True}
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     ticket_id = Column(UUID(as_uuid=True), ForeignKey("tickets.id", ondelete="CASCADE"), nullable=False, index=True)
     author = Column(String(255), nullable=False)
     content = Column(Text, nullable=False)
+    visibility = Column(String(30), nullable=False, default="internal", server_default="internal")
+    is_recipient_disclosable = Column(Boolean, nullable=False, default=False, server_default="false")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
@@ -241,7 +255,7 @@ class CopilotPackage(Base):
     prompt_version = Column(String(100), nullable=True)
     token_usage = Column(JSON, default=dict, nullable=True)
     latency_ms = Column(Float, nullable=True)
-    # CRM-116 / OPS 02: Tách độ trễ truy xuất vs sinh nội dung & chi phí ước tính
+    # CRM-116 / CRM-117 / OPS 02: Tách độ trễ truy xuất vs sinh nội dung & chi phí ước tính
     retrieval_latency_ms = Column(Integer, nullable=True)
     generation_latency_ms = Column(Integer, nullable=True)
     estimated_cost_vnd = Column(Numeric(12, 2), nullable=True)
