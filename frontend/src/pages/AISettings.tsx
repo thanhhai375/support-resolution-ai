@@ -5,6 +5,10 @@ import { useAuth } from '../auth/AuthProvider'
 import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import WorkspaceState from '../components/WorkspaceState'
 import { isCopilotDemo } from '../services/copilotService'
+import {
+  downloadExitExportZip, getAiKillSwitch, getCopilotBudget, updateAiKillSwitch,
+  type AiKillSwitchState, type CopilotBudget,
+} from '../services/adminService'
 
 interface AIConfig {
   safetyChecker: boolean
@@ -77,6 +81,7 @@ function formatTokenLimit(limit: number | undefined) {
 }
 
 function ServerAISettings({ token }: { token: string | null }) {
+  const { role } = useAuth()
   const [policy, setPolicy] = useState<ServerPolicy | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -107,7 +112,7 @@ function ServerAISettings({ token }: { token: string | null }) {
   return (
     <div className="enterprise-page enterprise-settings workspace-page">
       <WorkspacePageHeader title="Cài đặt AI" description="Xem cấu hình Copilot trên máy chủ." icon={Sparkles}
-        action={<span className="enterprise-tag"><LockKeyhole size={16} aria-hidden="true" /> Chỉ đọc</span>} />
+        action={role !== 'ADMIN' && <span className="enterprise-tag"><LockKeyhole size={16} aria-hidden="true" /> Chỉ đọc</span>} />
 
       {loading && <span className="sr-only" role="status">Đang tải cấu hình Copilot…</span>}
       {loadError && (
@@ -161,7 +166,208 @@ function ServerAISettings({ token }: { token: string | null }) {
             </div>
         </section>
       </div>
+      {token && (role === 'ADMIN' || role === 'MANAGER') && (
+        <div className="enterprise-settings-grid">
+          <BudgetPanel token={token} />
+          <KillSwitchPanel token={token} isAdmin={role === 'ADMIN'} />
+          {role === 'ADMIN' && <ExitExportPanel token={token} />}
+        </div>
+      )}
     </div>
+  )
+}
+
+function errorMessage(cause: unknown) {
+  return cause instanceof Error ? cause.message : 'Không thể hoàn tất yêu cầu.'
+}
+
+function BudgetPanel({ token }: { token: string }) {
+  const [budget, setBudget] = useState<CopilotBudget | null>(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    let active = true
+    getCopilotBudget(token).then(value => {
+      if (active) setBudget(value)
+    }).catch(cause => { if (active) setError(errorMessage(cause)) })
+    return () => { active = false }
+  }, [token, attempt])
+  const vndPerPackage = 500
+  return (
+    <section className="panel enterprise-settings-card" aria-labelledby="budget-title">
+      <div className="enterprise-settings-heading">
+        <span className="enterprise-icon"><Gauge size={22} aria-hidden="true" /></span>
+        <h2 id="budget-title">Hạn mức Copilot theo tháng</h2>
+      </div>
+      {budget ? <>
+        <p className="subtitle">Tháng {budget.year_month}</p>
+        <dl className="ai-policy-values">
+          <div><dt>Gói đã dùng / hạn mức</dt><dd>{formatTokenLimit(budget.package_count)} / {formatTokenLimit(budget.max_monthly_packages)}</dd></div>
+          <div><dt>Lượt gọi AI / hạn mức</dt><dd>{formatTokenLimit(budget.total_calls)} / {formatTokenLimit(budget.max_monthly_calls)}</dd></div>
+          <div><dt>Chi phí dự toán / trần tháng (500 VND/gói)</dt><dd>{formatTokenLimit(budget.package_count * vndPerPackage)} / {formatTokenLimit(budget.max_monthly_packages * vndPerPackage)} VND</dd></div>
+        </dl>
+      </> : error ? <WorkspaceState status="error" title="Không tải được hạn mức" description={error} compact>
+        <button className="secondary-button" onClick={() => { setError(''); setAttempt(n => n + 1) }}>Thử lại</button>
+      </WorkspaceState> : <p role="status">Đang tải hạn mức…</p>}
+    </section>
+  )
+}
+
+function KillSwitchPanel({ token, isAdmin }: { token: string; isAdmin: boolean }) {
+  const [state, setState] = useState<AiKillSwitchState | null>(null)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const [target, setTarget] = useState<boolean | null>(null)
+  const [reason, setReason] = useState('')
+
+  useEffect(() => {
+    let active = true
+    getAiKillSwitch(token).then(value => {
+      if (active) setState(value)
+    }).catch(cause => { if (active) setError(errorMessage(cause)) })
+    return () => { active = false }
+  }, [token, attempt])
+
+  async function confirmChange() {
+    if (!isAdmin || !state || saving || target === null || (!target && !reason.trim())) return
+    setSaving(true)
+    try {
+      const saved = await updateAiKillSwitch(token, { enabled: target, reason: reason.trim() })
+      setState(saved)
+      if (saved.enabled === target) setMessage(saved.enabled ? 'Đã bật chức năng sinh AI.' : 'Đã tắt chức năng sinh AI.')
+      else setError('Máy chủ chưa áp dụng thay đổi. Vui lòng kiểm tra trạng thái hiện tại.')
+    } catch (cause) {
+      setState(null)
+      setError(errorMessage(cause))
+    } finally {
+      setTarget(null)
+      setSaving(false)
+    }
+  }
+
+  return (
+    <section className="panel enterprise-settings-card" aria-labelledby="kill-switch-title">
+      <div className="enterprise-settings-heading">
+        <span className="enterprise-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
+        <h2 id="kill-switch-title">Kiểm soát khẩn cấp AI</h2>
+      </div>
+      {state && <div className="enterprise-setting">
+        <label className="enterprise-switch">
+          <span><strong>Chức năng sinh AI</strong><small>{state.enabled ? 'Đang bật' : 'Đang tắt'}</small></span>
+          <input type="checkbox" role="switch" aria-label="Chức năng sinh AI" checked={state.enabled}
+            disabled={!isAdmin || target !== null || saving} onChange={event => {
+              setTarget(event.target.checked)
+              setReason('')
+              setError('')
+              setMessage('')
+            }} />
+          <span className="enterprise-switch-track" aria-hidden="true" />
+        </label>
+        {state.reason && <p className="subtitle">Lý do: {state.reason}</p>}
+        {!isAdmin && <p className="subtitle">Chỉ quản trị viên được thay đổi trạng thái.</p>}
+      </div>}
+      {!state && !error && <p role="status">Đang tải trạng thái AI…</p>}
+      {error && <WorkspaceState status="error" title={state ? 'Chưa áp dụng thay đổi' : 'Không xác định được trạng thái AI'} description={error} compact>
+        {!state && <button className="secondary-button" onClick={() => { setError(''); setAttempt(n => n + 1) }}>Thử lại</button>}
+      </WorkspaceState>}
+      {isAdmin && target !== null && <form className="enterprise-setting" onSubmit={event => { event.preventDefault(); void confirmChange() }}>
+        <h3>{target ? 'Xác nhận bật chức năng sinh AI?' : 'Xác nhận tắt chức năng sinh AI?'}</h3>
+        {!target && <label className="field-label">Lý do tắt AI
+          <textarea autoFocus required value={reason} disabled={saving} onChange={event => setReason(event.target.value)} />
+        </label>}
+        <div className="form-actions">
+          <button type="button" className="secondary-button" disabled={saving} onClick={() => setTarget(null)}>Hủy</button>
+          <button className="primary-button" disabled={saving || (!target && !reason.trim())}>Xác nhận {target ? 'bật' : 'tắt'}</button>
+        </div>
+      </form>}
+      {saving && <p role="status">Đang cập nhật trạng thái AI…</p>}
+      {message && <p className="enterprise-notice is-success" role="status">{message}</p>}
+    </section>
+  )
+}
+
+interface ExitExportData {
+  exported_at: string
+  standard: string
+  cases: unknown[]
+  knowledge_references: unknown[]
+  mappings: unknown[]
+  versions: Record<string, unknown>
+  audit_logs: unknown[]
+}
+
+async function readFullExport(token: string): Promise<ExitExportData> {
+  const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+  const response = await fetch(`${base}/api/v1/admin/exit-export?format=json`, {
+    headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
+  }).catch(() => { throw new Error('Không thể kết nối với máy chủ để tải gói JSON.') })
+  if (response.status === 401) throw new Error('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.')
+  if (response.status === 403) throw new Error('Bạn không có quyền thực hiện thao tác này.')
+  if (!response.ok) throw new Error(`Không thể tải gói JSON (HTTP ${response.status}).`)
+  const data = await response.json().catch(() => null)
+  if (!data || typeof data.exported_at !== 'string' || typeof data.standard !== 'string' ||
+      !Array.isArray(data.cases) || !Array.isArray(data.knowledge_references) || !Array.isArray(data.mappings) ||
+      !Array.isArray(data.audit_logs) || !data.versions || typeof data.versions !== 'object' || Array.isArray(data.versions)) {
+    throw new Error('Gói JSON bàn giao không đúng cấu trúc 5 bộ dữ liệu.')
+  }
+  return data
+}
+
+function ExitExportPanel({ token }: { token: string }) {
+  const [busy, setBusy] = useState<'zip' | 'json' | null>(null)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [data, setData] = useState<ExitExportData | null>(null)
+  const [showFull, setShowFull] = useState(false)
+
+  async function run(format: 'zip' | 'json') {
+    if (busy) return
+    setBusy(format)
+    setError('')
+    setMessage('')
+    try {
+      if (format === 'zip') {
+        await downloadExitExportZip(token)
+        setMessage('Đã bắt đầu tải songnhat-exit-export.zip.')
+      } else {
+        setData(null)
+        setShowFull(false)
+        setData(await readFullExport(token))
+        setMessage('Đã tải đủ 5 bộ dữ liệu JSON.')
+      }
+    } catch (cause) {
+      setError(errorMessage(cause))
+    } finally {
+      setBusy(null)
+    }
+  }
+  return (
+    <section className="panel enterprise-settings-card" aria-labelledby="exit-export-title">
+      <div className="enterprise-settings-heading">
+        <span className="enterprise-icon"><ArrowDownToLine size={22} aria-hidden="true" /></span>
+        <h2 id="exit-export-title">Bàn giao dữ liệu (Exit Export)</h2>
+      </div>
+      <div className="form-actions">
+        <button className="primary-button" disabled={!!busy} onClick={() => void run('zip')}>Tải gói Exit Export (ZIP)</button>
+        <button className="secondary-button" disabled={!!busy} onClick={() => void run('json')}>Xem JSON</button>
+      </div>
+      {busy && <p role="status">{busy === 'zip' ? 'Đang tải gói ZIP…' : 'Đang tải dữ liệu JSON…'}</p>}
+      {message && <p className="enterprise-notice is-success" role="status">{message}</p>}
+      {error && <p className="enterprise-notice is-error" role="alert">{error}</p>}
+      {data && <>
+        <dl className="ai-policy-values">
+          <div><dt>Hồ sơ hỗ trợ</dt><dd>{formatTokenLimit(data.cases.length)}</dd></div>
+          <div><dt>Tham chiếu tri thức</dt><dd>{formatTokenLimit(data.knowledge_references.length)}</dd></div>
+          <div><dt>Ánh xạ</dt><dd>{formatTokenLimit(data.mappings.length)}</dd></div>
+          <div><dt>Phiên bản lược đồ</dt><dd>{String(data.versions.export_schema_version ?? '—')}</dd></div>
+          <div><dt>Nhật ký kiểm toán</dt><dd>{formatTokenLimit(data.audit_logs.length)}</dd></div>
+        </dl>
+        {showFull ? <pre aria-label="Nội dung JSON đầy đủ" style={{ overflow: 'auto', maxHeight: '24rem' }}>{JSON.stringify(data, null, 2)}</pre> :
+          <button className="secondary-button" disabled={!!busy} onClick={() => setShowFull(true)}>Xem nội dung JSON đầy đủ</button>}
+      </>}
+    </section>
   )
 }
 
