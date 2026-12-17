@@ -1,7 +1,43 @@
 """Script test độc lập cho Task CRM-24: Copilot Engine (Incident Analysis & Evidence Extraction)."""
 
 import asyncio
+import os
 import sys
+from pathlib import Path
+
+
+def _has_external_database_config() -> bool:
+    """Không ghi đè database do môi trường hoặc backend/.env cấu hình."""
+    database_keys = {
+        "DATABASE_URL",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+        "POSTGRES_HOST",
+        "POSTGRES_PORT",
+        "POSTGRES_DB",
+    }
+
+    if any(os.environ.get(key, "").strip() for key in database_keys):
+        return True
+
+    env_file = Path(__file__).resolve().parent / ".env"
+    if env_file.is_file():
+        for raw_line in env_file.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+
+            key, value = line.split("=", 1)
+            if key.strip() in database_keys and value.strip().strip('"').strip("'"):
+                return True
+
+    return False
+
+
+# Chỉ dùng SQLite khi benchmark chạy độc lập, không có DB được cấu hình.
+if not _has_external_database_config():
+    os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
+
 
 from app.services.copilot_engine import CopilotEngineService
 
