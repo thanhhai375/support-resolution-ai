@@ -414,15 +414,14 @@ def _env_float(name: str, default: float) -> float:
 
 
 async def _resolve_ai_generation_enabled(session: Optional[AsyncSession] = None) -> bool:
-    """Read live AI generation kill-switch state (CRM-119 / SEC 08).
+    """Read live AI generation kill-switch state (CRM-116 / CRM-119 / SEC 08).
 
     Resolution order (works seamlessly before and after CRM-119 is merged):
       1. `await app.services.copilot_engine.is_ai_generation_enabled(session)` (canonical CRM-119 API).
-      2. Direct PostgreSQL/SQLite lookup in `system_controls` (`key = 'ai_generation_enabled'`, `value` BOOLEAN).
+      2. Real `system_controls` table (`control_key = 'ai_generation_enabled'`, `is_enabled` BOOLEAN from CRM-116).
       3. Fallback to `AI_GENERATION_ENABLED` env var (defaults to True).
     """
     import inspect
-    from sqlalchemy import text
 
     if session is not None:
         try:
@@ -440,22 +439,17 @@ async def _resolve_ai_generation_enabled(session: Optional[AsyncSession] = None)
 
         try:
             if await _table_exists(session, "system_controls"):
+                from models import SystemControl
+
                 row = (
                     await session.execute(
-                        text(
-                            "SELECT value FROM system_controls "
-                            "WHERE key = :ckey LIMIT 1"
-                        ),
-                        {"ckey": "ai_generation_enabled"},
+                        select(SystemControl.is_enabled)
+                        .where(SystemControl.control_key == "ai_generation_enabled")
+                        .limit(1)
                     )
                 ).first()
                 if row is not None and row[0] is not None:
-                    raw_val = row[0]
-                    if isinstance(raw_val, bool):
-                        return raw_val
-                    if isinstance(raw_val, (int, float)):
-                        return bool(raw_val)
-                    return str(raw_val).strip().lower() not in {"0", "false", "f", "no", "off", "disabled"}
+                    return bool(row[0])
         except Exception:
             pass
 
@@ -571,28 +565,39 @@ async def _fetch_latest_batch_metrics(session: AsyncSession) -> dict[str, Any]:
 async def _fetch_monthly_usage_meter(
     session: AsyncSession, month_key: str
 ) -> Optional[dict[str, Any]]:
-    """Read optional `ai_usage_meters` table (CRM-116) when migrated; returns None if not yet present."""
-    from sqlalchemy import text
-
+    """Read `ai_usage_meters` table (CRM-106 / CRM-116) safely across PostgreSQL & SQLite."""
     if not await _table_exists(session, "ai_usage_meters"):
         return None
+    from sqlalchemy import or_
+    from models import AIUsageMeter
+
     row = (
         await session.execute(
-            text(
-                "SELECT packages_count, calls_count, total_cost_vnd "
-                "FROM ai_usage_meters "
-                "WHERE month_key = :mkey "
-                "LIMIT 1"
-            ),
-            {"mkey": month_key},
+            select(AIUsageMeter)
+            .where(
+                or_(
+                    AIUsageMeter.month_key == month_key,
+                    AIUsageMeter.year_month == month_key,
+                )
+            )
+            .limit(1)
         )
-    ).mappings().first()
+    ).scalars().first()
     if row is None:
         return None
     return {
-        "packages_count": int(row.get("packages_count") or 0),
-        "calls_count": int(row.get("calls_count") or 0),
-        "total_cost_vnd": float(row.get("total_cost_vnd") or 0.0),
+        "packages_count": max(int(row.packages_count or 0), int(row.package_count or 0)),
+        "calls_count": max(
+            int(row.calls_count or 0),
+            int(row.call_count or 0),
+            int(row.total_calls or 0),
+        ),
+        "total_cost_vnd": float(row.total_cost_vnd or 0.0),
+        "monthly_package_cap": int(row.monthly_package_cap) if row.monthly_package_cap else None,
+        "monthly_call_cap": int(row.monthly_call_cap) if row.monthly_call_cap else None,
+        "monthly_cost_cap_vnd": (
+            float(row.monthly_cost_cap_vnd) if row.monthly_cost_cap_vnd is not None else None
+        ),
     }
 
 
@@ -843,12 +848,22 @@ async def get_dashboard_summary(
                 db_month_calls += int(calls)
             elif tu:
                 db_month_calls += 1
-            cost = tu.get("cost_vnd") or tu.get("estimated_cost_vnd")
-            if isinstance(cost, (int, float)) and cost >= 0:
-                db_month_cost_vnd += float(cost)
+            cost = getattr(p, "estimated_cost_vnd", None)
+            if cost is None:
+                cost = tu.get("cost_vnd") or tu.get("estimated_cost_vnd")
+            if cost is not None:
+                try:
+                    cost_val = float(cost)
+                    if cost_val >= 0:
+                        db_month_cost_vnd += cost_val
+                except (TypeError, ValueError):
+                    pass
 
         meter_row = await _fetch_monthly_usage_meter(session, month_key)
-        telemetry_calls = copilot_repository.get_monthly_call_count()
+        try:
+            telemetry_calls = int(copilot_repository.get_monthly_call_count(session) or 0)
+        except Exception:
+            telemetry_calls = 0
 
         if meter_row is not None:
             monthly_packages_used = max(meter_row["packages_count"], db_month_packages)
@@ -859,15 +874,31 @@ async def get_dashboard_summary(
             monthly_calls_used = max(db_month_calls, telemetry_calls)
             monthly_cost_vnd = round(db_month_cost_vnd, 2)
 
+        pkg_cap = (
+            meter_row["monthly_package_cap"]
+            if (meter_row and meter_row.get("monthly_package_cap"))
+            else _env_int("COPILOT_MAX_MONTHLY_PACKAGES", DEFAULT_MONTHLY_PACKAGE_CAP)
+        )
+        call_cap = (
+            meter_row["monthly_call_cap"]
+            if (meter_row and meter_row.get("monthly_call_cap"))
+            else _env_int("COPILOT_MAX_MONTHLY_CALLS", DEFAULT_MONTHLY_CALL_CAP)
+        )
+        cost_cap = (
+            meter_row["monthly_cost_cap_vnd"]
+            if (meter_row and meter_row.get("monthly_cost_cap_vnd") is not None)
+            else _env_float("COPILOT_MAX_MONTHLY_COST_VND", DEFAULT_MONTHLY_COST_CAP_VND)
+        )
+
         ai_enabled = await _resolve_ai_generation_enabled(session)
         operations_health.update(
             {
                 "monthly_packages_used": monthly_packages_used,
-                "monthly_package_cap": _env_int("COPILOT_MAX_MONTHLY_PACKAGES", DEFAULT_MONTHLY_PACKAGE_CAP),
+                "monthly_package_cap": pkg_cap,
                 "monthly_calls_used": monthly_calls_used,
-                "monthly_call_cap": _env_int("COPILOT_MAX_MONTHLY_CALLS", DEFAULT_MONTHLY_CALL_CAP),
+                "monthly_call_cap": call_cap,
                 "monthly_cost_vnd": monthly_cost_vnd,
-                "monthly_cost_cap_vnd": _env_float("COPILOT_MAX_MONTHLY_COST_VND", DEFAULT_MONTHLY_COST_CAP_VND),
+                "monthly_cost_cap_vnd": cost_cap,
                 "ai_generation_enabled": ai_enabled,
             }
         )

@@ -31,11 +31,13 @@ from app.repositories import (
     user_repository,
 )
 from models import (
+    AIUsageMeter,
     Category,
     CopilotPackage,
     KnowledgePassage,
     Product,
     RevokedEntity,
+    SystemControl,
     Ticket,
 )
 
@@ -56,8 +58,8 @@ def test_crm115_batch_freshness_and_p95_helpers():
 
 @pytest.fixture
 def dashboard_env(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
     revocation_repository.reset_all()
-    copilot_repository.reset_telemetry_counters()
 
     test_engine = create_async_engine(
         "sqlite+aiosqlite:///:memory:",
@@ -111,7 +113,6 @@ def dashboard_env(monkeypatch: pytest.MonkeyPatch):
         for email in created_emails:
             user_repository._USERS.pop(email, None)
         revocation_repository.reset_all()
-        copilot_repository.reset_telemetry_counters()
         asyncio.run(test_engine.dispose())
 
 
@@ -179,7 +180,7 @@ def test_crm115_real_db_aggregation_priority_queue_9_states_and_rbac_redaction(
 
     async def _seed_rich_data() -> None:
         async with session_factory() as session:
-            # Create optional ingestion batch & metering tables (matching schema.sql & CRM-116 contract)
+            # Create optional ingestion batch table; ai_usage_meters is already created via Base.metadata (CRM-116)
             await session.execute(
                 text(
                     "CREATE TABLE IF NOT EXISTS run_ingestion_batches ("
@@ -197,16 +198,6 @@ def test_crm115_real_db_aggregation_priority_queue_9_states_and_rbac_redaction(
                     ")"
                 )
             )
-            await session.execute(
-                text(
-                    "CREATE TABLE IF NOT EXISTS ai_usage_meters ("
-                    "  month_key TEXT PRIMARY KEY,"
-                    "  packages_count INTEGER NOT NULL DEFAULT 0,"
-                    "  calls_count INTEGER NOT NULL DEFAULT 0,"
-                    "  total_cost_vnd REAL NOT NULL DEFAULT 0"
-                    ")"
-                )
-            )
 
             recent_ts = (now - timedelta(hours=3)).isoformat()
             await session.execute(
@@ -217,12 +208,13 @@ def test_crm115_real_db_aggregation_priority_queue_9_states_and_rbac_redaction(
                 ),
                 {"ts": recent_ts},
             )
-            await session.execute(
-                text(
-                    "INSERT INTO ai_usage_meters (month_key, packages_count, calls_count, total_cost_vnd) "
-                    "VALUES (:mk, 42, 85, 345000.5)"
-                ),
-                {"mk": month_key},
+            session.add(
+                AIUsageMeter(
+                    month_key=month_key,
+                    packages_count=42,
+                    calls_count=85,
+                    total_cost_vnd=345000.5,
+                )
             )
 
             drives = Product(code="DRIVES", name="Biến tần")
@@ -599,37 +591,29 @@ def test_crm115_real_db_aggregation_priority_queue_9_states_and_rbac_redaction(
 def test_crm115_kill_switch_reads_crm119_helper_and_system_controls_table(
     dashboard_env, monkeypatch: pytest.MonkeyPatch
 ):
-    """Verify seamless integration with CRM-119 (`system_controls` table & `is_ai_generation_enabled(db)`)."""
+    """Verify seamless integration with CRM-116 (`SystemControl(control_key, is_enabled)`) & CRM-119 helper."""
     from app.services import copilot_engine
 
     client: TestClient = dashboard_env["client"]
     session_factory = dashboard_env["session_factory"]
     admin_headers = dashboard_env["login_headers"]("admin115@songnhat.vn", "Admin115@123")
 
-    # 1) Direct DB table `system_controls(key='ai_generation_enabled', value=FALSE)`
-    async def _seed_system_control(enabled_val: bool) -> None:
+    # 1) Real CRM-116 ORM table `system_controls(control_key='ai_generation_enabled', is_enabled=FALSE/TRUE)`
+    async def _set_system_control(enabled_val: bool) -> None:
         async with session_factory() as session:
-            await session.execute(
-                text(
-                    "CREATE TABLE IF NOT EXISTS system_controls ("
-                    "  key TEXT PRIMARY KEY,"
-                    "  value BOOLEAN NOT NULL"
-                    ")"
-                )
-            )
-            await session.execute(text("DELETE FROM system_controls WHERE key = 'ai_generation_enabled'"))
-            await session.execute(
-                text("INSERT INTO system_controls (key, value) VALUES ('ai_generation_enabled', :val)"),
-                {"val": enabled_val},
-            )
+            existing = await session.get(SystemControl, "ai_generation_enabled")
+            if existing is None:
+                session.add(SystemControl(control_key="ai_generation_enabled", is_enabled=enabled_val))
+            else:
+                existing.is_enabled = enabled_val
             await session.commit()
 
-    asyncio.run(_seed_system_control(False))
+    asyncio.run(_set_system_control(False))
     res_off = client.get("/api/v1/dashboard/summary", headers=admin_headers)
     assert res_off.status_code == 200
     assert res_off.json()["operations_health"]["ai_generation_enabled"] is False
 
-    asyncio.run(_seed_system_control(True))
+    asyncio.run(_set_system_control(True))
     res_on = client.get("/api/v1/dashboard/summary", headers=admin_headers)
     assert res_on.status_code == 200
     assert res_on.json()["operations_health"]["ai_generation_enabled"] is True
