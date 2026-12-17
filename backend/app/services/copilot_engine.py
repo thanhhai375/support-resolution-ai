@@ -1681,7 +1681,7 @@ class CopilotEngineService:
 # Persistent AI generation control reader shared by API and engine layers.
 # ---------------------------------------------------------------------------
 async def is_ai_generation_enabled(db: Optional[Any] = None) -> bool:
-    """Read system_controls.ai_generation_enabled from PostgreSQL on every call.
+    """Read ai_generation_controls.ai_generation_enabled from the database on every call.
 
     Missing control rows default to enabled for a fresh deployment. Existing
     FALSE values are never overwritten. If the store cannot be read, callers
@@ -1689,26 +1689,29 @@ async def is_ai_generation_enabled(db: Optional[Any] = None) -> bool:
     """
     from sqlalchemy import text as _sql_text
 
+    async def _maybe_await(value: Any) -> Any:
+        return await value if inspect.isawaitable(value) else value
+
     async def _read(session: Any) -> bool:
-        await session.execute(_sql_text("""
-            CREATE TABLE IF NOT EXISTS system_controls (
+        await _maybe_await(session.execute(_sql_text("""
+            CREATE TABLE IF NOT EXISTS ai_generation_controls (
                 key TEXT PRIMARY KEY,
                 value BOOLEAN NOT NULL,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_by VARCHAR(255),
                 reason TEXT
             )
-        """))
-        await session.execute(_sql_text("""
-            INSERT INTO system_controls (key, value)
+        """)))
+        await _maybe_await(session.execute(_sql_text("""
+            INSERT INTO ai_generation_controls (key, value)
             VALUES ('ai_generation_enabled', TRUE)
             ON CONFLICT (key) DO NOTHING
-        """))
-        result = await session.execute(_sql_text("""
-            SELECT value FROM system_controls WHERE key = 'ai_generation_enabled'
-        """))
+        """)))
+        result = await _maybe_await(session.execute(_sql_text("""
+            SELECT value FROM ai_generation_controls WHERE key = 'ai_generation_enabled'
+        """)))
         row = result.first()
-        await session.commit()
+        await _maybe_await(session.commit())
         return bool(row[0]) if row else False
 
     if db is not None:

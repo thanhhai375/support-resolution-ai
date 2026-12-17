@@ -27,10 +27,14 @@ client = TestClient(app)
 def _clean_camunda_state(monkeypatch: pytest.MonkeyPatch):
     import app.main as app_main
     from app.api.v1 import camunda_workflow
+    from app.services import copilot_engine
     from app.main import _copilot_role_guard, get_db
 
     async def _no_db_persist(*args, **kwargs):
         return False
+
+    async def _ai_generation_enabled(_db=None):
+        return True
 
     class _NoOpSession:
         async def __aenter__(self):
@@ -48,6 +52,8 @@ def _clean_camunda_state(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("CAMUNDA_URL", raising=False)
     # CRM-40 guards the copilot routes and CRM-44 tests must not need Postgres / a login.
     monkeypatch.setattr(camunda_workflow, "_persist_decision", _no_db_persist)
+    monkeypatch.setattr(camunda_workflow, "is_ai_generation_enabled", _ai_generation_enabled)
+    monkeypatch.setattr(copilot_engine, "is_ai_generation_enabled", _ai_generation_enabled)
     monkeypatch.setattr(app_main, "AsyncSessionLocal", lambda: _NoOpSession())
     app.dependency_overrides[_copilot_role_guard] = lambda: {"role": "STAFF", "email": "test"}
     app.dependency_overrides[camunda_workflow.require_viewer_role] = lambda: {

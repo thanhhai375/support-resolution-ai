@@ -332,7 +332,7 @@ _MANUAL_AI_FALLBACK = {
 async def _ensure_ai_generation_control(db: AsyncSession) -> bool:
     """Create the durable control row on first use; never overwrite an existing value."""
     await db.execute(_sql_text("""
-        CREATE TABLE IF NOT EXISTS system_controls (
+        CREATE TABLE IF NOT EXISTS ai_generation_controls (
             key TEXT PRIMARY KEY,
             value BOOLEAN NOT NULL,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -341,12 +341,12 @@ async def _ensure_ai_generation_control(db: AsyncSession) -> bool:
         )
     """))
     await db.execute(_sql_text("""
-        INSERT INTO system_controls (key, value)
+        INSERT INTO ai_generation_controls (key, value)
         VALUES (:key, TRUE)
         ON CONFLICT (key) DO NOTHING
     """), {"key": _AI_GENERATION_CONTROL_KEY})
     result = await db.execute(
-        _sql_text("SELECT value FROM system_controls WHERE key = :key"),
+        _sql_text("SELECT value FROM ai_generation_controls WHERE key = :key"),
         {"key": _AI_GENERATION_CONTROL_KEY},
     )
     row = result.first()
@@ -404,7 +404,7 @@ async def update_ai_kill_switch(
         # Ensure the table/initial row exists, then atomically update control + audit.
         await _ensure_ai_generation_control(db)
         await db.execute(_sql_text("""
-            UPDATE system_controls
+            UPDATE ai_generation_controls
                SET value = :enabled, updated_at = CURRENT_TIMESTAMP,
                    updated_by = :actor_email, reason = :reason
              WHERE key = :key
