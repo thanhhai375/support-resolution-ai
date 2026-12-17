@@ -5,7 +5,9 @@ import io
 import json
 import zipfile
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -13,12 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
-from app.main import get_db
-from app.services.copilot_engine import DEFAULT_MODEL_VERSION, DEFAULT_PROMPT_VERSION
-from models import AuditLog, CopilotPackage, KnowledgePassage, Ticket
 
+# Define the router before importing app.main to avoid circular initialization.
 router = APIRouter(prefix="/api/v1/admin", tags=["Admin"])
 
+from app.main import get_db  # noqa: E402
+from app.services.copilot_engine import DEFAULT_MODEL_VERSION, DEFAULT_PROMPT_VERSION, is_ai_generation_enabled  # noqa: E402
+from models import AuditLog, CopilotPackage, KnowledgePassage, SystemControl, Ticket  # noqa: E402
 
 def _require_admin(current_user: dict = Depends(get_current_user)) -> dict:
     """Strictly restrict access to ADMIN / administrator role (403 otherwise)."""
@@ -29,6 +32,98 @@ def _require_admin(current_user: dict = Depends(get_current_user)) -> dict:
             detail="Forbidden: ADMIN role required",
         )
     return current_user
+
+
+
+class AIKillSwitchUpdate(BaseModel):
+    enabled: bool
+    reason: Optional[str] = Field(default=None, max_length=2000)
+
+
+def _normalized_role(user: dict) -> str:
+    return str(user.get("role") or "").strip().lower()
+
+
+def _require_manager_or_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    if _normalized_role(current_user) not in {"manager", "knowledge_steward", "admin", "administrator"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: MANAGER or ADMIN role required",
+        )
+    return current_user
+
+
+@router.get("/ai-kill-switch", summary="Get AI generation emergency Kill-Switch status")
+async def get_ai_kill_switch(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(_require_manager_or_admin),
+) -> Dict[str, Any]:
+    result = await db.execute(
+        select(SystemControl).where(SystemControl.control_key == "ai_generation_enabled")
+    )
+    control = result.scalars().first()
+    # Fail closed if the control row is unexpectedly missing.
+    return {
+        "control_key": "ai_generation_enabled",
+        "enabled": bool(control.is_enabled) if control is not None else False,
+        "reason": (control.reason or "") if control is not None else "Control row is missing; AI is blocked.",
+        "updated_by": control.updated_by if control is not None else None,
+        "updated_at": _iso(control.updated_at) if control is not None else None,
+    }
+
+
+@router.patch("/ai-kill-switch", summary="Toggle AI generation emergency Kill-Switch (ADMIN only)")
+async def update_ai_kill_switch(
+    payload: AIKillSwitchUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(_require_admin),
+) -> Dict[str, Any]:
+    reason = (payload.reason or "").strip()
+    if not payload.enabled and not reason:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A non-empty reason is mandatory when disabling AI generation.",
+        )
+
+    result = await db.execute(
+        select(SystemControl).where(SystemControl.control_key == "ai_generation_enabled")
+    )
+    control = result.scalars().first()
+    if control is None:
+        control = SystemControl(
+            control_key="ai_generation_enabled",
+            is_enabled=bool(payload.enabled),
+            reason=reason or None,
+        )
+        db.add(control)
+
+    control.is_enabled = bool(payload.enabled)
+    control.reason = reason or None
+    actor_email = current_user.get("email") or current_user.get("sub") or "unknown"
+    actor_role = str(current_user.get("role") or "unknown")
+    control.updated_by = str(actor_email)
+
+    db.add(
+        AuditLog(
+            action="AI_KILL_SWITCH_TOGGLE",
+            resource_type="SYSTEM_CONTROL",
+            resource_id="ai_generation_enabled",
+            actor_email=str(actor_email),
+            actor_role=actor_role,
+            status_code=status.HTTP_200_OK,
+            details={"enabled": bool(payload.enabled), "reason": reason},
+        )
+    )
+    await db.commit()
+    await db.refresh(control)
+
+    return {
+        "control_key": "ai_generation_enabled",
+        "enabled": bool(control.is_enabled),
+        "reason": control.reason or "",
+        "updated_by": control.updated_by,
+        "updated_at": _iso(control.updated_at),
+    }
 
 
 def _iso(val: Any) -> str | None:
