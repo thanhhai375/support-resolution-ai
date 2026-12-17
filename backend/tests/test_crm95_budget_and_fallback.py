@@ -1,5 +1,5 @@
 """Unit tests cho CRM-95: Token/Call Budget (OPS 06), Telemetry & Manual Fallback (SUP 08)."""
-
+import pytest
 import asyncio
 import sys
 from pathlib import Path
@@ -20,7 +20,12 @@ from app.services.copilot_engine import run_copilot_pipeline
 
 class TestCRM95BudgetAndFallback:
     """Kiểm thử OPS 06, Section 2 và SUP 08."""
-
+    @pytest.fixture(autouse=True)
+    def enable_ai_kill_switch_for_budget_tests(self, monkeypatch):
+        monkeypatch.setattr(
+            "app.services.copilot_engine.is_ai_generation_enabled",
+            AsyncMock(return_value=True),
+        )
     def setup_method(self):
         reset_telemetry_counters()
 
@@ -32,7 +37,13 @@ class TestCRM95BudgetAndFallback:
             calls.append(1)
             return "Phản hồi kỹ thuật hợp lệ cho biến tần SN-G120."
 
-        with patch("app.services.copilot_engine.search_knowledge_passages", new=AsyncMock(return_value=[])):
+        with (
+            patch("app.services.copilot_engine.search_knowledge_passages", new=AsyncMock(return_value=[])),
+            patch(
+                "app.services.copilot_engine.is_ai_generation_enabled",
+                new=AsyncMock(return_value=True),
+            ),
+        ):
             pkg1 = asyncio.run(
                 run_copilot_pipeline(
                     ticket_description="Biến tần SN-G120 báo lỗi F0022",

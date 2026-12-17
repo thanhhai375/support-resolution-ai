@@ -330,7 +330,15 @@ _MANUAL_AI_FALLBACK = {
 
 
 async def _ensure_ai_generation_control(db: AsyncSession) -> bool:
-    """Create the durable control row on first use; never overwrite an existing value."""
+    """Create the durable control row on first admin access; never overwrite it."""
+    import os
+    import app.main as _app_main
+
+    configured_url = os.getenv("DATABASE_URL", "").strip().lower()
+    if str(_app_main.DATABASE_URL).startswith("sqlite") and not configured_url.startswith("sqlite"):
+        raise RuntimeError(
+            "AI control store is using an implicit SQLite fallback; PostgreSQL state cannot be verified"
+        )
     await db.execute(_sql_text("""
         CREATE TABLE IF NOT EXISTS system_controls (
             key TEXT PRIMARY KEY,
@@ -350,6 +358,8 @@ async def _ensure_ai_generation_control(db: AsyncSession) -> bool:
         {"key": _AI_GENERATION_CONTROL_KEY},
     )
     row = result.first()
+    # This initializer is called only by the admin GET/PATCH endpoints.
+    # Commit the first-use DDL/default row here; the engine reader is read-only.
     await db.commit()
     return bool(row[0]) if row else False
 

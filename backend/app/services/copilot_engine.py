@@ -1045,7 +1045,18 @@ async def run_copilot_pipeline(
     """Hàm điều phối khép kín End-to-End Copilot Pipeline theo chuẩn SongNhat RFP (CRM-28, CRM-43 & CRM-61)."""
     start_time = time.perf_counter()
 
-     # SEC 08: fail-closed gate before safety/retrieval/provider work.
+    # Mandatory deterministic safety checks remain active even when AI generation
+    # is disabled. This path does not call an AI provider.
+    if check_safety_hazard(ticket_description):
+        logger.warning(
+            "Phát hiện dấu hiệu mất an toàn! Kích hoạt ngắt khẩn cấp (Hazard Escalation)."
+        )
+        hazard_pkg = _build_hazard_emergency_package(ticket_description, start_time=start_time)
+        if db is not None and ticket_id is not None:
+            await _save_copilot_package_to_db(db, ticket_id, hazard_pkg)
+        return hazard_pkg
+
+    # SEC 08: fail-closed gate before retrieval/provider work.
     try:
         ai_enabled = await is_ai_generation_enabled(db)
     except Exception:
@@ -1074,18 +1085,6 @@ async def run_copilot_pipeline(
             except Exception:
                 logger.exception("Could not persist AI_EMERGENCY_DISABLED HOLD package")
         return emergency_pkg
-
-    # =========================================================================
-    # BƯỚC 1: QUÉT AN TOÀN KHẨN CẤP (MANDATORY SAFETY CHECKER)
-    # =========================================================================
-    if check_safety_hazard(ticket_description):
-        logger.warning(
-            "Phát hiện dấu hiệu mất an toàn! Kích hoạt ngắt khẩn cấp (Hazard Escalation)."
-        )
-        hazard_pkg = _build_hazard_emergency_package(ticket_description, start_time=start_time)
-        if db is not None and ticket_id is not None:
-            await _save_copilot_package_to_db(db, ticket_id, hazard_pkg)
-        return hazard_pkg
 
     # Nếu chưa có product_id mà có ticket_id trong DB, thử lấy product_id từ ticket
     resolved_product_id = product_id
@@ -1680,17 +1679,15 @@ class CopilotEngineService:
 # ---------------------------------------------------------------------------
 # Persistent AI generation control reader shared by API and engine layers.
 # ---------------------------------------------------------------------------
-async def is_ai_generation_enabled(db: Optional[Any] = None) -> bool:
-    """Read system_controls.ai_generation_enabled from PostgreSQL on every call.
 
-    Missing control rows default to enabled for a fresh deployment. Existing
-    FALSE values are never overwritten. If the store cannot be read, callers
-    must fail closed.
-    """
+
+async def is_ai_generation_enabled(db: Optional[Any] = None) -> bool:
+    """Read persistent AI generation control; fail closed on DB errors."""
+    import inspect
     from sqlalchemy import text as _sql_text
 
-    async def _read(session: Any) -> bool:
-        await session.execute(_sql_text("""
+    statements = (
+        _sql_text("""
             CREATE TABLE IF NOT EXISTS system_controls (
                 key TEXT PRIMARY KEY,
                 value BOOLEAN NOT NULL,
@@ -1698,23 +1695,78 @@ async def is_ai_generation_enabled(db: Optional[Any] = None) -> bool:
                 updated_by VARCHAR(255),
                 reason TEXT
             )
-        """))
-        await session.execute(_sql_text("""
+        """),
+        _sql_text("""
             INSERT INTO system_controls (key, value)
             VALUES ('ai_generation_enabled', TRUE)
             ON CONFLICT (key) DO NOTHING
-        """))
-        result = await session.execute(_sql_text("""
-            SELECT value FROM system_controls WHERE key = 'ai_generation_enabled'
-        """))
-        row = result.first()
-        await session.commit()
-        return bool(row[0]) if row else False
+        """),
+        _sql_text("""
+            SELECT value FROM system_controls
+            WHERE key = 'ai_generation_enabled'
+        """),
+    )
+
+    async def _execute(session: Any, statement: Any) -> Any:
+        result = session.execute(statement)
+        if inspect.isawaitable(result):
+            result = await result
+        return result
+
+    async def _read(session: Any) -> bool:
+        savepoint = session.begin_nested()
+
+        if hasattr(savepoint, "__aenter__"):
+            async with savepoint:
+                await _execute(session, statements[0])
+                await _execute(session, statements[1])
+                result = await _execute(session, statements[2])
+                row = result.first()
+        else:
+            with savepoint:
+                await _execute(session, statements[0])
+                await _execute(session, statements[1])
+                result = await _execute(session, statements[2])
+                row = result.first()
+
+        return bool(row[0]) if row is not None else False
 
     if db is not None:
         return await _read(db)
 
     import app.main as _app_main
+
+    database_url = _app_main.engine.url
+    if (
+        database_url.get_backend_name() == "postgresql"
+        and database_url.host == "localhost"
+    ):
+        database_url = database_url.set(host="127.0.0.1")
+
+    if database_url.get_backend_name() == "postgresql":
+        from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import NullPool
+
+        control_engine = create_async_engine(
+            database_url,
+            poolclass=NullPool,
+        )
+        control_session_factory = sessionmaker(
+            bind=control_engine,
+            class_=AsyncSession,
+            expire_on_commit=False,
+        )
+        try:
+            async with control_session_factory() as session:
+                enabled = await _read(session)
+                await session.commit()
+                return enabled
+        finally:
+            await control_engine.dispose()
+
     await _app_main.ensure_db_initialized()
-    async with _app_main.AsyncSessionLocal() as _session:
-        return await _read(_session)
+    async with _app_main.AsyncSessionLocal() as session:
+        enabled = await _read(session)
+        await session.commit()
+        return enabled
