@@ -5,7 +5,7 @@ import type { UserRole } from '../auth/token'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { Ticket } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
-import { approvalBlockReason, CopilotApiError, outcomeLabels, getCopilotOutcome, updateCopilotOutcome, exportCopilotPdf, getCopilot, getWhitelistDraft, isCopilotDemo, printDemoCopilotPdf, reviewCopilot, type CopilotDraft, type OutcomeStatus } from '../services/copilotService'
+import { approvalBlockReason, copilotSafetyDenial, findDraftPlaceholders, outcomeLabels, getCopilotOutcome, updateCopilotOutcome, exportCopilotPdf, getCopilot, getWhitelistDraft, isCopilotDemo, printDemoCopilotPdf, reviewCopilot, type CopilotDraft, type OutcomeStatus } from '../services/copilotService'
 import SourceViewer from './SourceViewer'
 import WorkspaceState from './WorkspaceState'
 import { isOutdatedSource, type KnowledgeExcerpt } from '../data/knowledge'
@@ -15,6 +15,40 @@ const intentLabels: Record<string, string> = {
   DOCUMENT_REQUEST: 'Yêu cầu tài liệu',
   SERVICE_PROGRESS: 'Tiến độ dịch vụ',
   TECHNICAL_ESCALATION: 'Chuyển tuyến kỹ thuật',
+}
+
+const rejectionCategories = ['Sai model/áp dụng', 'Thiếu điều kiện tiên quyết', 'Nguồn hết hiệu lực', 'Nội dung nguy hiểm', 'Ngôn từ chưa phù hợp', 'Khác'] as const
+
+function SafetyBanner({ message }: { message: string }) {
+  return <div role="alert" className="enterprise-notice is-error">
+    <ShieldAlert size={20} aria-hidden="true" />
+    <div style={{ display: 'grid', gap: 8, minWidth: 0, overflowWrap: 'anywhere' }}>
+      <strong>{message}</strong>
+      <Link className="secondary-button copilot-kb-link" to="/knowledge-base"><BookOpen size={16} aria-hidden="true" /> Mở Kho tri thức tra cứu thủ công</Link>
+    </div>
+  </div>
+}
+
+function TechnicalMetadata({ data }: { data: CopilotDraft }) {
+  const displayLatency = (value?: number) => value === undefined ? 'Backend chưa cung cấp' : `${value.toLocaleString('vi-VN')} ms`
+  return <section className="copilot-detail-card" aria-labelledby="copilot-technical-title">
+    <h3 id="copilot-technical-title">Thông tin kỹ thuật</h3>
+    <dl className="copilot-detail-meta">
+      <div><dt>Thời gian truy xuất</dt><dd>{displayLatency(data.retrieval_latency_ms)}</dd></div>
+      <div><dt>Thời gian sinh</dt><dd>{displayLatency(data.generation_latency_ms)}</dd></div>
+      {data.latency_ms !== undefined && (data.retrieval_latency_ms === undefined || data.generation_latency_ms === undefined) && <div><dt>Tổng thời gian (API hiện tại)</dt><dd>{displayLatency(data.latency_ms)}</dd></div>}
+      <div><dt>Phiên bản nguồn đã khóa</dt><dd>{Object.keys(data.source_versions ?? {}).length
+        ? <ul>{Object.entries(data.source_versions ?? {}).map(([key, version]) => {
+          const citation = data.citations.find(item => item.id === key || item.documentCode === key)
+          return <li key={key}>{citation ? citation.documentCode ?? citation.document : key}: {version}</li>
+        })}</ul>
+        : 'Backend chưa cung cấp'}</dd></div>
+      {data.status !== 'HOLD' && data.model_version && <div><dt>Phiên bản mô hình</dt><dd>{data.model_version}</dd></div>}
+    </dl>
+    {data.citations.some(item => item.revision) && <div><strong>Phiên bản tài liệu trích dẫn</strong>
+      <ul>{data.citations.filter(item => item.revision).map((item, index) => <li key={`${item.id}-${index}`}>{item.document}: {item.revision}</li>)}</ul>
+    </div>}
+  </section>
 }
 
 function HoldEmpty({ children }: { children: string }) {
@@ -216,20 +250,23 @@ function WhitelistDetails({ whitelist }: { whitelist: NonNullable<ReturnType<typ
   </section>
 }
 
-export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBlocked, refreshVersion = 0 }: {
+export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBlocked, refreshVersion = 0, escalationPending = false }: {
   ticket: Ticket
   onApproved: () => Promise<void>
   onSuggestionBlocked: (blocked: boolean) => void
   refreshVersion?: number
+  escalationPending?: boolean
 }) {
   const { role, token, signIn } = useAuth()
   const canReview = role === 'ENGINEER' || role === 'MANAGER'
   const demo = isCopilotDemo(token)
   const canExport = demo ? canReview : role === 'STAFF' || role === 'ENGINEER' || role === 'ADMIN'
-  const ticketFinal = !isCopilotDemo(token) && ['RESOLVED', 'CLOSED', 'AI_SOLVED'].includes(ticket.status)
+  const ticketEscalated = ticket.safetyLabel || ['HAZARD_ESCALATED', 'ESCALATED'].includes(ticket.status)
+  const ticketFinal = !demo && ['RESOLVED', 'CLOSED', 'AI_SOLVED'].includes(ticket.status)
+  const copilotUnavailable = ticketEscalated || escalationPending
   const [data, setData] = useState<CopilotDraft | null>(null)
   const [now, setNow] = useState(Date.now)
-  const [exportDenial, setExportDenial] = useState<{ message: string; expiry: string | null; reapproval: boolean } | null>(null)
+  const [exportDenial, setExportDenial] = useState<{ message: string; reapproval: boolean } | null>(null)
   const [target, setTarget] = useState<OutcomeStatus | ''>('')
   const [actor, setActor] = useState('')
   const [evidenceDate, setEvidenceDate] = useState('')
@@ -242,6 +279,8 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
   const [reason, setReason] = useState('')
+  const [reasonCategory, setReasonCategory] = useState('')
+  const [reviewError, setReviewError] = useState('')
   const [selected, setSelected] = useState<KnowledgeExcerpt | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const rejectButton = useRef<HTMLButtonElement>(null)
@@ -249,16 +288,24 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
   const version = useRef(0)
   const isHold = data?.status === 'HOLD'
   const whitelist = data ? getWhitelistDraft(data) : undefined
-  const canApproveDraft = !whitelist || whitelist.verified
-  useEffect(() => { onSuggestionBlocked(loading || isHold) }, [loading, isHold, onSuggestionBlocked])
+  const placeholders = findDraftPlaceholders(draft, Boolean(whitelist))
+  const canApproveDraft = (!whitelist || whitelist.verified) && !placeholders.length && !copilotUnavailable
   const blocked = data ? approvalBlockReason(data, now) : ''
-  // Keep a denial tied to the approval that was rejected; a new approval from Backend clears it.
-  const activeDenial = exportDenial && data && (data.approval_expires_at ?? null) === exportDenial.expiry ? exportDenial : null
+  // A refresh alone must not erase a server rejection of the same approval.
+  const activeDenial = exportDenial
   const exportDenied = activeDenial?.message ?? ''
+  const safetyLocked = Boolean(activeDenial && !activeDenial.reapproval) || /AI_EMERGENCY_DISABLED/i.test(data?.invalidation_reason ?? '')
+  useEffect(() => { onSuggestionBlocked(loading || isHold || copilotUnavailable || Boolean(exportDenied)) }, [loading, isHold, copilotUnavailable, exportDenied, onSuggestionBlocked])
+  function handleError(cause: unknown, fallback: string) {
+    const denial = copilotSafetyDenial(cause)
+    if (denial) { setExportDenial(denial); setError(''); return denial }
+    setError(cause instanceof Error ? cause.message : fallback)
+    return null
+  }
   const requiresEvidence = target === 'action_reported' || target === 'customer_confirmed_resolved'
   const canRecord = !demo && (role === 'STAFF' || role === 'ENGINEER')
-  const reapproval = data?.approval_status === 'APPROVED' && Boolean(blocked || activeDenial?.reapproval)
-  const reviewable = data?.approval_status === 'PENDING' && !ticketFinal
+  const reapproval = !copilotUnavailable && data?.approval_status === 'APPROVED' && Boolean(blocked || activeDenial?.reapproval || findDraftPlaceholders(data.draft, Boolean(whitelist)).length)
+  const reviewable = data?.approval_status === 'PENDING' && !ticketFinal && !copilotUnavailable
   const allowedTargets: OutcomeStatus[] = data?.outcome_status === 'administratively_closed' || data?.outcome_status === 'customer_confirmed_resolved' ? ['reopened']
     : data?.outcome_status === 'exported' ? ['action_reported', 'administratively_closed']
     : data?.outcome_status === 'action_reported' ? ['action_verified', 'awaiting_customer', 'customer_confirmed_resolved', 'administratively_closed']
@@ -273,25 +320,25 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
   useEffect(() => { setExportDenial(null) }, [ticket.id, ticket.backendId, token])
   useEffect(() => {
     const request = ++version.current
-    setLoading(true); setGenerating(false); setBusy(false); setData(null); setDraft(''); setError(''); setSelected(null); setReason(''); setTarget(''); setActor(''); setEvidenceDate(''); setSource(''); setOutcomeNote('')
+    setLoading(true); setGenerating(false); setBusy(false); setData(null); setDraft(''); setError(''); setSelected(null); setReason(''); setReasonCategory(''); setReviewError(''); setTarget(''); setActor(''); setEvidenceDate(''); setSource(''); setOutcomeNote('')
     dialog.current?.close()
     getCopilot(ticket, token).then(value => {
       if (request === version.current) { setData(value); setDraft(value?.draft ?? '') }
     }).catch((cause: unknown) => {
-      if (request === version.current) setError(cause instanceof Error ? cause.message : 'Không thể tải bản nháp.')
+      if (request === version.current) handleError(cause, 'Không thể tải bản nháp.')
     }).finally(() => { if (request === version.current) setLoading(false) })
     return () => { version.current++ }
   }, [ticket.id, ticket.backendId, ticket.productId, ticket.description, ticket.title, token, retry, refreshVersion]) // Reload when ticket/session changes or a ticket mutation can invalidate approval.
 
   async function generate() {
-    if (loading || data || error || ticketFinal || !ticket.backendId || !token) return
+    if (loading || data || error || exportDenied || ticketFinal || copilotUnavailable || !ticket.backendId || !token) return
     const request = version.current
     setLoading(true); setGenerating(true); setError('')
     try {
       const value = await getCopilot(ticket, token, true)
       if (request === version.current) { setData(value); setDraft(value?.draft ?? '') }
     } catch (cause) {
-      if (request === version.current) setError(cause instanceof Error ? cause.message : 'Không thể tạo bản nháp.')
+      if (request === version.current) handleError(cause, 'Không thể tạo bản nháp.')
     } finally {
       if (request === version.current) { setLoading(false); setGenerating(false) }
     }
@@ -299,24 +346,27 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
 
   async function review(action: 'approve' | 'reject') {
     if (!data || busy || !canReview || isHold || !(reviewable || (action === 'approve' && reapproval)) || !draft.trim() ||
-      (action === 'approve' && !canApproveDraft) || (action === 'reject' && !reason.trim())) return
+      (action === 'approve' && (!canApproveDraft || safetyLocked)) || (action === 'reject' && (!reasonCategory || !reason.trim()))) return
     const request = version.current
-    setBusy(true); setError('')
+    setBusy(true); setError(''); setReviewError('')
     try {
-      const updated = await reviewCopilot(ticket, token, data, action, draft, reason.trim(), Boolean(activeDenial?.reapproval))
+      const rejectionReason = action === 'reject' ? `[${reasonCategory}] ${reason.trim()}` : ''
+      const updated = await reviewCopilot(ticket, token, data, action, draft, rejectionReason, Boolean(activeDenial?.reapproval || findDraftPlaceholders(data.draft, Boolean(whitelist)).length))
       if (request !== version.current) return
       setData(updated); setDraft(updated.draft)
       if (action === 'approve') { setExportDenial(null); if (!demo) await onApproved() }
       dialog.current?.close(); rejectButton.current?.focus()
     } catch (cause) {
-      if (request === version.current) setError(cause instanceof Error ? cause.message : 'Không thể cập nhật phê duyệt.')
+      if (request === version.current) {
+        const denial = handleError(cause, 'Không thể cập nhật phê duyệt.')
+        if (action === 'reject') setReviewError(denial?.message ?? (cause instanceof Error ? cause.message : 'Không thể cập nhật phê duyệt.'))
+      }
     } finally { if (request === version.current) setBusy(false) }
   }
   async function exportPdf() {
-    if (!data || isHold || data.approval_status !== 'APPROVED' || busy || !canExport || blocked || exportDenied) return
+    if (!data || isHold || copilotUnavailable || data.approval_status !== 'APPROVED' || busy || !canExport || blocked || exportDenied || placeholders.length || draft !== data.draft) return
     const request = version.current
     setBusy(true); setError('')
-    let attemptedExpiry = data.approval_expires_at ?? null
     try {
       if (demo) printDemoCopilotPdf(ticket, token, data)
       else {
@@ -325,22 +375,17 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
         if (request !== version.current) return
         if (!fresh) throw new Error('Không tìm thấy bản duyệt từ Backend.')
         setData(fresh); setDraft(fresh.draft)
-        attemptedExpiry = fresh.approval_expires_at ?? null
         await exportCopilotPdf(ticket, token, fresh)
         const saved = await getCopilot(ticket, token)
         if (request === version.current && saved) { setData(saved); setDraft(saved.draft) }
       }
     } catch (cause) {
       if (request === version.current) {
-        setError(cause instanceof Error ? cause.message : 'Không thể xuất PDF.')
-        const invalidApproval = cause instanceof CopilotApiError && (cause.status === 409 || (cause.status === 403 && /thu hồi|vô hiệu|hết hạn|revok|withdraw|supersed|no longer approved|cannot be exported/i.test(cause.detail)))
-        if (invalidApproval) {
-          setExportDenial({ message: `Backend từ chối xuất PDF (HTTP ${cause.status}). ${cause.detail} Cần kiểm tra quyền hoặc yêu cầu duyệt lại.`, expiry: attemptedExpiry, reapproval: cause.status === 409 })
-          setError('')
+        if (handleError(cause, 'Không thể xuất PDF.')) {
           try {
             const fresh = await getCopilot(ticket, token)
             if (request === version.current && fresh) { setData(fresh); setDraft(fresh.draft) }
-          } catch { /* Preserve the server denial and keep export locked. */ }
+          } catch { /* Preserve the denial and keep export locked. */ }
         }
       }
     } finally { if (request === version.current) setBusy(false) }
@@ -362,7 +407,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
         setData({ ...saved, ...outcome }); setDraft(saved.draft); setTarget(''); setActor(''); setEvidenceDate(''); setSource(''); setOutcomeNote('')
       }
     } catch (cause) {
-      if (request === version.current) setError(cause instanceof Error ? cause.message : 'Không thể ghi nhận kết quả.')
+      if (request === version.current) handleError(cause, 'Không thể ghi nhận kết quả.')
     } finally { if (request === version.current) setBusy(false) }
   }
   const dirty = data !== null && draft !== data.draft
@@ -392,11 +437,19 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
       <span className="motion-skeleton skeleton-short" aria-hidden="true" />
       <span className="motion-skeleton skeleton-content" aria-hidden="true" />
     </div>}
+    {ticketEscalated && <SafetyBanner message="Ticket đã chuyển cấp khẩn. Không tạo, phê duyệt hoặc xuất nội dung Copilot." />}
+    {escalationPending && !ticketEscalated && <p className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> Đang xác minh chuyển cấp khẩn. Tạm khóa thao tác Copilot.</p>}
+    {(exportDenied || blocked) && <SafetyBanner message={exportDenied || blocked} />}
+    {isHold && data?.hold_reason_code === 'AI_EMERGENCY_DISABLED' && <SafetyBanner message="Công tắc tắt khẩn AI đang bật. Hãy tra cứu tài liệu thủ công." />}
+    {data && safetyLocked && <button type="button" className="secondary-button" disabled={busy || loading} onClick={() => {
+      // An explicit retry rechecks current Backend state; a failed check restores the lock.
+      setExportDenial(null); setRetry(value => value + 1)
+    }}>Kiểm tra lại trạng thái Copilot</button>}
     {error && <WorkspaceState status="error" title={data ? 'Không thể hoàn tất thao tác' : 'Không tải được bản nháp'} description={error} compact />}
     {!loading && !data && <>
-      {error && <button className="secondary-button" onClick={() => setRetry(value => value + 1)}>Tải lại bản nháp</button>}
-      {!error && <p className="crm30-helper">Ticket chưa có bản nháp Copilot.</p>}
-      {!error && !ticketFinal && ticket.backendId && <button className="primary-button" onClick={() => void generate()}><Sparkles size={16} aria-hidden="true" /> Tạo bản nháp</button>}
+      {(error || exportDenied) && <button className="secondary-button" onClick={() => { if (safetyLocked) setExportDenial(null); setRetry(value => value + 1) }}>Tải lại bản nháp</button>}
+      {!error && !exportDenied && <p className="crm30-helper">Ticket chưa có bản nháp Copilot.</p>}
+      {!error && !exportDenied && !ticketFinal && !copilotUnavailable && ticket.backendId && <button className="primary-button" onClick={() => void generate()}><Sparkles size={16} aria-hidden="true" /> Tạo bản nháp</button>}
     </>}
     {data && <>
       {isHold && <HoldDetails data={data} />}
@@ -405,7 +458,6 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
         <p aria-live="polite"><strong className="enterprise-tag">{data.outcome_status ? outcomeLabels[data.outcome_status] : 'Chưa có dữ liệu trạng thái đầu ra'}</strong></p>
         <p className="crm30-helper">Độc lập với trạng thái ticket. Xuất PDF không đồng nghĩa đã gửi/đã xử lý.</p>
         {!isHold && data.approval_status === 'APPROVED' && <p>Hạn phê duyệt (1 ngày làm việc): {data.approval_expires_at && Number.isFinite(Date.parse(data.approval_expires_at)) ? <time dateTime={data.approval_expires_at}>{new Date(data.approval_expires_at).toLocaleString('vi-VN')}</time> : 'Backend chưa cung cấp'}</p>}
-        {!isHold && (blocked || exportDenied) && <p role="alert" className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> {blocked || exportDenied} Vui lòng liên hệ người có quyền phê duyệt để kiểm tra và duyệt lại.</p>}
         {data.outcome_evidence?.actor && <p>Người ghi nhận gần nhất: {data.outcome_evidence.actor}</p>}
         {data.outcome_evidence?.timestamp && <p>Thời điểm: {new Date(data.outcome_evidence.timestamp).toLocaleString('vi-VN')}</p>}
         {data.outcome_evidence?.evidence_source && <p>Nguồn chứng cứ: {data.outcome_evidence.evidence_source}</p>}
@@ -424,15 +476,23 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
         </form>}
         {!isHold && <button type="button" className="secondary-button" disabled={busy} onClick={() => setRetry(value => value + 1)}>Đồng bộ vòng đời</button>}
       </section>}
+      <TechnicalMetadata data={data} />
       <div className="copilot-intent"><span>Loại yêu cầu</span><strong>{intentLabels[data.intent] ?? data.intent}</strong></div>
       {data.is_hazard_escalated && <p role="alert" className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> Cảnh báo an toàn: cần chuyển xử lý chuyên trách.</p>}
       {!isHold && data.missing_facts && data.missing_facts.length > 0 && <div className="copilot-facts"><strong className="enterprise-icon-title"><ClipboardList size={16} aria-hidden="true" /> Thông tin AI cần bổ sung</strong><ul>{data.missing_facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div>}
       {isCopilotDemo(token) && <p className="crm30-helper">Dữ liệu demo. Phê duyệt được giữ trong phiên chạy; xuất PDF mở hộp thoại in, chọn Lưu dưới dạng PDF.</p>}
       {!isHold && (whitelist ? <WhitelistDetails whitelist={whitelist} /> : <>
         <label className="crm30-label" htmlFor="copilot-draft">Nội dung phản hồi khách hàng</label>
-        <textarea id="copilot-draft" className="crm30-editor motion-content-ready" rows={8} value={draft} readOnly={!canReview || busy || !(reviewable || reapproval)} onChange={event => setDraft(event.target.value)} />
+        <textarea id="copilot-draft" className="crm30-editor motion-content-ready" rows={8} value={draft} aria-invalid={placeholders.length > 0} aria-describedby={placeholders.length ? "copilot-placeholder-warning" : undefined} readOnly={!canReview || busy || !(reviewable || reapproval)} onChange={event => setDraft(event.target.value)} />
         {dirty && <p className="crm30-helper">Có chỉnh sửa chưa lưu. Nội dung sẽ được gửi kèm khi phê duyệt hoặc từ chối.</p>}
       </>)}
+      {!isHold && placeholders.length > 0 && <div id="copilot-placeholder-warning" role="alert" className="enterprise-notice is-error">
+        <ShieldAlert size={20} aria-hidden="true" />
+        <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+          <strong>Bản nháp còn placeholder chưa điền. Phê duyệt và xuất PDF bị khóa.</strong>
+          <ul>{placeholders.map(value => <li key={value}><code>{value}</code></li>)}</ul>
+        </div>
+      </div>}
       <section className="copilot-citations" aria-labelledby="copilot-evidence-title">
         <div className="enterprise-section-heading">
           <h3 id="copilot-evidence-title" className="enterprise-icon-title"><BookOpen size={17} aria-hidden="true" /> Bằng chứng và trích dẫn</h3>
@@ -463,13 +523,13 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
       </section>
       {!isHold && data.approval_status === 'REJECTED' && <p className="crm30-reason"><strong>Lý do từ chối:</strong> {data.rejection_reason || 'Chưa có lý do.'}</p>}
       {!isHold && canReview && (reviewable || reapproval) && <div className="crm30-actions">
-        {reviewable && <button ref={rejectButton} className="crm30-neutral" disabled={busy || !draft.trim()} onClick={() => { setReason(''); setError(''); dialog.current?.removeAttribute('aria-hidden'); dialog.current?.showModal() }}>Từ chối</button>}
-        <button className="crm30-approve" disabled={busy || !draft.trim() || !canApproveDraft} onClick={() => void review('approve')}>
+        {reviewable && <button ref={rejectButton} className="crm30-neutral" disabled={busy || !draft.trim()} onClick={() => { setReason(''); setReasonCategory(''); setReviewError(''); setError(''); dialog.current?.removeAttribute('aria-hidden'); dialog.current?.showModal() }}>Từ chối</button>}
+        <button className="crm30-approve" disabled={busy || !draft.trim() || !canApproveDraft || safetyLocked} onClick={() => void review('approve')}>
           {busy ? <LoaderCircle className="motion-busy-icon" size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}
           {busy ? 'Đang xử lý…' : reapproval ? 'Duyệt lại' : 'Phê duyệt'}
         </button>
       </div>}
-      {!isHold && data.approval_status === 'APPROVED' && canExport && <button className="primary-button" disabled={busy || Boolean(blocked || exportDenied)} onClick={() => void exportPdf()}><Download size={16} aria-hidden="true" /> Xuất PDF</button>}
+      {!isHold && data.approval_status === 'APPROVED' && canExport && <button className="primary-button" disabled={busy || copilotUnavailable || dirty || placeholders.length > 0 || Boolean(blocked || exportDenied)} onClick={() => void exportPdf()}><Download size={16} aria-hidden="true" /> Xuất PDF</button>}
       {!isHold && !canReview && <p className="enterprise-notice"><Info size={17} aria-hidden="true" /> Kỹ sư và quản lý có quyền phê duyệt.</p>}
     </>}
     <dialog ref={dialog} className="copilot-reject-dialog" aria-labelledby="reject-title" onCancel={event => { if (busy) event.preventDefault() }} onClose={() => {
@@ -479,12 +539,17 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
       dialog.current?.setAttribute('aria-hidden', 'true')
     }}>
       <form onSubmit={event => { event.preventDefault(); void review('reject') }}>
-        <h2 id="reject-title">Từ chối bản nháp</h2>
-        <label htmlFor="copilot-reason">Lý do từ chối</label>
-        <textarea id="copilot-reason" autoFocus required maxLength={2000} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
-        {error && <p role="alert">{error}</p>}
+        <h2 id="reject-title">Từ chối / Yêu cầu chỉnh sửa</h2>
+        <label htmlFor="copilot-reason-category">Danh mục lý do</label>
+        <select id="copilot-reason-category" className="crm30-editor" style={{ minHeight: 40, height: 40, padding: "8px 10px", resize: "none" }} required autoFocus value={reasonCategory} disabled={busy} onChange={event => setReasonCategory(event.target.value)}>
+          <option value="">Chọn danh mục lý do</option>
+          {rejectionCategories.map(category => <option key={category} value={category}>{category}</option>)}
+        </select>
+        <label htmlFor="copilot-reason">Ghi chú chi tiết</label>
+        <textarea id="copilot-reason" style={{ minHeight: 100 }} required maxLength={1900} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
+        {reviewError && <p role="alert">{reviewError}</p>}
         <div className="crm30-actions"><button type="button" className="crm30-neutral" disabled={busy} onClick={() => dialog.current?.close()}>Hủy</button>
-          <button className="crm30-reject-confirm" disabled={busy || !reason.trim()}>
+          <button className="crm30-reject-confirm" disabled={busy || !reasonCategory || !reason.trim()}>
             {busy && <LoaderCircle className="motion-busy-icon" size={16} aria-hidden="true" />}
             {busy ? 'Đang xử lý…' : 'Xác nhận từ chối'}
           </button></div>
