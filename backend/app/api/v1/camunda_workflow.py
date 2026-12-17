@@ -52,6 +52,8 @@ from app.services.copilot_engine import (  # noqa: E402
     build_manual_fallback,
     get_max_monthly_calls,
     get_max_monthly_packages,
+    is_ai_generation_enabled,
+    get_ai_generation_disabled_reason,
     run_copilot_pipeline,
 )
 from app.services.procedural_whitelist import (  # noqa: E402
@@ -153,6 +155,41 @@ async def analyze_with_camunda_workflow(
     This is the single `POST /api/copilot/analyze` handler: it uses the shared DB session
     (real retriever + saved `copilot_packages`) exactly like the legacy copilot router.
     """
+    # CRM-119 / SEC-08: chặn ngay tại API trước khi vào pipeline.
+    # Engine vẫn tự kiểm tra lần nữa để bảo vệ mọi caller nội bộ khác.
+    try:
+        ai_enabled = await is_ai_generation_enabled(db)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_KILL_SWITCH_UNAVAILABLE",
+                "status": "HOLD",
+                "reason": "Cannot verify AI emergency control because the database is unavailable.",
+                "message": "Không thể xác minh trạng thái Kill Switch. Hệ thống đã chặn yêu cầu AI để đảm bảo an toàn.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt hoặc chuyển cấp kỹ sư trực."
+                }
+            },
+        ) from exc
+
+    if not ai_enabled:
+        reason = (await get_ai_generation_disabled_reason(db) or "").strip()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_EMERGENCY_DISABLED",
+                "status": "HOLD",
+                "reason": reason or "AI generation has been disabled by an administrator.",
+                "message": "Không gửi yêu cầu tới AI provider. Vui lòng tra cứu Kho tri thức thủ công hoặc chuyển cấp kỹ sư trực.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt theo model, mã lỗi và Serial thiết bị.",
+                },
+            },
+        )
+
     try:
         package = await run_copilot_pipeline(
             ticket_description=payload.ticket_description,
@@ -163,6 +200,20 @@ async def analyze_with_camunda_workflow(
             internal_notes=payload.internal_notes,
             approved_commercial_decision=payload.approved_commercial_decision,
         )
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_KILL_SWITCH_UNAVAILABLE",
+                "status": "HOLD",
+                "reason": "Cannot verify AI emergency control.",
+                "message": "Không thể xác minh trạng thái Kill Switch. Yêu cầu AI đã bị chặn.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt hoặc chuyển cấp kỹ sư trực."
+                }
+            },
+        ) from exc
     except (
         auth_service.PolicyServiceUnavailableError,
         revocation_repository.RevocationStoreUnavailableError,
@@ -171,8 +222,13 @@ async def analyze_with_camunda_workflow(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
-    result = package.model_dump(mode="json")
 
+    # run_copilot_pipeline returns a Pydantic package, not a dict.
+    result = (
+        package.model_dump(mode="json")
+        if hasattr(package, "model_dump")
+        else dict(package)
+    )
     if payload.ticket_id:
         cache_copilot_package(str(payload.ticket_id), result)
 
