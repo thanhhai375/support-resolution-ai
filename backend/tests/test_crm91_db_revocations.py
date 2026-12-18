@@ -285,6 +285,7 @@ def test_revocations_and_cache_cleanup_persist_across_restart_and_block_generate
 
     # Also logout a separate token to verify durable token_hash persistence in `revoked_tokens`
     temp_staff_token = login_token("staff91@songnhat.vn", "Staff91@123")
+    assert temp_staff_token != staff_token
     logout_res = client.post("/api/auth/logout", headers={"Authorization": f"Bearer {temp_staff_token}"})
     assert logout_res.status_code == 200
 
