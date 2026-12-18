@@ -256,3 +256,69 @@ The OPS-04 isolated rehearsal recorded in [CRM-99 verification report](./CRM-99-
 The restore target was the isolated DEMO/test database `songnhat_ops04_test`; neither `songnhat_copilot` nor `songnhat_ops08_verify` was used as a restore target. The same synthetic ledger was replayed twice. After the second replay, the database still contained one completed ledger, one matching revoked entity, and one withdrawn passage. Five FK constraints were validated and five corresponding orphan checks returned zero.
 
 This is technical rehearsal evidence only. It does not close the Exit Acceptance checklist in Section 7, establish Production recovery, prove external cache invalidation, or satisfy recipient acknowledgement, secure transfer, access revocation, provider deletion, full-system recovery or formal RTO/RPO acceptance. Keep the relevant Exit Acceptance items OPEN until their separate evidence and authorized approvals exist.
+
+## 12. CRM-125 Production OPS-08 Exit Export verification — 2026-12-18
+
+This section records the Production export verification. It supplements, and does not replace, the earlier isolated DEMO evidence in Section 10.
+
+**Environment:** Production Docker Compose; database `songnhat_copilot`.
+
+**Endpoint:** `GET /api/v1/admin/exit-export?format=zip`.
+
+### 12.1. Exported dataset counts
+
+| Dataset | Exported records | Result |
+|---|---:|---|
+| `cases.json` | 19 | PASS |
+| `knowledge_references.json` | 38 | PASS |
+| `mappings.json` | 19 | PASS |
+| `versions.json` | 1 metadata object | PASS |
+| `audit_logs.json` | 90 | PASS |
+
+The audit count represents exported entries, including package telemetry where applicable; it is not necessarily the physical PostgreSQL `audit_logs` row count.
+
+### 12.2. Independent verification
+
+| Check | Result |
+|---|---|
+| Neutral verifier | PASS |
+| Process exit code | 0 |
+| Case, knowledge and package IDs unique | PASS |
+| Ticket links valid | PASS |
+| Citation-to-passage links valid | PASS |
+| Citation ID lists match | PASS |
+| Knowledge versions covered | PASS |
+| SQLite `PRAGMA integrity_check` | `ok` |
+| SQLite `PRAGMA foreign_key_check` | 0 violations |
+
+### 12.3. Production evidence
+
+Evidence directory: `evidence/CRM-125/`.
+
+| Artifact | File / value |
+|---|---|
+| Production ZIP | `CRM125-PRODUCTION-exit-export.zip` |
+| SHA-256 | `82EF6DD907658E800F1E65B31FE89DD23BE43B54B2AB5D636A8181A677DB5984` |
+| Neutral SQLite | `CRM125-PRODUCTION-neutral.sqlite3` |
+| Verification report | `CRM125-PRODUCTION-verification.json` |
+
+### 12.4. Interpretation and remaining handover work
+
+**Production OPS-08 technical verification: PASS.** All five required datasets contain records and the independent verifier and SQLite checks passed.
+
+This does not establish a complete system handover. The export does not include every operational table, user/access state, attachments, external files or Operaton runtime state. Product/category references and polymorphic audit resource references also remain outside the verifier's asserted foreign-key scope.
+
+The Exit Acceptance items in Section 7 remain OPEN until their separate evidence and authorized approvals exist, including supplemental data exports, secure transfer, recipient acknowledgement, access revocation, provider deletion and formal recovery acceptance.
+
+### Latest isolated restore execution — 2026-12-18
+
+A separate OPS-04 restore execution was completed using container `crm125-ops04-restore-test`, database `songnhat_copilot`, and PostgreSQL role `postgres`. This was an isolated test container, not Production.
+
+- Backup checksum and `pg_restore --list`: PASS.
+- Restore script: PASS, exit code 0; reported duration 2 seconds.
+- Restored state: 18 tables, 38 knowledge passages, 19 tickets.
+- Synthetic deletion-ledger replay: `SYNCED=1; REPLAYED=1; AFFECTED_TARGETS=1`.
+- Passage `050b813f-b10e-59d3-a454-4b366c5c7541` (`SD700-UM-V3`) was withdrawn and its ledger reached `COMPLETED`.
+- All five restored FK constraints had `convalidated=true`.
+
+No separate orphan-row scan or second replay was performed in this latest execution. The reported duration is not an end-to-end Production RTO measurement. No Production database was restored or modified.

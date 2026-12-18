@@ -349,3 +349,64 @@ The neutral verifier also reported the known scope limitations: `product_id` and
 This closes the earlier empty-dataset limitation for the tested DEMO dataset. It does not establish that actual customer or Production data is complete, nor does it prove a full-system backup or a completed customer exit/handover. Production data completeness, supplemental assets, recipient acknowledgement, access revocation, provider deletion and formal RTO/RPO remain separate acceptance activities.
 
 The ZIP, neutral SQLite, verifier report and any database backups remain outside Git. Do not commit data-bearing evidence artifacts.
+
+## 9. CRM-125 Production Exit Export verification — 2026-12-18
+
+**Environment:** Production Docker Compose; database `songnhat_copilot`.
+**Export endpoint:** `GET /api/v1/admin/exit-export?format=zip`.
+
+### 9.1. Production dataset counts
+
+| Dataset | Exported records | Acceptance |
+|---|---:|---|
+| `cases.json` | 19 | PASS (> 0) |
+| `knowledge_references.json` | 38 | PASS (> 0) |
+| `mappings.json` | 19 | PASS (> 0) |
+| `versions.json` | 1 metadata object | PASS (> 0) |
+| `audit_logs.json` | 90 | PASS (> 0) |
+
+The `audit_logs` count represents exported entries, including package telemetry where applicable; it is not necessarily the physical PostgreSQL `audit_logs` row count.
+
+### 9.2. Neutral verifier result
+
+The neutral verifier `scripts/verify_exit_export.py` was run against the Production ZIP using Python Standard Library only.
+
+| Check | Production result |
+|---|---|
+| Verifier result | PASS |
+| Process exit code | 0 |
+| Case IDs unique | PASS |
+| Knowledge IDs unique | PASS |
+| Package IDs unique | PASS |
+| Ticket links valid | PASS |
+| Citation-to-passage links valid | PASS |
+| Citation ID lists match | PASS |
+| Knowledge versions covered | PASS |
+| Neutral SQLite created | PASS |
+| Neutral SQLite size | 176,128 bytes |
+
+### 9.3. Independent SQLite checks
+
+The imported neutral SQLite database was reopened and checked independently.
+
+| Check | Result |
+|---|---|
+| `PRAGMA integrity_check` | `ok` |
+| `PRAGMA foreign_key_check` | 0 violations |
+
+### 9.4. Production evidence artifacts
+
+Evidence directory: `evidence/CRM-125/`.
+
+| Artifact | File / value |
+|---|---|
+| Production export ZIP | `CRM125-PRODUCTION-exit-export.zip` |
+| ZIP SHA-256 | `82EF6DD907658E800F1E65B31FE89DD23BE43B54B2AB5D636A8181A677DB5984` |
+| Neutral SQLite | `CRM125-PRODUCTION-neutral.sqlite3` |
+| Verification report | `CRM125-PRODUCTION-verification.json` |
+
+### 9.5. Acceptance assessment
+
+**CRM-125 OPS-08 Production verification: PASS.** All five exported datasets are non-empty. The neutral verifier returned `PASS` with exit code 0. Ticket, citation and knowledge-version linkage checks passed. Independent SQLite integrity and foreign-key checks also passed.
+
+Known scope limitations remain: `product_id` and `category_id` reference tables outside the five OPS-08 datasets, and `audit_logs.resource_id` is polymorphic rather than a conventional foreign key. This export is not a full-system backup.

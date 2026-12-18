@@ -616,3 +616,78 @@ Known limits remain explicit: `product_id` and `category_id` refer to reference 
 This result resolves the prior empty-dataset limitation for this DEMO test dataset. It does not establish Production/customer-data completeness, supplemental asset export, recipient acknowledgement, provider deletion, full-system recovery, or formal RTO/RPO achievement.
 
 The refreshed ZIP and all data-bearing evidence remain outside Git. The earlier empty-dataset result is retained as historical evidence and must not be presented as the latest result.
+
+## 14. CRM-125 Production OPS-08 verification — 2026-12-18
+
+This section supplements the historical CRM-99 and populated DEMO snapshots. It records a separate export generated from the Production application and verified independently. Earlier snapshots are retained unchanged.
+
+**Environment:** Production Docker Compose; database `songnhat_copilot`.
+**Endpoint:** `GET /api/v1/admin/exit-export?format=zip`.
+
+### 14.1. Production dataset counts
+
+| OPS-08 dataset | Exported records | Non-empty |
+|---|---:|---|
+| cases | 19 | PASS |
+| knowledge_references | 38 | PASS |
+| mappings | 19 | PASS |
+| versions | 1 | PASS |
+| audit_logs | 90 | PASS |
+
+The `audit_logs` count is the number of exported entries and must not be interpreted automatically as the physical source-table row count.
+
+### 14.2. Independent verification
+
+| Check | Production result |
+|---|---|
+| Neutral verifier | PASS |
+| Process exit code | 0 |
+| Case IDs unique | PASS |
+| Knowledge IDs unique | PASS |
+| Package IDs unique | PASS |
+| Ticket links valid | PASS |
+| Citation-to-passage links valid | PASS |
+| Citation ID lists match | PASS |
+| Knowledge versions covered | PASS |
+| SQLite `PRAGMA integrity_check` | `ok` |
+| SQLite `PRAGMA foreign_key_check` | 0 violations |
+| Neutral SQLite size | 176,128 bytes |
+
+### 14.3. Evidence and checksum
+
+| Artifact | Value |
+|---|---|
+| Production ZIP | `evidence/CRM-125/CRM125-PRODUCTION-exit-export.zip` |
+| SHA-256 | `82EF6DD907658E800F1E65B31FE89DD23BE43B54B2AB5D636A8181A677DB5984` |
+| Neutral SQLite | `evidence/CRM-125/CRM125-PRODUCTION-neutral.sqlite3` |
+| Verifier report | `evidence/CRM-125/CRM125-PRODUCTION-verification.json` |
+
+### 14.4. CRM-125 OPS-08 assessment
+
+**OPS-08 Production verification: PASS.** Unlike the earlier empty CRM-99 export and isolated DEMO snapshots, this Production export contains non-empty records in all five required datasets. The neutral verifier and independent SQLite checks passed.
+
+This result establishes successful export and validation of the observed Production data. It does not by itself establish that the export contains every category of system data outside the OPS-08 contract, or prove full-system restoration, RTO/RPO, or off-site backup custody.
+
+### 12.6. Latest isolated restore execution — 2026-12-18
+
+A separate execution of `scripts/restore_db.ps1` was completed in the isolated container `crm125-ops04-restore-test`, targeting database `songnhat_copilot` with PostgreSQL role `postgres`. This is distinct from the earlier `songnhat_ops04_test` rehearsal described above.
+
+| Check | Latest observed result |
+|---|---|
+| Backup checksum | PASS — `6826df0e81a7615ae69fcf72d7a42668f0a16bc943ea3f11d506b7f2f41a53d6` |
+| `pg_restore --list` | PASS |
+| Restore command | PASS — `--no-owner --no-acl --exit-on-error` |
+| Restore script duration | 2 seconds |
+| Restored tables | 18 |
+| Knowledge passages | 38 |
+| Tickets | 19 |
+| Deletion ledgers after replay | 1 |
+| Ledger replay | `SYNCED=1; REPLAYED=1; AFFECTED_TARGETS=1` |
+| Affected targets | 1 knowledge passage; 0 tickets; 0 customer links; 0 case events |
+| Script result | PASS; exit code 0 |
+
+The synthetic `KNOWLEDGE_PASSAGE / WITHDRAW` record targeted passage `050b813f-b10e-59d3-a454-4b366c5c7541` (`SD700-UM-V3`). Post-restore inspection confirmed `is_approved=false`, approval fields NULL, metadata `status=withdrawn`, `effective_status=withdrawn`, and `revoked=true`. The matching deletion-ledger row had status `COMPLETED`.
+
+All five restored foreign-key constraints had `convalidated=true`. A separate orphan-row scan and a second replay were not performed as part of this latest execution; no such results are claimed here.
+
+The 2-second duration is the script-reported execution time in an isolated test container, not a measured end-to-end Production RTO. No Production database was restored or modified.

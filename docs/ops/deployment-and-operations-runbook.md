@@ -567,6 +567,20 @@ if ($enabled.enabled -ne $true) { throw "Kill-Switch re-enable was not confirmed
 
 After either transition, verify the returned state, re-read with GET, inspect the corresponding audit record, record actor/time/reason/change reference, and perform an approved smoke test. Do not re-enable automatically when the incident clears; require explicit incident-owner approval. Keep the control enabled only when AI generation is approved for service.
 
+#### SEC-08 automated test evidence — 2026-12-18
+
+Targeted regression tests:
+
+```powershell
+python -m pytest -q tests/test_crm119_ai_kill_switch.py
+```
+Result: **5 passed, 2 warnings in 7.21s**.
+
+Coverage includes enabled-state behavior, disabled-state reason handling, fail-closed behavior when the control row is missing, database connection failure, and API HOLD response without invoking the AI pipeline.
+
+These are automated isolated tests; they do not constitute an operational disable/verify/re-enable drill against a running environment. Production Kill-Switch state was not changed. The authorized non-production drill and corresponding audit evidence remain outstanding.
+
+---
 ### 13.4. Final DEL-04 handover checklist
 
 - [ ] Approved release/tag, Compose files and immutable image digests recorded.
@@ -574,11 +588,24 @@ After either transition, verify the returned state, re-read with GET, inspect th
 - [ ] One-command Compose startup executed; four long-running services healthy and `db-init` exited `0` (attach timestamped runtime evidence).
 - [ ] Backend, Operaton and Frontend smoke tests completed.
 - [ ] SEC-08 Kill-Switch GET status checked; authorized disable/verify/re-enable drill completed in a non-production test window, with audit evidence and approval recorded. Do not toggle Production solely to satisfy a checklist.
-- [ ] OPS-08 latest populated DEMO evidence is recorded in [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md); Production/customer data completeness remains a separate sign-off.
-- [ ] OPS-04 backup checksum, isolated restore and tested synthetic ledger replay evidence recorded; RTO/RPO claims remain limited to measured exercises.
+- [x] OPS-08 Production Exit Export verified on 2026-12-18: all five datasets non-empty; neutral verifier PASS (exit 0); SQLite integrity_check and foreign_key_check PASS. Evidence and checksum are recorded in [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md). This confirms the exported datasets only, not full-system handover.
+- [x] OPS-04 backup checksum, isolated restore and synthetic ledger replay evidence recorded for isolated test data; RTO/RPO claims remain limited to measured exercises.
 - [ ] `.env`, `.env.production`, credentials, JWT/API keys and tokens are not tracked or staged; `git check-ignore` confirms local env files are ignored.
 - [ ] Local backup dumps, `.ledger.csv`, export ZIPs, neutral SQLite files, verifier JSON and synthetic customer/sample data are not tracked or staged.
 - [ ] Review `git status --short`, `git diff --cached --name-only` and staged diff before every commit; reject any secret or data-bearing artifact.
 - [ ] Off-host backup, monitoring/alerting, owner/on-call and recipient/provider handover evidence are attached or explicitly marked outstanding.
 
 **Review status:** Documentation and procedures are recorded. Runtime health, an executed SEC-08 drill, Production secret readiness, external backup custody and formal Exit Acceptance must only be marked complete when their separate evidence exists.
+
+### Latest isolated restore execution — 2026-12-18
+
+A separate execution of `scripts/restore_db.ps1` used container `crm125-ops04-restore-test`, database `songnhat_copilot`, and PostgreSQL role `postgres`. It did not target Production.
+
+- Backup checksum and `pg_restore --list`: PASS.
+- Restore script: PASS, exit code 0; reported duration 2 seconds.
+- Restored state: 18 tables, 38 knowledge passages, 19 tickets.
+- Synthetic ledger replay: `SYNCED=1; REPLAYED=1; AFFECTED_TARGETS=1`.
+- Target passage `050b813f-b10e-59d3-a454-4b366c5c7541` (`SD700-UM-V3`) was withdrawn; its ledger status was `COMPLETED`.
+- All five restored FK constraints had `convalidated=true`.
+
+This latest execution did not include a separate orphan-row scan or a second replay. The 2-second script duration is not an end-to-end Production RTO measurement. No Production database was restored or modified.
