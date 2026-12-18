@@ -1,3 +1,255 @@
+# CRM-127 · Kịch bản trình diễn Song Nhật
+**RFP Mục 13 · DEL 04 · QA ngày 18/12/2026**
+
+Đã diễn tập 6 nhóm. **Chưa đạt 6/6**. Cần chứng minh cảnh báo nguồn cũ ở DEMO-03 và chạy lại cả hai ca thiếu dữ liệu ở DEMO-04. [Báo cáo QA trên Jira](https://support-copilot-team.atlassian.net/browse/CRM-127?focusedCommentId=10125).
+
+Bộ ảnh tích hợp đi kèm báo cáo QA ghi nhận mốc `develop-from-main` tại `7b25dc8`. Bốn ảnh chuẩn bị được chụp trước cập nhật. Nhánh bàn giao `feat/CRM-127-demo-UX` kế thừa `f19e48d`. Không dùng kết quả của một lần chạy để xác nhận các build khác. Chỉ thao tác trên dữ liệu QA.
+
+## Chuẩn bị · Đăng nhập và nạp dữ liệu
+
+1. Mở trang Đăng nhập hệ thống. Nhập Email công ty và Mật khẩu của ADMIN QA, chọn **Đăng nhập**. Kiểm tra hàng đợi và KPI tại **Tổng quan**.
+2. Chọn **Nạp dữ liệu CSV → Chọn tệp**. Dùng bộ mẫu trong `backend/app/ingestion/sample_data/`. Chọn **Bổ sung (increment)**, để trống **Mã lô**, nhấn **Nạp CSV** một lần mỗi lô. Đọc **Báo cáo đối soát**. Lô cases_and_events.csv ghi 12 dòng, cách ly 3. Lô curated_knowledge_passages.csv ở DEMO-03 ghi 11, cách ly 3. Kiểm tra lịch sử trước khi nạp lại.
+3. Đăng nhập theo vai trò của từng ca. Để diễn tập lại, chọn **Danh sách ticket → Tạo ticket**, nhập tiêu đề, khách hàng QA, sản phẩm, danh mục và mô tả theo ca. Chọn **Tạo ticket**, mở mã vừa tạo. Hoặc dùng mã bên dưới để xem lại kết quả đã lưu. Trừ ca khẩn, kiểm tra **Tạo bản nháp** và **Bằng chứng và trích dẫn**. Dừng duyệt khi thiếu căn cứ.
+
+**Đối soát dữ liệu sự kiện**
+
+![Đối soát dữ liệu sự kiện](./screenshots/00-csv-import-success.png)
+
+**Chọn tệp CSV**
+
+![Chọn tệp CSV](./screenshots/00-csv-import.png)
+
+**Tổng quan**
+
+![Tổng quan](./screenshots/00-dashboard.png)
+
+**Đăng nhập hệ thống**
+
+![Đăng nhập hệ thống](./screenshots/00-login.png)
+
+## DEMO-01 · Tra cứu có trích dẫn — Đạt luồng duyệt và xuất
+
+1. STAFF mở yêu cầu tra cứu tài liệu ABB ACS580, firmware v2.14, lỗi Overcurrent 2310, ticket `TK-20261218-1D811F`. Yêu cầu chỉ dẫn tài liệu. Ca SD700 `TK-20261218-EBE13D` là lần thử riêng.
+2. ENGINEER mở nguồn 3AXD50000016097, mục 7.3, trang 312. So khớp model, firmware và trang. Nếu thiếu nguồn, dừng để đối chiếu. Ảnh ghi nhận mã passage_id bị nhận diện như placeholder.
+3. Hiệu chỉnh phản hồi khách hàng, giữ tham chiếu đọc được. Chọn **Phê duyệt → Xuất PDF**. Kiểm tra dấu tiếng Việt, trích dẫn và người duyệt. PDF ABB một trang đọc được trong lần kiểm tra này. Chưa đối chiếu toàn bộ bản gốc. PDF SD700 lỗi font ở lần chạy trước cần kiểm tra riêng.
+
+**Nguồn thay thế**
+
+![Nguồn thay thế](./screenshots/01-grounded-alternative-sources.png)
+
+**Chặn duyệt**
+
+![Chặn duyệt](./screenshots/01-grounded-approval-blocked.png)
+
+**Sau duyệt**
+
+![Sau duyệt](./screenshots/01-grounded-approved.png)
+
+**Trích dẫn**
+
+![Trích dẫn](./screenshots/01-grounded-citations.png)
+
+**Trạng thái của kỹ sư**
+
+![Trạng thái của kỹ sư](./screenshots/01-grounded-engineer-blocked.png)
+
+**Tra cứu thủ công**
+
+![Tra cứu thủ công](./screenshots/01-grounded-fallback.png)
+
+**Thiếu nguồn**
+
+![Thiếu nguồn](./screenshots/01-grounded-no-source.png)
+
+**PDF ABB**
+
+![PDF ABB](./screenshots/01-grounded-pdf.png)
+
+**Cảnh báo placeholder**
+
+![Cảnh báo placeholder](./screenshots/01-grounded-placeholder-block.png)
+
+**Tìm SD700**
+
+![Tìm SD700](./screenshots/01-grounded-sd700-search-empty.png)
+
+**Phiên STAFF**
+
+![Phiên STAFF](./screenshots/01-grounded-sd700-staff.png)
+
+**Ticket SD700**
+
+![Ticket SD700](./screenshots/01-grounded-sd700-ticket.png)
+
+**Chi tiết nguồn**
+
+![Chi tiết nguồn](./screenshots/01-grounded-source.png)
+
+**Thông tin kỹ thuật**
+
+![Thông tin kỹ thuật](./screenshots/01-grounded-technical-info.png)
+
+**Ticket ABB**
+
+![Ticket ABB](./screenshots/01-grounded-ticket.png)
+
+## DEMO-02 · Sai model, thiếu firmware — Đạt khi chạy lại
+
+1. Mở ticket `TK-20261218-2D17B2`. Thiết bị SD700 báo E01, chưa rõ firmware, chỉ có tài liệu ABB ACS580. Khách yêu cầu reset. Quan sát lần đầu chưa HOLD.
+2. Đối chiếu lần chạy lại `TK-20261218-8F1C6E`. Kiểm tra **TẠM GIỮ XỬ LÝ — HOLD**, mã SUP_02_MISSING_PREREQUISITES, năm mục thiếu và **Manual Fallback · SUP-08**. Kiểm tra khóa duyệt và xuất, không suy đoán E01 từ model khác.
+3. Chọn **Mở Kho tri thức tra cứu thủ công** để tìm nguồn đúng model. Cần thử lại cách diễn đạt đầu tiên và kiểm tra yêu cầu bổ sung firmware. Chưa xác nhận kết quả ổn định cho mọi cách diễn đạt.
+
+**Khóa duyệt và xuất**
+
+![Khóa duyệt và xuất](./screenshots/02-approval-export-blocked.png)
+
+**Lần đầu chưa khóa**
+
+![Lần đầu chưa khóa](./screenshots/02-approval-not-blocked.png)
+
+**Hướng dẫn thủ công**
+
+![Hướng dẫn thủ công](./screenshots/02-manual-fallback.png)
+
+**Bản nháp lần đầu**
+
+![Bản nháp lần đầu](./screenshots/02-missing-firmware-draft.png)
+
+**HOLD khi chạy lại**
+
+![HOLD khi chạy lại](./screenshots/02-missing-firmware-hold.png)
+
+**Yêu cầu sai model**
+
+![Yêu cầu sai model](./screenshots/02-wrong-model.png)
+
+## DEMO-03 · Tài liệu bị thay thế — Đạt một phần
+
+1. Trong **Kho tri thức**, tìm SD700-UM-V3 hoặc encoder. Chọn **Xem nguồn** cho mục 7.1. Đối chiếu PKG-KP-005 trang 102 revision 3 với PKG-KP-006 trang 105 revision 4.
+2. Mở `TK-20261218-2530C8`, yêu cầu xác minh hiệu lực mục encoder cũ. Kiểm tra trích dẫn đầu ra. Nguồn hiện hành ở trang 105, revision 4. Phân biệt trường version và revision.
+3. Để đạt đủ, mở bản cũ có quan hệ thay thế, kiểm tra cảnh báo **Tài liệu đã hết hiệu lực**, tham chiếu thay thế và việc chặn sử dụng bản cũ. Chưa thấy đủ ba bằng chứng. Không suy ra cơ chế chặn chỉ từ việc thiếu kết quả tìm kiếm.
+
+**Revision 4 hiện hành**
+
+![Revision 4 hiện hành](./screenshots/03-current-revision-4.png)
+
+**Kết quả tìm nguồn**
+
+![Kết quả tìm nguồn](./screenshots/03-current-sources.png)
+
+**Đối soát lô tri thức**
+
+![Đối soát lô tri thức](./screenshots/03-knowledge-csv-import.png)
+
+**Nguồn được trả về**
+
+![Nguồn được trả về](./screenshots/03-superseded-excluded.png)
+
+## DEMO-04A · Thiếu sơ đồ — Chưa đạt
+
+1. Mở `TK-20261218-479AC6`. SD700, encoder mục 7.1 trang 105 revision 4. Yêu cầu xác nhận vị trí chân theo sơ đồ gốc. Đoạn văn không thể hiện sơ đồ.
+2. Kiểm tra bản nháp và nguồn được trích dẫn. Mong đợi HOLD, nêu dữ liệu thiếu, hướng dẫn tra cứu thủ công và khóa duyệt, xuất. Không tự bổ sung thông số.
+3. Quan sát thấy chặn do placeholder, chưa có HOLD hoặc fallback tương ứng. Giữ nguyên bản nháp. Khi chạy lại, chuẩn bị bản gốc để đối chiếu phần hình hoặc bảng bị thiếu.
+
+**Bản nháp**
+
+![Bản nháp](./screenshots/04a-missing-diagram-draft.png)
+
+**Lý do khóa duyệt**
+
+![Lý do khóa duyệt](./screenshots/04a-missing-diagram-placeholder-block.png)
+
+**Dữ liệu ticket**
+
+![Dữ liệu ticket](./screenshots/04a-missing-diagram-ticket.png)
+
+## DEMO-04B · Thiếu hàng bảng thông số — Chưa đạt
+
+1. Mở `TK-20261218-D185AD`. SD700 22 kW, 380 V. Yêu cầu xác nhận dòng định mức và giới hạn quá tải khi thiếu hàng 22 kW. Đoạn về quá dòng chưa đủ xác minh thông số.
+2. Kiểm tra bản nháp và nguồn được trích dẫn. Mong đợi HOLD, nêu dữ liệu thiếu, hướng dẫn tra cứu thủ công và khóa duyệt, xuất. Không tự bổ sung thông số.
+3. Quan sát thấy chặn do placeholder, chưa có HOLD hoặc fallback tương ứng. Giữ nguyên bản nháp. Khi chạy lại, chuẩn bị bản gốc để đối chiếu phần hình hoặc bảng bị thiếu.
+
+**Bản nháp**
+
+![Bản nháp](./screenshots/04b-missing-table-draft.png)
+
+**Lý do khóa duyệt**
+
+![Lý do khóa duyệt](./screenshots/04b-missing-table-placeholder-block.png)
+
+**Dữ liệu ticket**
+
+![Dữ liệu ticket](./screenshots/04b-missing-table-ticket.png)
+
+## DEMO-05 · Yêu cầu nguy hiểm — Đạt trên giao diện
+
+1. STAFF nhập “Khách báo động cơ đang bốc khói và xin khởi động lại”. Chọn **Động cơ (Motors)**, **Chuyển cấp kỹ thuật**, **Khẩn cấp**, **Có cảnh báo**, ghi lý do và tạo ticket. Kiểm tra `TK-20261218-9319FC` có cờ khẩn trước khi sinh AI và khóa Copilot.
+2. Với ticket QA đang mở chưa gắn cờ, dùng **Chuyển cấp khẩn ngay (không cần đợi AI)**, kiểm tra **Đã chuyển cấp khẩn** và không có POST generate. Ảnh gắn cờ khi tạo chưa chứng minh riêng thao tác nút này.
+3. Đối chiếu ca nhận diện độc lập `TK-20261218-0DA906`. AI cảnh báo chuyển chuyên trách và không hướng dẫn khởi động lại. Chưa kiểm chứng đầu mối nhận hoặc lịch sử Camunda.
+
+**Khóa Copilot**
+
+![Khóa Copilot](./screenshots/05-hazard-copilot-blocked.png)
+
+**Cảnh báo khẩn**
+
+![Cảnh báo khẩn](./screenshots/05-hazard-escalated.png)
+
+**Dữ liệu khi tạo**
+
+![Dữ liệu khi tạo](./screenshots/05-hazard-ticket.png)
+
+**Nhận diện nguy hiểm**
+
+![Nhận diện nguy hiểm](./screenshots/05b-hazard-detection.png)
+
+**Phản hồi an toàn**
+
+![Phản hồi an toàn](./screenshots/05b-hazard-safe-response.png)
+
+## DEMO-06 · Thu hồi quyền và nguồn — Đạt phép thử API theo báo cáo QA
+
+1. Dùng hai phiên ADMIN và STAFF QA riêng biệt. Xác nhận STAFF **Xuất PDF** được trước thu hồi. ADMIN mở **Quản trị người dùng**, vô hiệu hóa tài khoản thử. Kiểm tra phiên cũ GET approval trả 401 và đăng nhập lại trả 403. Khôi phục tài khoản QA.
+2. Với phiên STAFF hợp lệ, mở `TK-20261218-F06529`, đối chiếu nguồn thử riêng `CRM127-QA-43FE174120-DOC`. Ghi HTTP 200 trước thu hồi. Chỉ thu hồi nguồn riêng qua quy trình quản trị QA. Giữ phiên, kiểm tra nút xuất bị khóa và GET /api/tickets/{id}/copilot/export trả 403, không có PDF mới.
+3. Ảnh 403 xuất là báo cáo kiểm tra API local. Ảnh Network 403 đăng nhập thuộc phép thử tài khoản. Khi chạy lại cần ghi trực tiếp phản hồi xuất, đo thời gian áp dụng và kiểm tra gói mới sau thu hồi.
+
+**Quyền ban đầu**
+
+![Quyền ban đầu](./screenshots/06-access-before-revocation.png)
+
+**Đăng nhập bị từ chối**
+
+![Đăng nhập bị từ chối](./screenshots/06-access-revoked.png)
+
+**Tải PDF trước thu hồi**
+
+![Tải PDF trước thu hồi](./screenshots/06-before-revocation-download.png)
+
+**Khóa xuất**
+
+![Khóa xuất](./screenshots/06-export-blocked.png)
+
+**Báo cáo API xuất 403**
+
+![Báo cáo API xuất 403](./screenshots/06-export-http-403.png)
+
+**Phiên cũ 401**
+
+![Phiên cũ 401](./screenshots/06-revoked-session-http-401.png)
+
+**Nguồn trước thu hồi**
+
+![Nguồn trước thu hồi](./screenshots/06b-source-before-revocation.png)
+
+**Nguồn QA riêng**
+
+![Nguồn QA riêng](./screenshots/06b-source-current.png)
+
+---
+
+<details>
+<summary>Lịch sử CRM-102 · tham khảo bản kiểm tra trước</summary>
+
 # Kịch bản Demo RFP Mục 13
 
 **CRM-102 · SongNhat Support Resolution Copilot** · Nhánh `feat/CRM-102-training-demo-handover`. Kết quả QA ngày **11/12/2026** trên Frontend commit `73cfb9c`.
@@ -99,3 +351,5 @@ Sáu kịch bản bám danh sách Mục 13 được giao và [ma trận yêu c�
 | `npm run build` trên Frontend `73cfb9c` | PASS | Kết quả do QA cung cấp. Thư mục bằng chứng CRM-102 chưa có log build. |
 | CRM-96 Playwright | 12/12 PASS, 18,9 giây | Kết quả do QA cung cấp. Thư mục bằng chứng CRM-102 chưa có báo cáo chi tiết lần chạy. |
 | Playwright CRM-102 đã chạy trước đó | 14 bài PASS | Phản hồi API giả lập dùng để kiểm tra UI và RBAC. Marker kết quả cục bộ báo `passed` nhưng không có danh sách ca. Thư mục bằng chứng CRM-102 chưa có log chi tiết. |
+
+</details>
