@@ -248,3 +248,11 @@ It does not demonstrate:
 The five-dataset ZIP must therefore be treated as a logical Exit Export artifact, not as a complete system backup or a complete exit/handover package.
 
 Final Exit Acceptance remains subject to the approvals, supplemental exports, OPS-04 restore rehearsal, secure transfer, recipient acknowledgement, access revocation and deletion evidence defined in Sections 1–8.
+
+## 11. OPS-04 restore rehearsal evidence update — 2026-12-18
+
+The OPS-04 isolated rehearsal recorded in [CRM-99 verification report](./CRM-99-verification-report.md), Section 12, achieved technical PASS for the tested custom-format PostgreSQL backup/restore and one synthetic `KNOWLEDGE_PASSAGE / WITHDRAW` deletion-ledger replay.
+
+The restore target was the isolated DEMO/test database `songnhat_ops04_test`; neither `songnhat_copilot` nor `songnhat_ops08_verify` was used as a restore target. The same synthetic ledger was replayed twice. After the second replay, the database still contained one completed ledger, one matching revoked entity, and one withdrawn passage. Five FK constraints were validated and five corresponding orphan checks returned zero.
+
+This is technical rehearsal evidence only. It does not close the Exit Acceptance checklist in Section 7, establish Production recovery, prove external cache invalidation, or satisfy recipient acknowledgement, secure transfer, access revocation, provider deletion, full-system recovery or formal RTO/RPO acceptance. Keep the relevant Exit Acceptance items OPEN until their separate evidence and authorized approvals exist.

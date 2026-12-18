@@ -441,3 +441,39 @@ The OPS-08 ZIP is a logical export of the five listed datasets. It is not a comp
 Before accepting a Production exit/handover, separately verify the required database backup, attachments and files, user and access data, revocation state, configuration and secrets handover, and Operaton runtime/process data according to the approved scope.
 
 Production verification, full restore rehearsal, and timed RTO/RPO measurements remain separate acceptance activities. Do not mark them PASS based on this DEMO test.
+
+## OPS-04 isolated restore rehearsal result — 2026-12-18
+
+The following is a recorded technical rehearsal result, not a replacement for a Production change plan or a Production DR exercise.
+
+### Rehearsal scope
+
+- Source snapshot: `songnhat_copilot` (approved CRM-124 DEMO/sample dataset at backup time).
+- Backup: `backups/songnhat_copilot_20261218_001955.dump`.
+- SHA-256: `6826df0e81a7615ae69fcf72d7a42668f0a16bc943ea3f11d506b7f2f41a53d6`.
+- Companion ledger CSV: `backups/songnhat_copilot_20261218_001955.ledger.csv` (0 rows at snapshot time).
+- Restore target: `songnhat_ops04_test` only.
+- Synthetic replay input: `backups/ops04-synthetic-test-ledger.csv`.
+- The application database `songnhat_copilot` and OPS-08 verification database `songnhat_ops08_verify` were not restore targets.
+
+### Observed outcome
+
+1. Check the backup SHA-256 and inspect the archive with `pg_restore --list`.
+2. Restore using `scripts/restore_db.ps1`, explicitly setting `-PostgresDb songnhat_ops04_test` and supplying the synthetic ledger with `-LedgerFile`.
+3. Confirm the restore script reports success and the expected replay summary: `SYNCED=1`, `REPLAYED=1`, `AFFECTED_TARGETS=1`.
+4. Verify the synthetic passage is withdrawn (`is_approved=false`, approval fields NULL, metadata `revoked=true` and `status=withdrawn`), the ledger is `COMPLETED`, and one corresponding `revoked_entities` row exists.
+5. Verify all five restored FK constraints are validated and the five checked table relationships have zero orphan rows.
+6. Replay the same CSV a second time without running `pg_restore`; verify ledger count = 1, completed ledger count = 1, target revoked entity count = 1, and withdrawn passage count = 1.
+
+**Recorded result:** PASS for this isolated restore and synthetic `KNOWLEDGE_PASSAGE / WITHDRAW` replay case. The restore script reported 2 seconds; this is not an end-to-end RTO measurement. The database flag `revoked_entities.cache_cleaned=true` was observed, but external cache invalidation was not independently tested.
+
+### Safety requirements
+
+- Never use the Production database as a restore/replay test target.
+- Before any restore, verify the exact target database name and obtain the required approval/change window.
+- Keep backup archives, ledger CSVs, SQLite evidence and data-bearing exports out of Git.
+- Do not use `docker compose down -v` as a cleanup step; it can remove persistent volumes.
+- Keep the isolated test database available until evidence retention is approved. Remove it only through a separately approved cleanup action.
+- This rehearsal does not establish Production readiness, full-system recovery, formal RTO/RPO compliance, or correctness of every deletion-ledger action type.
+
+For the full evidence record and limitations, see [CRM-99 verification report](./CRM-99-verification-report.md), Section 12.

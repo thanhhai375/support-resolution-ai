@@ -4,7 +4,7 @@
 **Project:** Support Resolution Copilot
 **Scope:** OPS-08 Exit Export, PostgreSQL Backup/Restore, Audit Log Recovery and DEL-04 Operational Runbooks
 **Environment:** Docker Compose development/verification environment
-**Status:** Technical verification completed for backup/restore, audit recovery and post-recovery OPS-08 export; DEL-04 final review remains pending.
+**Status:** Historical CRM-99 verification retained; 2026-12-18 OPS-04 isolated restore and synthetic deletion-ledger replay supplement recorded. Production readiness and final Exit Acceptance remain unverified.
 
 ---
 
@@ -29,7 +29,9 @@ The fresh export contains seven audit log records: the five previously recovered
 **Current assessment:**
 
 - PostgreSQL backup archive: PASS
-- PostgreSQL isolated restore: PASS
+- PostgreSQL isolated restore: PASS (historical 2026-12-12 verification)
+- OPS-04 isolated restore on 2026-12-18: PASS — DEMO/sample data only
+- Deletion Ledger replay and second-run idempotency: PASS — one synthetic WITHDRAW case
 - Restore schema and row-count consistency: PASS
 - Historical audit log recovery: PASS
 - Fresh post-recovery OPS-08 export: PASS – technical verification
@@ -454,3 +456,115 @@ The backup archives, export ZIP, SQLite database and other files containing real
 ---
 
 **Report status:** Updated using verification results observed on 2026-12-12. PostgreSQL backup/restore, historical audit recovery and fresh post-recovery OPS-08 technical verification are recorded as PASS. DEL-04 final review and formal acceptance of the documented limitations remain outstanding.
+
+## 12. OPS-04 backup, isolated restore and deletion-ledger replay — 2026-12-18
+
+This section supplements the historical 2026-12-12 CRM-99 verification and records the OPS-04 rehearsal performed on 2026-12-18. The test used the approved CRM-124 DEMO/sample database snapshot and one explicitly synthetic deletion-ledger record. It was not performed against Production or against real customer records.
+
+### 12.1. Backup artifact and archive validation
+
+| Item | Observed result |
+|---|---|
+| Source database | `songnhat_copilot` |
+| Backup file | `backups/songnhat_copilot_20261218_001955.dump` |
+| Backup size | 94,096 bytes |
+| SHA-256 | `6826df0e81a7615ae69fcf72d7a42668f0a16bc943ea3f11d506b7f2f41a53d6` |
+| Format | PostgreSQL custom archive, gzip compression |
+| PostgreSQL version | 17.6 |
+| `pg_restore --list` | PASS; archive readable; 160 TOC entries |
+| Companion ledger snapshot | `backups/songnhat_copilot_20261218_001955.ledger.csv` |
+| Companion ledger rows | 0; consistent with source `deletion_ledgers` count at backup time |
+
+The backup and its checksum sidecar were verified before restore. The archive was restored only into the isolated test database `songnhat_ops04_test`. The databases `songnhat_copilot` and `songnhat_ops08_verify` were not restore targets.
+
+### 12.2. Isolated restore result
+
+The restore was executed using `scripts/restore_db.ps1` with:
+
+- Backup: `songnhat_copilot_20261218_001955.dump`
+- Target database: `songnhat_ops04_test`
+- Explicit external ledger input: `backups/ops04-synthetic-test-ledger.csv`
+- PostgreSQL role: `songnhat`
+
+Observed result:
+
+| Check | Result |
+|---|---|
+| Backup checksum validation | PASS |
+| `pg_restore --list` validation | PASS |
+| Restore operation | PASS |
+| Deletion Ledger Replay | PASS |
+| Replay summary | `SYNCED=1; REPLAYED=1; AFFECTED_TARGETS=1` |
+| Affected targets | 1 knowledge passage; 0 tickets; 0 customer links; 0 case events |
+| Restore script exit code | 0 |
+| Restore script reported duration | 2 seconds |
+| Post-restore health check | PASS; 18 tables, 38 knowledge passages, 19 tickets, 1 deletion ledger |
+
+The 2-second figure is the restore script's reported execution duration in this isolated environment. It is not an end-to-end disaster recovery measurement and must not be represented as an achieved Production RTO.
+
+### 12.3. Synthetic withdrawal replay verification
+
+The external test ledger was explicitly marked as synthetic/test-only:
+
+| Field | Value |
+|---|---|
+| Ledger ID | `92ec0417-2d2a-4926-88bc-267a8169ff89` |
+| Entity type | `KNOWLEDGE_PASSAGE` |
+| Entity ID | `050b813f-b10e-59d3-a454-4b366c5c7541` |
+| Action | `WITHDRAW` |
+| Requested by | `ops04-verification-test` |
+| Metadata | `test_only=true`; evidence = OPS-04 isolated replay verification |
+| Final ledger status | `COMPLETED` |
+
+After the first replay, the target passage `SD700-UM-V3` remained present but was withdrawn:
+
+- `is_approved = false`
+- `approved_at = NULL`
+- `approved_by = NULL`
+- metadata `revoked = true`
+- metadata `status = withdrawn`
+- one matching row existed in `revoked_entities`, with `target_type = source`
+- `revoked_entities.cache_cleaned = true`
+
+The `cache_cleaned` value is the persisted database flag. This test did not independently observe or prove deletion from an external cache service.
+
+### 12.4. Referential integrity and replay idempotency
+
+All five restored foreign-key constraints were validated (`convalidated = true`). Five corresponding orphan checks returned zero:
+
+| Relationship checked | Orphan count |
+|---|---:|
+| `knowledge_passages.product_id → products.id` | 0 |
+| `tickets.category_id → categories.id` | 0 |
+| `tickets.product_id → products.id` | 0 |
+| `copilot_packages.ticket_id → tickets.id` | 0 |
+| `ticket_notes.ticket_id → tickets.id` | 0 |
+
+The same synthetic ledger CSV was replayed a second time against the already-restored isolated database, without running `pg_restore` again. The second replay preserved the semantic withdrawal state and produced:
+
+| Post-second-replay assertion | Observed count | Expected |
+|---|---:|---:|
+| Total deletion ledgers | 1 | 1 |
+| Completed deletion ledgers | 1 | 1 |
+| Revoked entities for target passage | 1 | 1 |
+| Passage still withdrawn | 1 | 1 |
+
+This confirms idempotent record cardinality and preservation of the withdrawal state for this synthetic test case. Replay metadata timestamps may be refreshed and are not expected to remain byte-identical.
+
+### 12.5. OPS-04 result and limitations
+
+**OPS-04 technical result: PASS — isolated DEMO/sample-data restore and synthetic WITHDRAW replay.**
+
+The evidence establishes that the selected custom-format backup could be restored into an isolated PostgreSQL database and that the tested synthetic deletion-ledger withdrawal was replayed successfully and idempotently for the checked state.
+
+It does not establish:
+
+- Production restore acceptance or recovery of a live Production database.
+- Full-system recovery of Operaton/H2 runtime state, uploaded files, external storage, secrets or infrastructure.
+- A measured end-to-end RTO or formal RPO compliance against an approved Production objective.
+- External cache invalidation; only the database `cache_cleaned` flag was inspected.
+- Correctness of every deletion-ledger action type; this rehearsal exercised one synthetic `KNOWLEDGE_PASSAGE / WITHDRAW` case only.
+
+The original application database `songnhat_copilot` and the OPS-08 verification database `songnhat_ops08_verify` were not used as restore targets. The isolated test database `songnhat_ops04_test` was the only restore/replay target.
+
+The backup, synthetic CSV and other data-bearing evidence remain outside Git under the local `backups/` directory. Do not commit database dumps, ledger exports or customer/sample data artifacts.
