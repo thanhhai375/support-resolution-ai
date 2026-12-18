@@ -290,3 +290,62 @@ The export endpoint does not constitute a full-system backup. Other database and
 The isolated verification backend was stopped after testing and its final container state was confirmed as `exited`. The isolated DEMO database was retained. The existing application database `songnhat_copilot` was not used as the test database.
 
 **CRM-125 OPS-08 result:** PASS for the observed DEMO technical export, neutral verification, and independent SQLite integrity checks. Production acceptance, completeness of actual business-data handover, full-system recovery, and timed RTO/RPO remain NOT VERIFIED.
+
+## 8. CRM-125 refreshed populated DEMO verification — 2026-12-18 (supersedes prior snapshot)
+
+This section is the latest OPS-08 verification evidence for CRM-125. It supersedes the older CRM-125 count table in Section 7 and the historical empty-dataset results in Sections 4–6 for purposes of the latest acceptance review. Earlier snapshots remain retained as historical evidence and are not deleted.
+
+**Environment classification:** isolated local Docker Compose DEMO database `songnhat_ops08_verify`; not Production and not actual customer data.
+
+### 8.1. Export artifact
+
+| Item | Latest observed result |
+|---|---|
+| Endpoint | `GET /api/v1/admin/exit-export?format=zip` |
+| Authorization | ADMIN |
+| ZIP artifact | `CRM112-exit-export-20261218_070744.zip` |
+| ZIP size | 18,362 bytes |
+| SHA-256 | `94FB08BAFD3048D7C2C25AA5E71BFBAE7ECFDA57EEC3DE9B72A4E144E637B7F8` |
+| Evidence directory | `%USERPROFILE%\songnhat-production\evidence\CRM-112` |
+| ZIP/manifest/five required datasets | PASS |
+
+### 8.2. Populated dataset counts
+
+| Dataset | Exported records | Acceptance |
+|---|---:|---|
+| `cases.json` | 19 | PASS (> 0) |
+| `knowledge_references.json` | 38 | PASS (> 0) |
+| `mappings.json` | 19 | PASS (> 0) |
+| `versions.json` | 1 | PASS (> 0) |
+| `audit_logs.json` | 87 | PASS (> 0) |
+
+All five required datasets are non-empty. The `audit_logs` count is the number of entries in the exported dataset; it must not automatically be interpreted as the row count of the source `audit_logs` table because the export may include serialized package telemetry.
+
+### 8.3. Neutral verifier and SQLite validation
+
+The independent `scripts/verify_exit_export.py` verifier was run against the refreshed ZIP using Python Standard Library only, without importing Backend modules.
+
+| Check | Latest result |
+|---|---|
+| Verifier result | `PASS` |
+| Process exit code | `0` |
+| Case IDs unique | PASS |
+| Knowledge IDs unique | PASS |
+| Package IDs unique | PASS |
+| Mapping `ticket_id` → case | PASS |
+| Citation `passage_id` → knowledge reference | PASS |
+| Citation ID lists match | PASS |
+| Knowledge version coverage | PASS |
+| Neutral SQLite created | PASS (176,128 bytes) |
+| `PRAGMA integrity_check` | `ok` |
+| `PRAGMA foreign_key_check` | 0 violations |
+
+The neutral verifier also reported the known scope limitations: `product_id` and `category_id` refer to reference tables outside the five-dataset package, while `audit_logs.resource_id` is polymorphic and is not asserted as a conventional foreign key.
+
+### 8.4. Acceptance result and scope
+
+**Latest OPS-08 result: PASS for populated isolated DEMO export, neutral import, referential checks within the verifier's declared scope, and SQLite integrity.** The five exported datasets all contain more than zero records.
+
+This closes the earlier empty-dataset limitation for the tested DEMO dataset. It does not establish that actual customer or Production data is complete, nor does it prove a full-system backup or a completed customer exit/handover. Production data completeness, supplemental assets, recipient acknowledgement, access revocation, provider deletion and formal RTO/RPO remain separate acceptance activities.
+
+The ZIP, neutral SQLite, verifier report and any database backups remain outside Git. Do not commit data-bearing evidence artifacts.

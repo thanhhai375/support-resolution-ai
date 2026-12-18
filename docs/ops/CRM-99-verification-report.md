@@ -41,7 +41,7 @@ The fresh export contains seven audit log records: the five previously recovered
 - Full business-data recovery and handover completeness: NOT VERIFIED
 - Timed RTO/RPO exercise: NOT VERIFIED
 
-The OPS-08 technical verification PASS does not establish that all expected business data has been exported. Three business datasets are currently empty.
+Historical note: the 2026-12-12 export had three empty business datasets. This limitation is superseded for the latest CRM-125 DEMO verification by Section 13 (2026-12-18); Production/customer-data completeness remains unverified.
 
 ---
 
@@ -568,3 +568,51 @@ It does not establish:
 The original application database `songnhat_copilot` and the OPS-08 verification database `songnhat_ops08_verify` were not used as restore targets. The isolated test database `songnhat_ops04_test` was the only restore/replay target.
 
 The backup, synthetic CSV and other data-bearing evidence remain outside Git under the local `backups/` directory. Do not commit database dumps, ledger exports or customer/sample data artifacts.
+
+## 13. Latest populated OPS-08 verification — 2026-12-18
+
+This section records the refreshed CRM-125 OPS-08 export and supersedes earlier empty-dataset counts for the latest DEMO acceptance review. Historical CRM-99 and CRM-125 snapshots remain in their original sections for traceability.
+
+**Environment:** isolated local Docker Compose DEMO database `songnhat_ops08_verify`. This is not a Production database and does not represent actual customer records.
+
+### 13.1. Export artifact and dataset reconciliation
+
+- Endpoint: `GET /api/v1/admin/exit-export?format=zip` (ADMIN).
+- Artifact: `CRM112-exit-export-20261218_070744.zip`.
+- Size: 18,362 bytes.
+- SHA-256: `94FB08BAFD3048D7C2C25AA5E71BFBAE7ECFDA57EEC3DE9B72A4E144E637B7F8`.
+- Evidence directory: `%USERPROFILE%\songnhat-production\evidence\CRM-112`.
+
+| OPS-08 dataset | Exported records | Non-empty |
+|---|---:|---|
+| cases | 19 | PASS |
+| knowledge_references | 38 | PASS |
+| mappings | 19 | PASS |
+| versions | 1 | PASS |
+| audit_logs | 87 | PASS |
+
+The `audit_logs` value is the exported entry count and must not be assumed to equal the physical source table row count because package telemetry may also be serialized into this dataset.
+
+### 13.2. Independent verification
+
+| Check | Result |
+|---|---|
+| Neutral verifier `scripts/verify_exit_export.py` | PASS |
+| Process exit code | 0 |
+| Case / knowledge / package ID uniqueness | PASS |
+| Mapping ticket links | PASS |
+| Citation passage links and citation ID lists | PASS |
+| Knowledge version coverage | PASS |
+| Neutral SQLite size | 176,128 bytes |
+| `PRAGMA integrity_check` | `ok` |
+| `PRAGMA foreign_key_check` | 0 violations |
+
+Known limits remain explicit: `product_id` and `category_id` refer to reference tables outside the five exported datasets; `audit_logs.resource_id` is polymorphic and is not validated as a conventional FK.
+
+### 13.3. CRM-125 acceptance assessment
+
+**OPS-08: PASS for the populated isolated DEMO export and neutral verification.** All five required datasets are non-empty, the verifier exited with code 0, and SQLite integrity/foreign-key checks passed.
+
+This result resolves the prior empty-dataset limitation for this DEMO test dataset. It does not establish Production/customer-data completeness, supplemental asset export, recipient acknowledgement, provider deletion, full-system recovery, or formal RTO/RPO achievement.
+
+The refreshed ZIP and all data-bearing evidence remain outside Git. The earlier empty-dataset result is retained as historical evidence and must not be presented as the latest result.

@@ -477,3 +477,108 @@ The following is a recorded technical rehearsal result, not a replacement for a 
 - This rehearsal does not establish Production readiness, full-system recovery, formal RTO/RPO compliance, or correctness of every deletion-ledger action type.
 
 For the full evidence record and limitations, see [CRM-99 verification report](./CRM-99-verification-report.md), Section 12.
+
+## 13. DEL-04 final operational review — CRM-125
+
+### 13.1. PostgreSQL image and volume compatibility
+
+The root `docker-compose.yml` uses `${POSTGRES_IMAGE:-postgres:17}` for both `db` and `db-init`. The Production overlay `docker-compose.prod.yml` requires `POSTGRES_IMAGE` for both services, and `.env.production.example` sets `POSTGRES_IMAGE=postgres:17`. Set one approved value in the environment file; do not allow `db` and `db-init` to use different PostgreSQL major versions.
+
+Before any PostgreSQL image change, inspect the existing data volume using the currently compatible container/image:
+
+```powershell
+docker compose exec -T db sh -c 'printf "PGDATA major: "; cat "$PGDATA/PG_VERSION"; psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SHOW server_version;"'
+```
+
+The authoritative on-disk major version is the `PG_VERSION` file; `SHOW server_version` confirms the running server version.
+
+**Never attach a PG16-initialized `pgdata` volume directly to a PG17 server, or the reverse.** A major-version transition requires an approved `pg_upgrade` or logical dump/restore into a newly initialized target volume. Validate backup checksum, schema, row counts, foreign keys and application smoke tests before cutover. Keep the old volume and backup until explicit retention approval. Do not use `docker compose down -v` as a version-mismatch workaround.
+
+### 13.2. One-command stack startup and acceptance checks
+
+From repository root, with `.env.production` populated from the approved secret manager:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+This is the single startup command for the five services. `db-init` is a one-shot job and is expected to finish with exit code `0`; it is not expected to remain `healthy`. The other four long-running services (`db`, `camunda`, `backend`, `frontend`) must report `healthy`.
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml ps
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml logs --tail=150 db db-init camunda backend frontend
+
+$ids = docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml ps -q
+docker inspect --format '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} {{.State.ExitCode}}' $ids
+```
+
+Acceptance: `db`, `camunda`, `backend`, and `frontend` are `running/healthy`; `db-init` is `exited` with exit code `0`. Record the actual command output and timestamp in the deployment evidence. A documented command is not evidence that a fresh runtime check has passed.
+
+### 13.3. SEC-08 AI Generation Kill-Switch procedure
+
+The emergency control is `ai_generation_enabled`. Its API is available under `/api/v1/admin`:
+
+- `GET /api/v1/admin/ai-kill-switch`: MANAGER/ADMIN/KNOWLEDGE_STEWARD may inspect status.
+- `PATCH /api/v1/admin/ai-kill-switch`: ADMIN only may change state.
+- Disabling AI requires a non-empty reason (maximum 2,000 characters); every change creates an `AI_KILL_SWITCH_TOGGLE` audit record.
+- If the control row is missing, the status endpoint reports `enabled=false` (fail-closed).
+
+PowerShell examples below assume `$headers` contains a valid ADMIN bearer token obtained securely; never paste or log the token.
+
+**Emergency disable (ADMIN):**
+
+```powershell
+$body = @{
+    enabled = $false
+    reason = "SEC-08 emergency disable: <incident/change reference>"
+} | ConvertTo-Json
+
+$disabled = Invoke-RestMethod -Method Patch `
+    -Uri "http://localhost:8000/api/v1/admin/ai-kill-switch" `
+    -Headers $headers -ContentType "application/json" -Body $body
+
+if ($disabled.enabled -ne $false) { throw "Kill-Switch disable was not confirmed" }
+```
+
+**Verify status (MANAGER or ADMIN):**
+
+```powershell
+$status = Invoke-RestMethod -Method Get `
+    -Uri "http://localhost:8000/api/v1/admin/ai-kill-switch" `
+    -Headers $headers
+$status | Select-Object control_key, enabled, reason, updated_by, updated_at
+if ($status.enabled -ne $false) { throw "AI generation is still enabled" }
+```
+
+**Controlled re-enable (ADMIN, after incident owner approval):**
+
+```powershell
+$body = @{
+    enabled = $true
+    reason = "SEC-08 re-enable approved: <incident/change reference>"
+} | ConvertTo-Json
+
+$enabled = Invoke-RestMethod -Method Patch `
+    -Uri "http://localhost:8000/api/v1/admin/ai-kill-switch" `
+    -Headers $headers -ContentType "application/json" -Body $body
+
+if ($enabled.enabled -ne $true) { throw "Kill-Switch re-enable was not confirmed" }
+```
+
+After either transition, verify the returned state, re-read with GET, inspect the corresponding audit record, record actor/time/reason/change reference, and perform an approved smoke test. Do not re-enable automatically when the incident clears; require explicit incident-owner approval. Keep the control enabled only when AI generation is approved for service.
+
+### 13.4. Final DEL-04 handover checklist
+
+- [ ] Approved release/tag, Compose files and immutable image digests recorded.
+- [ ] `POSTGRES_IMAGE` is the same approved major version for `db` and `db-init`; existing volume `PG_VERSION` checked before any major upgrade.
+- [ ] One-command Compose startup executed; four long-running services healthy and `db-init` exited `0` (attach timestamped runtime evidence).
+- [ ] Backend, Operaton and Frontend smoke tests completed.
+- [ ] SEC-08 Kill-Switch GET status checked; authorized disable/verify/re-enable drill completed in a non-production test window, with audit evidence and approval recorded. Do not toggle Production solely to satisfy a checklist.
+- [ ] OPS-08 latest populated DEMO evidence is recorded in [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md); Production/customer data completeness remains a separate sign-off.
+- [ ] OPS-04 backup checksum, isolated restore and tested synthetic ledger replay evidence recorded; RTO/RPO claims remain limited to measured exercises.
+- [ ] `.env`, `.env.production`, credentials, JWT/API keys and tokens are not tracked or staged; `git check-ignore` confirms local env files are ignored.
+- [ ] Local backup dumps, `.ledger.csv`, export ZIPs, neutral SQLite files, verifier JSON and synthetic customer/sample data are not tracked or staged.
+- [ ] Review `git status --short`, `git diff --cached --name-only` and staged diff before every commit; reject any secret or data-bearing artifact.
+- [ ] Off-host backup, monitoring/alerting, owner/on-call and recipient/provider handover evidence are attached or explicitly marked outstanding.
+
+**Review status:** Documentation and procedures are recorded. Runtime health, an executed SEC-08 drill, Production secret readiness, external backup custody and formal Exit Acceptance must only be marked complete when their separate evidence exists.
