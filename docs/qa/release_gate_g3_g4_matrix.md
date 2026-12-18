@@ -1,7 +1,7 @@
 # Ma trận nghiệm thu Release Gate G3 (Pilot Acceptance) và G4 (Handover Readiness)
 
-Ngày cập nhật: 11/12/2026 | QA/Tester | Căn cứ: RFP mục 9 (Release gates), mục 8 (tiêu chí chất lượng), Annex D (OPS 01 đến OPS 08)
-Nhánh: develop-from-main (commit 6984571) | Task: CRM-104
+Ngày cập nhật: 18/12/2026 | QA/Tester | Căn cứ: RFP mục 9 (Release gates), mục 8 (tiêu chí chất lượng), Annex D (OPS 01 đến OPS 08)
+Nhánh: develop-from-main (kiểm lại ngày 18/12/2026 trên commit 7b25dc8; bản 11/12 trên commit 6984571) | Task: CRM-104, CRM-129
 
 ## Cách đọc
 
@@ -11,10 +11,19 @@ Nhánh: develop-from-main (commit 6984571) | Task: CRM-104
 | **Một phần** | Có bằng chứng một phần, hoặc có bug đã biết/khoảng trống còn mở |
 | **Chưa có** | Chưa có bằng chứng; không suy diễn là đạt |
 | **Không áp dụng** | Điều kiện không tồn tại ở phạm vi dự án này |
+| **Blocked / Chưa chạy** | Code hoặc điều kiện cần để kiểm thử chưa được merge vào develop-from-main; chưa chạy test, không suy diễn là đạt |
 
-**Kết luận tổng (11/12/2026):** G3 **chưa đạt**; G4 **chưa sẵn sàng đầy đủ (đạt có điều kiện nếu các lỗi mở bên dưới được xử lý và OPS 01/04/08 có bằng chứng)**. Bảng này liệt kê khoảng trống còn lại, không phải xác nhận nghiệm thu. Theo RFP mục 9, chưa đạt một chỉ tiêu thì phải nêu nguyên nhân gốc, phạm vi ảnh hưởng và cách khắc phục; ngưỡng không được hạ sau khi thấy kết quả.
+**Kết luận tổng (18/12/2026, QA/Tester):**
+
+- **G2 (chất lượng mục 8): chưa chốt đạt.** Các kiểm soát OPS 05/06/07 và 13/13 E2E đã Pass trên develop-from-main (7b25dc8), CRM-105 và CRM-106 đã được retest Pass; 403 nhất quán khi thu hồi, source version drift và Kill-Switch SEC 08 cũng Pass. Tuy nhiên chưa có bằng chứng chạy lại 80 challenge fixture (CRM-128) trên bản build hiện tại, nên các tiêu chí mục 8 ở mục 2 vẫn "Chưa có".
+- **G3 (pilot 20 ngày): ngoài phạm vi môn học**, không đánh giá đạt/không đạt.
+- **G4 (bàn giao): đạt có điều kiện, chưa sẵn sàng đầy đủ.** Đã có bằng chứng QA tự chạy cho OPS 01 và OPS 08 (kỹ thuật), và tài liệu diễn tập OPS 04 do Dev thực hiện. Điều kiện còn lại: (1) lỗi font tiếng Việt khi PDF xuất từ Docker chưa được xác nhận đã hết; (2) trần ngân sách VND (CRM-118) chưa merge vào develop-from-main nên chưa kiểm thử được; (3) OPS 08 trên dữ liệu nghiệp vụ thật (CRM-112); (4) RTO/RPO đo đầy đủ.
+
+Bảng này liệt kê khoảng trống còn lại, không phải xác nhận nghiệm thu. Theo RFP mục 9, chưa đạt một chỉ tiêu thì phải nêu nguyên nhân gốc, phạm vi ảnh hưởng và cách khắc phục; ngưỡng không được hạ sau khi thấy kết quả.
 
 Kết quả kiểm thử CRM-104 (chạy ngày 11 và 12/12/2026 trên commit 6984571, PostgreSQL qua Docker): 30 test: 27 Pass, 3 xfail (2 xfail là bug đã biết CRM-105 và CRM-106, 1 xfail là giới hạn bộ đếm chỉ lưu trong bộ nhớ).
+
+Kết quả kiểm thử CRM-129 (chạy ngày 18/12/2026 trên Windows, PostgreSQL qua Docker/testcontainers, nhánh QA đã merge develop-from-main 7b25dc8 gồm PR #102 CRM-114 và PR #104 CRM-119, kết quả do QA chạy thật): OPS 07 **10/10 Pass**, OPS 05 **8/8 Pass**, OPS 06 **12/12 Pass**, `test_e2e.py` **13/13 Pass**, **0 xfail** cho CRM-105 và CRM-106. Test bổ sung: hết hạn 1 ngày làm việc qua cuối tuần, chữ tiếng Việt trong PDF (**8/8 Pass**), đồng bộ nguồn khi duyệt lại (**1/1 Pass**); thu hồi trả 403 nhất quán khi chờ duyệt và đã duyệt, source version drift 409, Kill-Switch SEC 08 (**4/4 Pass**). Bộ test của Dev (CRM-105, CRM-106, CRM-116) chạy ngày 17/12/2026 trên develop-from-main 0f66329 (trước khi merge CRM-114/119): 16 Pass, 1 fail `test_migration_010_exists_lf_and_non_destructive` do Git trên Windows (`core.autocrlf=true`) đổi file `.sql` sang CRLF; file trong Git là LF (`git ls-files --eol`: `i/lf w/crlf`), nên đây là vấn đề môi trường, không ghi nhận là bug sản phẩm; chưa lưu log riêng cho bộ này.
 
 ## 1. Gate G3: Pilot acceptance
 
@@ -24,7 +33,7 @@ Yêu cầu RFP: 20 ngày làm việc quan sát, báo cáo tổng công sức và
 |---|---|---|---|---|
 | G3-1 | Quan sát 20 ngày làm việc với người dùng thật | **Không áp dụng** | Không có pilot vận hành thật trong dự án | Ngoài phạm vi môn học; cần quyết định của khách hàng nếu muốn pilot thật |
 | G3-2 | Báo cáo tổng công sức và mức sử dụng (Effort and use, mục 8) | **Không áp dụng** | Không có dữ liệu đo công sức nhân viên | Cần pilot thật (G3-1); ngoài phạm vi môn học |
-| G3-3 | Không còn lỗi nghiêm trọng chưa xử lý | **Một phần** | Xem mục 3; CRM-104 phát hiện 2 lỗi mức High còn mở | Cần Dev sửa và QA retest; lead phân loại có thuộc "lỗi nghiêm trọng" theo RFP hay không |
+| G3-3 | Không còn lỗi nghiêm trọng chưa xử lý | **Một phần** | Xem mục 3; CRM-105 và CRM-106 (mức High) đã sửa và QA retest Pass ngày 17/12/2026 | Lỗi font tiếng Việt khi PDF xuất từ Docker chưa được xác nhận đã hết (mục 3, chưa có ticket); lead phân loại có thuộc "lỗi nghiêm trọng" theo RFP hay không |
 | G3-4 | Cập nhật bài toán giá trị với chi phí thực tế | **Chưa có** | Không có chi phí vận hành thật; chưa có cơ chế ngân sách chi phí (cost budget) | Cần chi phí thực tế khi gắn AI thật |
 | G3-5 | Chất lượng đạt các tiêu chí mục 8 (G2 là điều kiện trước) | **Một phần** | Xem mục 2 | Chưa đo được phần lớn tiêu chí độc lập |
 
@@ -50,9 +59,22 @@ Nguồn: báo cáo CRM-34 (80 fixture), `docs/test-cases/sprint4-acceptance-resu
 | CRM-69 | `PATCH /api/v1/copilot/{id}/approve` không yêu cầu đăng nhập/phân quyền | Jira: Done | Ứng viên "bỏ qua duyệt" | QA chạy lại `tests/test_e2e.py` ngày 11/12/2026 trên commit 6984571: **13/13 Pass, không còn xfail**; `test_flow3_approve_without_token_should_be_rejected` Pass (`docs/qa/evidence/crm104-e2e-regression.log`) |
 | CRM-67 | `schema.sql` thiếu cột của `copilot_packages` | Jira: Done | Lỗi chức năng | `test_e2e.py` 13/13 Pass trên PostgreSQL thật (gói hỗ trợ được lưu, ticket, sinh gói, duyệt, export chạy được) |
 | CRM-68 | CHECK `approval_status` khác code | Jira: Done | Lỗi chức năng | `test_flow3_approval_status_persisted_as_approved` Pass: trạng thái duyệt được lưu là APPROVED |
-| CRM-105 | OPS 07: placeholder chưa điền (`{{...}}`, `[TÊN KHÁCH HÀNG]`, `<placeholder>`, `TODO`) vẫn xuất hiện trong PDF gửi khách (export trả 200) | **Mở** | Severity High | Test `test_ops07_unresolved_placeholders_do_not_reach_customer` xfail (strict), chờ CRM-105 sửa; bằng chứng `crm104_ops07_placeholder.pdf` |
-| CRM-106 | OPS 06: lượt gọi thành công trên API thật không được tính vào ngân sách tháng; với trần = 2, lượt thứ 3 vẫn COMPLETED, `total_calls` = 0 | **Mở** | Severity High | Test `test_ops06_b03_real_api_calls_count_toward_monthly_budget` xfail (strict), chờ CRM-106 sửa |
+| CRM-105 | OPS 07: placeholder chưa điền (`{{...}}`, `[TÊN KHÁCH HÀNG]`, `<placeholder>`, `TODO`) vẫn xuất hiện trong PDF gửi khách (export trả 200) | **Đã sửa, QA retest Pass (17/12/2026, chạy lại 18/12/2026)** | Severity High | Đã gỡ xfail. Test `test_ops07_unresolved_placeholders_do_not_reach_customer` Pass: duyệt và xuất PDF đều trả 409 khi bản nháp còn placeholder, không sinh PDF. OPS 07 10/10 Pass. Bằng chứng: `crm129-ops07.xml/.log`, `crm129_ops07_placeholder_blocked.json` (bằng chứng lỗi cũ: `crm104_ops07_placeholder.pdf`) |
+| CRM-106 | OPS 06: lượt gọi thành công trên API thật không được tính vào ngân sách tháng; với trần = 2, lượt thứ 3 vẫn COMPLETED, `total_calls` = 0 | **Đã sửa, QA retest Pass (17/12/2026, chạy lại 18/12/2026)** | Severity High | Đã gỡ xfail. `test_ops06_b03_real_api_calls_count_toward_monthly_budget` và `test_ops06_b04_counters_survive_process_restart` Pass; OPS 06 12/12 Pass. Bằng chứng: `crm129-ops06.xml/.log` |
 | Quan sát | VN-16 báo nhầm nguy hiểm; "quá nhiệt" bị giữ lại | Chưa tạo ticket | Cần xác nhận | Xem CRM-34 |
+| Quan sát (chưa có ticket) | Lỗi font tiếng Việt: PDF xuất khi chạy qua Docker hiển thị ô vuông đen thay chữ có dấu (ảnh do thành viên nhóm báo ngày 17/12/2026, ticket TK-20261205-20FF01) | **Mở, chờ xác nhận** | Cần lead phân loại | Nguyên nhân (đọc mã nguồn, chưa tái hiện): `backend/Dockerfile` dùng `python:3.11-slim`, chỉ cài `libpq-dev gcc`, không có font Unicode; mã xuất PDF chỉ tìm font ở đường dẫn cố định. Test QA Pass trên Windows vì có `arial.ttf`. PR #102 (CRM-114) đã merge và đổi cách nạp font, nhưng tại 7b25dc8 `backend/Dockerfile` vẫn không cài font và repo không chứa file font, nên chưa chắc đã hết lỗi trong Docker; QA chưa build lại image để kiểm chứng |
+
+### 3A. Kiểm thử bổ sung của CRM-129
+
+| Hạng mục | Trạng thái | Bằng chứng / điều kiện |
+|---|---|---|
+| Hết hạn 1 ngày làm việc, bỏ qua Thứ 7/Chủ nhật (Thứ 6 sang Thứ 2) | **Có bằng chứng (mức hàm)** | `backend/tests/test_crm129_expiry_and_pdf_font.py`: 6 test Pass (Thứ 5 sang Thứ 6, Thứ 6 sang Thứ 2, Thứ 7 và Chủ nhật sang Thứ 2, giữ nguyên giờ, hết hạn đúng hạn chót). Kiểm thử hàm tính hạn, chưa đi qua API vì chưa giả lập đồng hồ hệ thống. `crm129-expiry-font.xml/.log` |
+| Chữ tiếng Việt trong PDF | **Một phần** | Pass trên Windows, chạy lại 18/12/2026 sau PR #102: trích xuất chữ đủ dấu, font Arial được nhúng (`crm129-expiry-font.xml/.log`, `crm129_vietnamese_font.pdf`, `crm129_vietnamese_font_text.txt`). **Chưa kiểm trong môi trường Docker**, nơi từng báo lỗi ô vuông (xem mục 3) |
+| Đồng bộ nguồn trích dẫn khi duyệt lại | **Có bằng chứng** | `backend/tests/test_crm129_citation_resync.py`: 1 test Pass (chạy lại 18/12/2026 sau PR #102); duyệt lại thì `source_versions` có nguồn mới, mất nguồn đã bỏ, vẫn xuất được PDF (`crm129-citation-resync.xml/.log`, `crm129_citation_resync.json`). Duyệt lại sau khi phiên bản nguồn thay đổi: xem dòng source version drift |
+| Thu hồi khi bản nháp ở trạng thái chờ duyệt (PENDING) hoặc APPROVED đều trả 403 | **Có bằng chứng** | `backend/tests/test_crm129_drift_403_killswitch.py::test_revocation_returns_403_for_pending_and_approved` Pass: PENDING chưa thu hồi trả 409; PENDING + thu hồi nguồn trả 403; PENDING + thu hồi ca trả 403; APPROVED + thu hồi nguồn trả 403, không sinh PDF (`crm129-drift-403-killswitch.xml/.log`, `crm129_revocation_403.json`) |
+| Source version drift sau duyệt tự vô hiệu hóa, chặn export 409 `SOURCE_VERSION_CHANGED` | **Có bằng chứng** | `test_source_version_drift_blocks_export_409_then_reapprove_recovers` Pass trên PostgreSQL: đổi revision của đoạn tri thức được trích dẫn sau khi duyệt thì export trả 409 chứa `SOURCE_VERSION_CHANGED`, `can_export` = false; duyệt lại thì xuất lại được (`crm129_source_drift_409.json`). Dữ liệu được khôi phục sau test. Chưa kiểm trường hợp đoạn tri thức bị supersede bằng bản mới (Dev có test riêng trên SQLite) |
+| Trần ngân sách chi phí VND trả HOLD `COST_BUDGET_EXHAUSTED` + `manual_fallback` | **Blocked / Chưa chạy** | Jira CRM-118 ghi Done nhưng mã nguồn chưa có trên develop-from-main tại 7b25dc8 (không có `COST_BUDGET_EXHAUSTED`); có trên nhánh `feat/CRM-118-ops06-cost-dat06-vn16` (chưa merge) |
+| Kill-Switch SEC 08 chặn sinh AI và ghi `audit_logs` | **Có bằng chứng** | Hai test Pass trên PostgreSQL: chỉ ADMIN được tắt (STAFF/MANAGER nhận 403), tắt không có lý do nhận 422; khi tắt, `POST /api/copilot/analyze` trả 503 `AI_EMERGENCY_DISABLED`, `status` HOLD, có `manual_fallback`, sinh gói qua ticket không có trích dẫn từ AI; `audit_logs` ghi `AI_KILL_SWITCH_TOGGLE` kèm lý do khi tắt và khi bật lại; bật lại thì AI chạy bình thường (`crm129_kill_switch.json`). Chưa kiểm chứng "không gọi provider" bằng đếm lệnh gọi bên ngoài |
 
 ## 4. Gate G4: Handover
 
@@ -60,10 +82,10 @@ Yêu cầu RFP: kiểm thử khôi phục và xóa dữ liệu, tài liệu, c�
 
 | # | Yêu cầu G4 | Trạng thái | Bằng chứng hiện có | Khoảng trống / hành động |
 |---|---|---|---|---|
-| G4-1 | Kiểm thử khôi phục (restore) và xóa dữ liệu | **Chưa có** | **[CẦN XÁC NHẬN]** theo CRM-98/CRM-99 | Cần kịch bản restore trên bản sao lưu thật, RTO 4 giờ / RPO 24 giờ |
-| G4-2 | Tài liệu | **Một phần** | Đặc tả US-01, CRM-2, README Camunda, `schema.sql`, ERD, Postman, test case sprint 1 đến 4, tài liệu QA trong `docs/qa/` | Cần đối chiếu runbook/tài liệu vận hành mới trên develop-from-main |
+| G4-1 | Kiểm thử khôi phục (restore) và xóa dữ liệu | **Một phần** | CRM-99: sao lưu, khôi phục cô lập, nhất quán schema/số dòng, khôi phục audit log đều Pass về kỹ thuật (`docs/ops/CRM-99-verification-report.md`). CRM-124: tài liệu diễn tập backup/restore và replay ledger xóa dữ liệu do Dev thực hiện (`docs/ops/disaster-recovery-drill.md`), kết quả ghi trong tài liệu | QA chưa tự chạy lại diễn tập. Báo cáo CRM-99 ghi RTO/RPO và sẵn sàng production là NOT VERIFIED; thời gian restore là thời gian chạy lệnh, không phải RTO đầu-cuối |
+| G4-2 | Tài liệu | **Một phần** | Đặc tả US-01, CRM-2, README Camunda, `schema.sql`, ERD, Postman, test case sprint 1 đến 4, tài liệu QA trong `docs/qa/`; tài liệu vận hành `docs/ops/deployment-and-operations-runbook.md`, `docs/ops/exit-playbook.md` | QA chưa rà soát nội dung runbook/exit playbook; chỉ ghi nhận tài liệu tồn tại trên develop-from-main |
 | G4-3 | Cấu hình và mã nguồn bàn giao | **Một phần** | Mã nguồn trên GitHub, Dockerfile, docker-compose, CI chạy test | Chưa có quy trình bàn giao quyền sở hữu; `backend/support_resolution.db` cần dọn nếu còn trong repo |
-| G4-4 | Export thoát (OPS 08) | **Chưa có** | Chỉ có export PDF phản hồi đã duyệt | **[CẦN XÁC NHẬN]** theo CRM-99 |
+| G4-4 | Export thoát (OPS 08) | **Có bằng chứng, có giới hạn** | CRM-99: verifier trung lập `PASS`, exit code 0 (`docs/ops/ops08-exit-export-verification.md`). QA tự chạy ngày 13/12/2026: verifier PASS, exit code 0 (`docs/qa/evidence/CRM129/ops08.json`, `ops08.log`) | Dữ liệu thử nghiệm: 1 case, 295 knowledge reference, 0 mapping, 1 version, 3 audit log; chưa phải dữ liệu nghiệp vụ thật (thuộc CRM-112/CRM-125, chưa có bằng chứng). PASS kỹ thuật không chứng minh đã xuất đủ dữ liệu nghiệp vụ |
 | G4-5 | Đào tạo chủ sở hữu | **Chưa có** | Không có tài liệu đào tạo | Cần tài liệu và buổi bàn giao |
 | G4-6 | Chấp nhận nghĩa vụ hỗ trợ | **Chưa có** | Không có thỏa thuận hỗ trợ | Ngoài phạm vi kiểm thử QA |
 
@@ -71,24 +93,25 @@ Yêu cầu RFP: kiểm thử khôi phục và xóa dữ liệu, tài liệu, c�
 
 | ID | Yêu cầu | Trạng thái | Bằng chứng hiện có |
 |---|---|---|---|
-| OPS 01 Import | 1.000 dòng đổi mỗi ngày trong 30 phút; báo dòng bị loại | **Một phần** | Ingestion CSV chạy trên PostgreSQL thật (CRM-42, CRM-48); chưa thử 1.000 dòng, trùng lặp, lô trễ, tombstone. **[CẦN XÁC NHẬN]** theo CRM-98 |
-| OPS 02 Response | 5 người dùng đồng thời, P95 ≤ 30 giây, 100 request | **Có bằng chứng, có giới hạn** | `docs/qa/load_test_p95_report.md`: P95 47 ms / 51 ms trên máy QA, chưa có AI thật |
+| OPS 01 Import | 1.000 dòng đổi mỗi ngày trong 30 phút; báo dòng bị loại | **Có bằng chứng** | CRM-98: `docs/ops/ops01-ingestion-verification.md` (1.000 dòng trong 0,4518 giây). QA tự chạy ngày 13/12/2026 (run OPS01-20261213092908, commit 4807589, PostgreSQL 16.15): kết quả tổng PASS; 1.000 dòng: 980 chấp nhận, 20 đưa vào quarantine, 0,76 giây; chạy lại không tạo trùng (0 bản ghi trùng); lô cũ: 30 dòng vào quarantine, 0 bản ghi bị ghi đè; tombstone 3/3 tuân thủ DAT 02 (`docs/qa/evidence/CRM129/ops01.json`, `ops01.log`) |
+| OPS 02 Response | 5 người dùng đồng thời, P95 ≤ 30 giây, 100 request | **Có bằng chứng, có giới hạn** | `docs/qa/load_test_p95_report.md`: P95 47 ms / 51 ms trên máy QA, chưa có AI thật. Code tách độ trễ truy xuất và sinh nội dung (CRM-117) đã merge; QA chưa chạy lại tải và chưa có bằng chứng 80 fixture (CRM-128) |
 | OPS 03 Reliability | Sẵn sàng 99,5% | **Chưa có** | Chưa có giám sát vận hành |
-| OPS 04 Recovery | RTO 4 giờ, RPO 24 giờ | **Chưa có** | Chưa kiểm khôi phục |
-| OPS 05 Revocation | Thu hồi nguồn/quyền khi đang sinh nội dung hoặc chờ duyệt; không export; dọn cache 5 phút; không rò qua link cũ/log | **Có bằng chứng** | `backend/tests/test_crm104_ops05_revocation_and_cache_cleanup.py`: 8/8 Pass (`docs/qa/evidence/crm104-ops05.xml/.log`). Thu hồi source/case/user sau duyệt chặn export 403/401; thu hồi khi chờ duyệt chặn export (thực tế 409, Jira ghi 403, chờ lead xác nhận); cửa sổ dọn cache 5 phút và xác nhận dọn cache; link export cũ bị chặn, `Cache-Control: no-store`; log không lộ nội dung bản nháp. Chưa kiểm thủ công: lưu trữ thu hồi sau khi khởi động lại container, khôi phục (restore) |
-| OPS 06 Limits | Hết ngân sách call/token/chi phí; nêu lý do và phương án thủ công; đếm job lỗi/bị giữ; không cắt bớt âm thầm, không retry không đo, không chi tiêu chưa duyệt | **Một phần (có bug đã biết)** | `backend/tests/test_crm104_ops06_token_call_budget_limits.py`: 10 Pass, **2 xfail** (`crm104-ops06.xml/.log`). Pass: trần tháng, trần 2 call/gói, HOLD khi vượt 8.000 ký tự thay vì cắt bớt, biên 7.999/8.000/8.001, đếm job lỗi/bị giữ, retry được đo, HOLD có lý do và `manual_fallback`. **xfail (bug đã biết):** CRM-106 (xem mục 3). xfail: bộ đếm chỉ lưu trong bộ nhớ, mất khi khởi động lại. **Khoảng trống:** chưa có cơ chế ngân sách chi phí (cost budget) mà RFP yêu cầu |
-| OPS 07 Export | Kiểm nội dung và metadata export (ghi chú nội bộ, nội dung ca khác, placeholder chưa điền); đổi người nhận/bằng chứng sau duyệt thì chặn | **Một phần (có bug đã biết)** | `backend/tests/test_crm104_ops07_export_integrity.py`: 9 Pass, **1 xfail** (`crm104-ops07.xml/.log`). Pass: không lộ ghi chú nội bộ/email/passage_id, metadata PDF và nội dung ẩn sạch, không lẫn nội dung ca khác, đổi người nhận/văn bản/ghi chú/số serial/hết hạn đều bị chặn 409, thu hồi nguồn sau duyệt bị chặn 403. **xfail (bug đã biết):** placeholder lọt vào PDF (CRM-105). Chưa tự động hóa: thay đổi phiên bản nguồn (source version drift) |
-| OPS 08 Exit | Xuất dữ liệu ở định dạng mở và nạp lại | **Chưa có** | Xem G4-4 |
+| OPS 04 Recovery | RTO 4 giờ, RPO 24 giờ | **Một phần** | Dev diễn tập và ghi kết quả (CRM-124): `docs/ops/disaster-recovery-drill.md` (backup/restore bằng PowerShell và Bash, replay ledger xóa dữ liệu, thời gian restore vài giây). CRM-99: backup/restore Pass về kỹ thuật. **QA chưa tự chạy lại. RTO/RPO đầu-cuối và production: NOT VERIFIED** theo báo cáo CRM-99 |
+| OPS 05 Revocation | Thu hồi nguồn/quyền khi đang sinh nội dung hoặc chờ duyệt; không export; dọn cache 5 phút; không rò qua link cũ/log | **Có bằng chứng** | `backend/tests/test_crm104_ops05_revocation_and_cache_cleanup.py`: 8/8 Pass (`docs/qa/evidence/crm104-ops05.xml/.log`); chạy lại ngày 18/12/2026 trên develop-from-main 7b25dc8: **8/8 Pass** (`crm129-ops05.xml/.log`). Thu hồi source/case/user sau duyệt chặn export 403/401; thu hồi khi chờ duyệt và khi đã duyệt đều chặn export 403 nhất quán (mục 3A); cửa sổ dọn cache 5 phút và xác nhận dọn cache; link export cũ bị chặn, `Cache-Control: no-store`; log không lộ nội dung bản nháp. Chưa kiểm thủ công: lưu trữ thu hồi sau khi khởi động lại container, khôi phục (restore) |
+| OPS 06 Limits | Hết ngân sách call/token/chi phí; nêu lý do và phương án thủ công; đếm job lỗi/bị giữ; không cắt bớt âm thầm, không retry không đo, không chi tiêu chưa duyệt | **Một phần** | `backend/tests/test_crm104_ops06_token_call_budget_limits.py`: ban đầu 10 Pass, 2 xfail (`crm104-ops06.xml/.log`); sau khi CRM-106 sửa, chạy lại ngày 18/12/2026 trên develop-from-main 7b25dc8: **12/12 Pass, 0 xfail** (`crm129-ops06.xml/.log`). Pass: trần tháng, trần 2 call/gói, HOLD khi vượt 8.000 ký tự thay vì cắt bớt, biên 7.999/8.000/8.001, đếm job lỗi/bị giữ, retry được đo, HOLD có lý do và `manual_fallback`. CRM-106 và bộ đếm bền vững sau khởi động lại đã Pass (xem mục 3). **Khoảng trống:** trần ngân sách chi phí VND (`COST_BUDGET_EXHAUSTED`) chưa merge, chưa kiểm thử (mục 3A) |
+| OPS 07 Export | Kiểm nội dung và metadata export (ghi chú nội bộ, nội dung ca khác, placeholder chưa điền); đổi người nhận/bằng chứng sau duyệt thì chặn | **Một phần** | `backend/tests/test_crm104_ops07_export_integrity.py`: ban đầu 9 Pass, 1 xfail (`crm104-ops07.xml/.log`); sau khi CRM-105 sửa, chạy lại ngày 18/12/2026 trên develop-from-main 7b25dc8: **10/10 Pass, 0 xfail** (`crm129-ops07.xml/.log`). Pass: không lộ ghi chú nội bộ/email/passage_id, metadata PDF và nội dung ẩn sạch, không lẫn nội dung ca khác, đổi người nhận/văn bản/ghi chú/số serial/hết hạn đều bị chặn 409, thu hồi nguồn sau duyệt bị chặn 403. Placeholder chưa điền bị chặn ở bước duyệt và xuất PDF (CRM-105 đã sửa). Source version drift sau duyệt chặn export 409 (mục 3A) |
+| OPS 08 Exit | Xuất dữ liệu ở định dạng mở và nạp lại | **Có bằng chứng, có giới hạn** | Xem G4-4 (verifier PASS về kỹ thuật; dữ liệu nghiệp vụ thật chưa có) |
 
 ## 6. Việc cần làm để đóng khoảng trống
 
-1. Dev sửa CRM-105 (chặn hoặc xử lý placeholder trước khi xuất PDF) và CRM-106 (ghi nhận lượt gọi thành công vào bộ đếm ngân sách); QA retest các test `...unresolved_placeholders...` và `...b03...`.
-2. (Đã xong 11/12/2026) `tests/test_e2e.py` 13/13 Pass: CRM-67/68/69 đã khắc phục.
-3. Lead xác nhận: mã lỗi 409 hay 403 cho thu hồi khi chờ duyệt; có đưa ngân sách chi phí và kiểm tra metadata/bình luận ẩn vào phạm vi hay không.
-4. Lưu bộ đếm sử dụng AI vào DB hoặc nơi bền vững (hiện chỉ trong bộ nhớ).
-5. Chạy lại 80 challenge fixture trên bản build hiện tại và các kiểm thử tải khi có AI thật.
-6. Bổ sung kịch bản restore (OPS 04), import 1.000 dòng (OPS 01) và export thoát (OPS 08) nếu đưa vào hồ sơ G4.
-7. G3-1, G3-2 và tiêu chí Effort cần pilot thật; ghi nhận là ngoài phạm vi môn học.
+1. (Đã xong 17/12/2026) CRM-105 và CRM-106 đã sửa; QA retest Pass, gỡ xfail.
+2. (Đã xong 11/12/2026) `tests/test_e2e.py` 13/13 Pass: CRM-67/68/69 đã khắc phục; chạy lại 18/12/2026 vẫn 13/13 Pass.
+3. Xác nhận lỗi font tiếng Việt khi PDF xuất từ Docker đã hết sau PR #102: build lại image và xuất PDF thử; nếu còn lỗi, Dev cài font Unicode trong `backend/Dockerfile` (ví dụ gói font DejaVu) hoặc đóng gói file font trong mã nguồn. Cần tạo ticket Jira nếu tái hiện được.
+4. Lead merge các nhánh còn thiếu vào develop-from-main để QA kiểm thử: `feat/CRM-118-ops06-cost-dat06-vn16` (trần ngân sách VND, Jira ghi Done nhưng mã chưa merge) và nhánh `crm-125` (OPS 08 dữ liệu thật). Đã merge và đã kiểm thử: CRM-114 (PR #102), CRM-119 (PR #104), CRM-123 (PR #101).
+5. Chạy lại 80 challenge fixture (CRM-128, đang thực hiện bởi thành viên khác) và kiểm thử tải trên bản build hiện tại khi có AI thật.
+6. OPS 04: QA chạy lại diễn tập độc lập và đo RTO/RPO đầu-cuối; OPS 08: chạy trên dữ liệu nghiệp vụ thật (CRM-112/CRM-125).
+7. Lưu ý chung: `docker-compose.yml` đã đổi ảnh PostgreSQL mặc định sang `postgres:17`; volume tạo bằng PostgreSQL 16 không khởi động được, cần đặt `POSTGRES_IMAGE=postgres:16-alpine` hoặc nâng cấp dữ liệu. Chưa xác nhận việc nâng cấp có chủ ý hay không.
+8. G3-1, G3-2 và tiêu chí Effort cần pilot thật; ghi nhận là ngoài phạm vi môn học.
 
 ## 7. Nguồn dẫn chứng
 
@@ -98,4 +121,7 @@ Yêu cầu RFP: kiểm thử khôi phục và xóa dữ liệu, tài liệu, c�
 - `docs/test-cases/sprint4-acceptance-results.md` (CRM-47)
 - `backend/tests/test_e2e.py`, `backend/tests/conftest.py` (CRM-48); hồi quy CRM-104: `docs/qa/evidence/crm104-e2e-regression.log`; `backend/tests/test_crm60_export_and_audit.py`
 - `docs/qa/load_test_p95_report.md` (CRM-66)
-- Jira: CRM-34, CRM-47, CRM-48, CRM-59, CRM-60, CRM-65, CRM-66, CRM-67, CRM-68, CRM-69, CRM-91, CRM-92, CRM-95, CRM-104
+- CRM-129: kết quả chạy ngày 18/12/2026 trong `docs/qa/evidence/`: `crm129-ops05.xml/.log`, `crm129-ops06.xml/.log`, `crm129-ops07.xml/.log`, `crm129-e2e.xml/.log`, `crm129_ops07_placeholder_blocked.json`, `crm129-expiry-font.xml/.log`, `crm129_vietnamese_font.pdf`, `crm129_vietnamese_font_text.txt`, `crm129-citation-resync.xml/.log`, `crm129_citation_resync.json`, `crm129-drift-403-killswitch.xml/.log`, `crm129_revocation_403.json`, `crm129_source_drift_409.json`, `crm129_kill_switch.json`; mã test `backend/tests/test_crm129_expiry_and_pdf_font.py`, `test_crm129_citation_resync.py`, `test_crm129_drift_403_killswitch.py`.
+- Bằng chứng OPS 01/OPS 08 do QA chạy ngày 13/12/2026: `docs/qa/evidence/CRM129/ops01.json`, `ops01.log`, `ops08.json`, `ops08.log` (tệp ZIP export giữ trên máy QA, SHA-256 `36B3426CD7157A7EC7F20776CAFF6697064D985660E28B484D6E2F91B57ACCDB`).
+- Tài liệu vận hành đã merge: `docs/ops/ops01-ingestion-verification.md` (CRM-98); `docs/ops/ops08-exit-export-verification.md`, `docs/ops/CRM-99-verification-report.md`, `docs/ops/deployment-and-operations-runbook.md`, `docs/ops/exit-playbook.md` (CRM-99); `docs/ops/disaster-recovery-drill.md` (CRM-124).
+- Jira: CRM-34, CRM-47, CRM-48, CRM-59, CRM-60, CRM-65, CRM-66, CRM-67, CRM-68, CRM-69, CRM-91, CRM-92, CRM-95, CRM-104, CRM-105, CRM-106, CRM-109, CRM-110, CRM-112, CRM-113, CRM-114, CRM-118, CRM-123, CRM-124, CRM-125, CRM-128, CRM-129

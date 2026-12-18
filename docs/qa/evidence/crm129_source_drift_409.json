@@ -1,0 +1,6 @@
+{
+  "status": 409,
+  "detail": {
+    "detail": "SOURCE_VERSION_CHANGED: Nguồn trích dẫn đã thay đổi phiên bản hoặc bị thay thế ('SD700-UM-V3-E2E-ae7924e2ac1c' ('3' -> 'Rev QA-DRIFT')) — cần phê duyệt lại (REV 02/07)."
+  }
+}

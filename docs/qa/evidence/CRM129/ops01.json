@@ -1,0 +1,181 @@
+{
+  "run_id": "OPS01-20261213092908",
+  "timestamp_utc": "2026-12-13T09:29:08.875210+00:00",
+  "base_url": "http://localhost:8000",
+  "auth_ok": true,
+  "postgres_version": "PostgreSQL 16.15 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
+  "scenario_a_1000_rows": {
+    "files": {
+      "cases_and_events.csv": {
+        "batch_id": "OPS01-20261213092908-A-cases_and_events",
+        "expected_total": 400,
+        "expected_accepted": 390,
+        "expected_quarantined": 10,
+        "actual_total": 400,
+        "actual_accepted": 390,
+        "actual_quarantined": 10,
+        "inserted_rows": 390,
+        "quarantined_rows": 10,
+        "db_available": true,
+        "reconciliation_ok": true,
+        "elapsed_seconds": 0.2671
+      },
+      "customer_product_links.csv": {
+        "batch_id": "OPS01-20261213092908-A-customer_product_links",
+        "expected_total": 300,
+        "expected_accepted": 295,
+        "expected_quarantined": 5,
+        "actual_total": 300,
+        "actual_accepted": 295,
+        "actual_quarantined": 5,
+        "inserted_rows": 295,
+        "quarantined_rows": 5,
+        "db_available": true,
+        "reconciliation_ok": true,
+        "elapsed_seconds": 0.2006
+      },
+      "curated_knowledge_passages.csv": {
+        "batch_id": "OPS01-20261213092908-A-curated_knowledge_passages",
+        "expected_total": 300,
+        "expected_accepted": 295,
+        "expected_quarantined": 5,
+        "actual_total": 300,
+        "actual_accepted": 295,
+        "actual_quarantined": 5,
+        "inserted_rows": 295,
+        "quarantined_rows": 5,
+        "db_available": true,
+        "reconciliation_ok": true,
+        "elapsed_seconds": 0.2929
+      }
+    },
+    "total_elapsed_seconds": 0.7608,
+    "sla_under_30_min": true,
+    "db_counts": {
+      "case_events": 390,
+      "customer_product_links": 295,
+      "knowledge_passages": 295,
+      "import_quarantine": 20,
+      "run_ingestion_batches": 3
+    }
+  },
+  "scenario_b_idempotency": {
+    "files": {
+      "cases_and_events.csv": {
+        "batch_id": "OPS01-20261213092908-A-cases_and_events",
+        "total_rows": 400,
+        "accepted": 390,
+        "quarantined": 10,
+        "reconciliation_ok": true
+      },
+      "customer_product_links.csv": {
+        "batch_id": "OPS01-20261213092908-A-customer_product_links",
+        "total_rows": 300,
+        "accepted": 295,
+        "quarantined": 5,
+        "reconciliation_ok": true
+      },
+      "curated_knowledge_passages.csv": {
+        "batch_id": "OPS01-20261213092908-A-curated_knowledge_passages",
+        "total_rows": 300,
+        "accepted": 295,
+        "quarantined": 5,
+        "reconciliation_ok": true
+      }
+    },
+    "total_elapsed_seconds": 2.7352,
+    "db_counts_before": {
+      "case_events": 390,
+      "customer_product_links": 295,
+      "knowledge_passages": 295,
+      "import_quarantine": 20,
+      "run_ingestion_batches": 3
+    },
+    "db_counts_after": {
+      "case_events": 390,
+      "customer_product_links": 295,
+      "knowledge_passages": 295,
+      "import_quarantine": 20,
+      "run_ingestion_batches": 3
+    },
+    "zero_duplicates_confirmed": true
+  },
+  "scenario_c_stale_version": {
+    "files": {
+      "cases_and_events.csv": {
+        "batch_id": "OPS01-20261213092908-C-STALE-cases_and_events",
+        "total_rows": 10,
+        "accepted": 0,
+        "quarantined": 10,
+        "reconciliation_ok": true
+      },
+      "customer_product_links.csv": {
+        "batch_id": "OPS01-20261213092908-C-STALE-customer_product_links",
+        "total_rows": 10,
+        "accepted": 0,
+        "quarantined": 10,
+        "reconciliation_ok": true
+      },
+      "curated_knowledge_passages.csv": {
+        "batch_id": "OPS01-20261213092908-C-STALE-curated_knowledge_passages",
+        "total_rows": 10,
+        "accepted": 0,
+        "quarantined": 10,
+        "reconciliation_ok": true
+      }
+    },
+    "total_elapsed_seconds": 1.9302,
+    "stale_quarantined_in_db": 30,
+    "overwritten_rows": {
+      "case_events": 0,
+      "customer_product_links": 0,
+      "knowledge_passages": 0
+    }
+  },
+  "scenario_d_tombstone": {
+    "entries": [
+      {
+        "status": "tombstone_recorded",
+        "source_file": "cases_and_events.csv",
+        "source_key": "OPS01-20261213092908-EVT-0001",
+        "batch_id": "OPS01-20261213092908-D-TOMB-cases_and_events",
+        "authorized_by": "admin@example.com",
+        "deactivated_rows": 1,
+        "db_persisted": true,
+        "reconciliation_ok": true,
+        "dat02_compliant": true
+      },
+      {
+        "status": "tombstone_recorded",
+        "source_file": "customer_product_links.csv",
+        "source_key": "OPS01-20261213092908-LNK-0001",
+        "batch_id": "OPS01-20261213092908-D-TOMB-customer_product_links",
+        "authorized_by": "admin@example.com",
+        "deactivated_rows": 1,
+        "db_persisted": true,
+        "reconciliation_ok": true,
+        "dat02_compliant": true
+      },
+      {
+        "status": "tombstone_recorded",
+        "source_file": "curated_knowledge_passages.csv",
+        "source_key": "OPS01-20261213092908-PKG-0001",
+        "batch_id": "OPS01-20261213092908-D-TOMB-curated_knowledge_passages",
+        "authorized_by": "admin@example.com",
+        "deactivated_rows": 1,
+        "db_persisted": true,
+        "reconciliation_ok": true,
+        "dat02_compliant": true
+      }
+    ],
+    "total_elapsed_seconds": 2.3491,
+    "db_verification": {
+      "case_event_remaining": 0,
+      "customer_product_link_status": "rejected",
+      "knowledge_passage_state": "false|withdrawn|true",
+      "tombstones_in_import_quarantine": 3,
+      "tombstone_batches_reconciled": 3
+    }
+  },
+  "overall_status": "PASS"
+}

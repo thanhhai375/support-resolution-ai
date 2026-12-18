@@ -1,0 +1,31 @@
+{
+  "cases": 1,
+  "knowledge_references": 295,
+  "mappings": 0,
+  "versions": 1,
+  "audit_logs": 3,
+  "case_ids_unique": true,
+  "knowledge_ids_unique": true,
+  "package_ids_unique": true,
+  "ticket_links_valid": true,
+  "citation_passage_links_valid": true,
+  "citation_id_lists_match": true,
+  "knowledge_versions_covered": true,
+  "limitations": [
+    "product_id/category_id point to reference tables not included in OPS-08's five datasets",
+    "audit_logs.resource_id is polymorphic and is not asserted as a foreign key"
+  ],
+  "result": "PASS",
+  "source_file": "ops08.zip",
+  "source_sha256": "36b3426cd7157a7ec7f20776caff6697064d985660e28b484d6e2f91b57accdb",
+  "neutral_database": "C:\\Users\\Admin\\Desktop\\crm113-thu\\ops08.sqlite3",
+  "neutral_database_size_bytes": 507904,
+  "source_members": [
+    "audit_logs.json",
+    "cases.json",
+    "knowledge_references.json",
+    "manifest.json",
+    "mappings.json",
+    "versions.json"
+  ]
+}

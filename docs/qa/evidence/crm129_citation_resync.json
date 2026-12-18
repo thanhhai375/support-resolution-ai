@@ -1,15 +1,15 @@
 {
   "before": {
-    "SD700-UM-V3-E2E-5da10ea062f7": "v1.0",
-    "f218b76b-93ab-454a-a4f9-5acb48be452a": "v1.0"
+    "SD700-UM-V3-E2E-edc828964058": "3",
+    "b734e788-fea4-4282-bc43-e3407c117062": "3"
   },
   "after_add": {
     "QA-RESYNC-DOC": "v2.0",
-    "SD700-UM-V3-E2E-5da10ea062f7": "v1.0",
-    "f218b76b-93ab-454a-a4f9-5acb48be452a": "v1.0"
+    "SD700-UM-V3-E2E-edc828964058": "3",
+    "b734e788-fea4-4282-bc43-e3407c117062": "3"
   },
   "after_remove": {
-    "SD700-UM-V3-E2E-5da10ea062f7": "v1.0",
-    "f218b76b-93ab-454a-a4f9-5acb48be452a": "v1.0"
+    "SD700-UM-V3-E2E-edc828964058": "3",
+    "b734e788-fea4-4282-bc43-e3407c117062": "3"
   }
 }
