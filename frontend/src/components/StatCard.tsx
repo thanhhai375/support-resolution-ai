@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { useContext } from 'react'
 import { CountProgress } from './CountUp'
 import {
@@ -37,6 +38,7 @@ export default function StatCard({
   tone,
   icon,
 }: StatCardProps) {
+  const t = useTranslate()
   const Icon = typeof icon === 'string' ? toneIcons[tone] : icon
   const progress = useContext(CountProgress)
   const animatedValue = !loading && value !== '—' && progress < 1 ? count?.(progress) : undefined
@@ -44,7 +46,7 @@ export default function StatCard({
   return (
     <article className={`stat-card stat-card--${tone}`}>
       <div className="stat-value-row">
-        <p className="stat-label">{label}</p>
+        <p className="stat-label">{t(label)}</p>
 
         <span
           className={`stat-icon ${tone}`}

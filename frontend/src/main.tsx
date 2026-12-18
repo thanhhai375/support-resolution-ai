@@ -9,6 +9,7 @@ import './workspace.css'
 import './enterprise.css'
 import './motion.css'
 import './workspace-pages.css'
+import './preferences/theme.css'
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

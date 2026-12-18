@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { Ticket } from '../types/ticket'
 
@@ -43,6 +44,7 @@ export default memo(function TicketTrend({
   unavailable?: boolean
   dashboard?: boolean
 }) {
+  const t = useTranslate()
   const { tickets } = useTickets()
   const today = vietnamDay.format(Date.now())
   const { days, missingDates } = useMemo(() => getRecentDays(tickets, today), [tickets, today])
@@ -74,33 +76,33 @@ export default memo(function TicketTrend({
   return (
     <section className="panel trend-panel">
       <div className="enterprise-section-heading">
-        {dashboard ? <h2 className="enterprise-icon-title"><TrendingUp size={21} aria-hidden="true" /> {title}</h2> : <>
+        {dashboard ? <h2 className="enterprise-icon-title"><TrendingUp size={21} aria-hidden="true" /> {t(title)}</h2> : <>
           <div>
-            <h2>{title}</h2>
-            <p className="subtitle">Ticket mới theo ngày</p>
+            <h2>{t(title)}</h2>
+            <p className="subtitle">{t("Ticket mới theo ngày")}</p>
           </div>
-          <span className="enterprise-tag"><CalendarDays size={15} aria-hidden="true" /> 8 ngày gần nhất</span>
+          <span className="enterprise-tag"><CalendarDays size={15} aria-hidden="true" /> {t("8 ngày gần nhất")}</span>
         </>}
       </div>
-      <p className="trend-total"><strong>{loading || chartUnavailable ? '—' : totalLast8Days.toLocaleString('vi-VN')}</strong> ticket tiếp nhận</p>
+      <p className="trend-total"><strong>{loading || chartUnavailable ? '—' : totalLast8Days.toLocaleString('vi-VN')}</strong> {t("ticket tiếp nhận")}</p>
 
       {loading && (
         <div className="trend-skeleton">
-          <p className="sr-only" role="status">Đang tải xu hướng</p>
+          <p className="sr-only" role="status">{t("Đang tải xu hướng")}</p>
           <span className="motion-skeleton" aria-hidden="true" />
         </div>
       )}
-      {chartUnavailable && !loading && <WorkspaceState status={unavailable ? 'error' : undefined} title={noDatedTickets && !unavailable ? 'Chưa có ngày tiếp nhận' : 'Chưa có dữ liệu biểu đồ'} compact />}
-      {!chartUnavailable && !loading && missingDates > 0 && <p className="subtitle">Một số ticket chưa có ngày tiếp nhận.</p>}
+      {chartUnavailable && !loading && <WorkspaceState status={unavailable ? 'error' : undefined} title={noDatedTickets && !unavailable ? t('Chưa có ngày tiếp nhận') : t('Chưa có dữ liệu biểu đồ')} compact />}
+      {!chartUnavailable && !loading && missingDates > 0 && <p className="subtitle">{t("Một số ticket chưa có ngày tiếp nhận.")}</p>}
       {!dashboard && !loading && !chartUnavailable && totalLast8Days === 0 && (
         <div className="trend-empty" role="status">
           <ChartNoAxesColumnIncreasing size={24} aria-hidden="true" />
-          <strong>Chưa có ticket mới trong 8 ngày qua</strong>
-          <span>Biểu đồ sẽ hiển thị khi có ticket được tiếp nhận trong khoảng này.</span>
+          <strong>{t("Chưa có ticket mới trong 8 ngày qua")}</strong>
+          <span>{t("Biểu đồ sẽ hiển thị khi có ticket được tiếp nhận trong khoảng này.")}</span>
         </div>
       )}
       {!loading && !chartUnavailable && (dashboard || totalLast8Days > 0) && (
-        <div ref={figure} className="ticket-trend-figure" role="group" aria-label="Số ticket trong 8 ngày gần nhất">
+        <div ref={figure} className="ticket-trend-figure" role="group" aria-label={t("Số ticket trong 8 ngày gần nhất")}>
           <div className="ticket-trend-axis" aria-hidden="true">
             {ticks.map((tick, index) => <span key={tick} style={{ top: `${index * 25}%` }}>{tick.toLocaleString('vi-VN')}</span>)}
           </div>
@@ -112,7 +114,7 @@ export default memo(function TicketTrend({
                   type="button"
                   className="ticket-trend-column"
                   key={day.id}
-                  aria-label={label}
+                  aria-label={t(label)}
                   onPointerEnter={event => { if (event.pointerType === 'mouse') setActiveDay(day.id) }}
                   onPointerLeave={event => {
                     if (event.pointerType === 'mouse' && !event.currentTarget.matches(':focus-visible')) setActiveDay(null)
@@ -127,7 +129,7 @@ export default memo(function TicketTrend({
                     </span>}
                   </span>
                   <small aria-hidden="true">{day.label}</small>
-                  {activeDay === day.id && <span className="ticket-trend-tooltip" role="tooltip">{label}</span>}
+                  {activeDay === day.id && <span className="ticket-trend-tooltip" role="tooltip">{t(label)}</span>}
                 </button>
               )
             })}
