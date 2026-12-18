@@ -9,7 +9,11 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.services.copilot_engine import _read_ai_kill_switch
+from unittest.mock import AsyncMock
 
+from fastapi.testclient import TestClient
+from app.main import app, get_current_user
+from app.api.v1 import camunda_workflow
 
 async def _create_sqlite_session(enabled: bool, reason: str | None = None):
     """Create an isolated SQLite session with a persisted Kill-Switch row."""
@@ -133,3 +137,73 @@ def test_crm119_database_connection_failure_never_allows_ai():
             await _read_ai_kill_switch(_BrokenPostgresSession())
 
     asyncio.run(_run())
+
+def test_crm119_api_kill_switch_disabled_returns_hold_without_pipeline(monkeypatch):
+    """SEC-08: API must block generation before invoking the AI pipeline."""
+
+    async def override_get_db():
+        # Fake DB session: no real database connection.
+        yield object()
+
+    def override_current_user():
+        return {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "email": "admin@example.com",
+            "role": "administrator",
+        }
+
+    # Override authentication and database dependencies.
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        camunda_workflow.get_db,
+        override_get_db,
+    )
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_current_user,
+        override_current_user,
+    )
+
+    # Simulate Kill Switch OFF.
+    enabled_mock = AsyncMock(return_value=False)
+    reason_mock = AsyncMock(return_value="SEC-08 test: emergency disabled")
+    pipeline_mock = AsyncMock(
+        side_effect=AssertionError("AI pipeline must not be called")
+    )
+
+    monkeypatch.setattr(
+        camunda_workflow,
+        "is_ai_generation_enabled",
+        enabled_mock,
+    )
+    monkeypatch.setattr(
+        camunda_workflow,
+        "get_ai_generation_disabled_reason",
+        reason_mock,
+    )
+    monkeypatch.setattr(
+        camunda_workflow,
+        "run_copilot_pipeline",
+        pipeline_mock,
+    )
+
+    response = TestClient(app).post(
+        "/api/copilot/analyze",
+        json={
+            "ticket_description": (
+                "DEMO SEC-08 synthetic test: abnormal motor vibration."
+            ),
+            "limit": 1,
+        },
+    )
+
+    assert response.status_code == 503
+
+    detail = response.json()["detail"]
+    assert detail["code"] == "AI_EMERGENCY_DISABLED"
+    assert detail["status"] == "HOLD"
+    assert detail["reason"] == "SEC-08 test: emergency disabled"
+
+    enabled_mock.assert_awaited_once()
+    reason_mock.assert_awaited_once()
+    pipeline_mock.assert_not_awaited()
