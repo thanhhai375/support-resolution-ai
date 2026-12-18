@@ -609,3 +609,48 @@ A separate execution of `scripts/restore_db.ps1` used container `crm125-ops04-re
 - All five restored FK constraints had `convalidated=true`.
 
 This latest execution did not include a separate orphan-row scan or a second replay. The 2-second script duration is not an end-to-end Production RTO measurement. No Production database was restored or modified.
+
+## 14. CRM-125 fresh startup and SEC-08 isolated drill — 2026-12-18
+
+### 14.1. Fresh one-command startup verification
+
+A separate Compose project crm125-smoke was started with an isolated environment file and Compose override. It used dedicated volumes, network, and published ports; it did not reuse Production volumes.
+
+Command executed:
+
+    docker compose -p crm125-smoke --env-file .\.env.crm125-smoke -f .\docker-compose.yml -f .\docker-compose.crm125-smoke.yml up -d --build
+
+Result: PASS.
+
+| Service | Result |
+|---|---|
+| backend | Up, healthy |
+| frontend | Up, healthy |
+| db | Up, healthy |
+| camunda | Up, healthy |
+| db-init | Exited (0), expected one-shot initialization |
+
+Published isolated ports: backend 18000, frontend 18080, Camunda 18088. The isolated database used its dedicated named volume. The override did not mount the host backups directory into the test database container.
+
+This verifies a fresh one-command startup in the isolated environment. It does not establish a fresh Production restart test.
+
+### 14.2. SEC-08 isolated Kill-Switch drill
+
+The drill was performed against the isolated backend at http://localhost:18000, not Production.
+
+- Admin authentication: PASS. The access token remained in the local PowerShell session.
+- Initial Kill-Switch state: enabled.
+- Disable operation: PASS; API returned enabled=false.
+- AI analysis request while disabled: HTTP 503, confirming the endpoint was blocked.
+- Re-enable operation: PASS; API returned enabled=true.
+- Final state check: enabled.
+
+The response body for the blocked request was not captured. A separate audit-log export was not inspected as part of this drill. No Production Kill-Switch state was changed.
+
+### 14.3. Safety boundaries and evidence limitations
+
+- No Production containers were restarted or recreated for this isolated startup test.
+- No Production Kill-Switch toggle was performed.
+- Test environment credentials and secrets remain local and must not be committed.
+- The isolated startup result must not be represented as a Production startup rehearsal.
+- The SEC-08 result confirms HTTP 503 blocking, but does not independently verify the response error code or audit-log record.

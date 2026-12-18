@@ -322,3 +322,42 @@ A separate OPS-04 restore execution was completed using container `crm125-ops04-
 - All five restored FK constraints had `convalidated=true`.
 
 No separate orphan-row scan or second replay was performed in this latest execution. The reported duration is not an end-to-end Production RTO measurement. No Production database was restored or modified.
+
+## 13. CRM-125 startup, SEC-08 and handover status — 2026-12-18
+
+### 13.1. Isolated startup verification
+
+The crm125-smoke Compose project was freshly started with one docker compose up -d --build command using an isolated environment file and override.
+
+- Backend: healthy.
+- Frontend: healthy.
+- PostgreSQL: healthy.
+- Camunda: healthy.
+- db-init: exited with code 0, as expected for a one-shot initialization service.
+
+This is isolated startup evidence, not a Production restart test.
+
+### 13.2. SEC-08 isolated Kill-Switch drill
+
+The isolated backend was used to authenticate, read the initial enabled state, disable AI generation, verify that an AI analysis request was blocked with HTTP 503, re-enable AI generation, and confirm the final enabled state.
+
+The blocked response body was not captured, and a separate audit-log export was not inspected. No Production Kill-Switch change was performed.
+
+### 13.3. Handover checklist
+
+- [x] OPS-08 Production Exit Export and neutral verification.
+- [x] OPS-04 isolated backup restore and synthetic deletion-ledger replay, subject to documented limitations.
+- [x] Fresh isolated Compose startup.
+- [x] SEC-08 isolated Kill-Switch disable/block/re-enable drill, subject to documented limitations.
+- [ ] Monitoring dashboard and alert ownership confirmed.
+- [ ] On-call rota and escalation contacts confirmed.
+- [ ] Off-host backup evidence and retention ownership confirmed.
+- [ ] Handover receiver identified and access verified.
+- [ ] Operational walkthrough completed.
+- [ ] Formal handover sign-off recorded.
+
+Handover is not complete until the remaining operational ownership, walkthrough, and sign-off items are evidenced.
+
+### 13.4. Production safety boundary
+
+No Production restart, restore, or Kill-Switch toggle was performed as part of the isolated startup and SEC-08 drill. Local test environment files and credentials must remain uncommitted.

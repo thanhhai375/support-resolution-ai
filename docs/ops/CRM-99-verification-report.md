@@ -691,3 +691,37 @@ The synthetic `KNOWLEDGE_PASSAGE / WITHDRAW` record targeted passage `050b813f-b
 All five restored foreign-key constraints had `convalidated=true`. A separate orphan-row scan and a second replay were not performed as part of this latest execution; no such results are claimed here.
 
 The 2-second duration is the script-reported execution time in an isolated test container, not a measured end-to-end Production RTO. No Production database was restored or modified.
+
+## 15. CRM-125 fresh startup and SEC-08 isolated drill — 2026-12-18
+
+### 15.1. Fresh isolated Compose startup
+
+A fresh isolated Compose project, crm125-smoke, was started successfully with one command:
+
+    docker compose -p crm125-smoke --env-file .\.env.crm125-smoke -f .\docker-compose.yml -f .\docker-compose.crm125-smoke.yml up -d --build
+
+Results:
+- Backend: healthy.
+- Frontend: healthy.
+- PostgreSQL: healthy.
+- Camunda: healthy.
+- db-init: exited with code 0, expected for one-shot initialization.
+
+The test used dedicated volumes, network, and ports (18000, 18080, 18088). It did not restart or recreate Production services. This is isolated startup evidence only.
+
+### 15.2. SEC-08 isolated Kill-Switch drill
+
+The isolated backend was used to authenticate and inspect the initial Kill-Switch state. The drill then disabled AI generation, submitted an AI analysis request, observed HTTP 503, re-enabled AI generation, and confirmed the final state was enabled.
+
+Limitations:
+- The blocked response body was not captured.
+- A separate audit-log export was not inspected.
+- No Production Kill-Switch state was changed.
+
+### 15.3. CRM-125 handover status
+
+Technical evidence now includes Production OPS-08 export verification, isolated OPS-04 restore and synthetic ledger replay, fresh isolated Compose startup, and an isolated SEC-08 drill.
+
+Operational handover remains pending until monitoring and alert ownership, on-call escalation contacts, off-host backup ownership, receiver access, operational walkthrough, and formal sign-off are evidenced.
+
+No Production restart, restore, or Kill-Switch toggle was performed for the isolated tests. Local test credentials and environment files must not be committed.
