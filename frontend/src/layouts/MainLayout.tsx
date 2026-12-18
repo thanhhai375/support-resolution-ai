@@ -1,3 +1,5 @@
+import { useTranslate } from '../preferences/settings'
+import AccountMenu from '../preferences/AccountMenu'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { CircleHelp, Database, BookOpen, House, BarChart3, Cpu, Layers3, Users, LogOut, Menu, Search, Ticket as TicketIcon, X } from 'lucide-react'
@@ -86,13 +88,14 @@ const routeMotionGroups = [
 ].join(', ')
 
 export default function MainLayout() {
+  const t = useTranslate()
   const { displayName, role, signOut } = useAuth()
   const { batchLabel, status: summaryStatus } = useDashboardSummary()
   const topbarBatchLabel = summaryStatus === 'unauthorized' ? 'Phiên đăng nhập hết hiệu lực' : batchLabel
   const { tickets, errorMessage, dataSource, loading, ticketLoadFailed, notice, setNotice } = useTickets()
   const navigate = useNavigate()
   const location = useLocation()
-  const userName = displayName || 'Người dùng'
+  const userName = displayName || t('Người dùng')
   const nameParts = userName.trim().split(/\s+/)
   const avatar = (nameParts.length > 1 ? [nameParts[0], nameParts[nameParts.length - 1]] : nameParts)
     .map(part => Array.from(part ?? '')[0]).join('').toLocaleUpperCase('vi')
@@ -101,6 +104,9 @@ export default function MainLayout() {
   const workspaceLocation = isTicketDetail
     ? 'Chi tiết ticket'
     : currentPage?.label ?? 'Không gian làm việc'
+  useEffect(() => {
+    document.title = `${t(currentPage?.label ?? 'Workspace')} | Support AI`
+  }, [currentPage, t])
   const PageIcon = isTicketDetail ? TicketIcon : currentPage?.icon ?? House
   const sourceLabel = loading ? 'Đang tải' : ticketLoadFailed ? 'Không tải được dữ liệu' : dataSource === 'api' ? 'Backend API' : 'Dữ liệu minh họa'
   const [search, setSearch] = useState('')
@@ -139,7 +145,7 @@ export default function MainLayout() {
   useEffect(() => {
     setMenuOpen(false)
     setSearch('')
-    document.title = `${navigation.find(item => item.to === location.pathname)?.label ?? 'Workspace'} | Support AI`
+
     if (previousPath.current !== location.pathname) {
       headingRef.current?.focus({ preventScroll: true })
       window.scrollTo({ top: 0 })
@@ -155,7 +161,7 @@ export default function MainLayout() {
     function onKey(event: KeyboardEvent) {
       if (event.key === 'Escape') setMenuOpen(false)
       if (event.key === 'Tab') {
-        const items = sidebarRef.current?.querySelectorAll<HTMLElement>('a, button')
+        const items = sidebarRef.current?.querySelectorAll<HTMLElement>('a, button:not([hidden] button)')
         if (!items?.length) return
         const first = items[0], last = items[items.length - 1]
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() }
@@ -201,22 +207,22 @@ export default function MainLayout() {
   ])
 
   return <div className={`app-shell crm-shell ${menuOpen ? 'menu-open' : ''}`}>
-    <a className="skip-link" href="#main-content">Bỏ qua điều hướng</a>
+    <a className="skip-link" href="#main-content">{t("Bỏ qua điều hướng")}</a>
     <header className="topbar">
-      <button ref={menuButtonRef} className="mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label="Mở menu điều hướng" aria-controls="main-sidebar" aria-expanded={menuOpen}><Menu size={21} aria-hidden="true" /></button>
-      <div className="workspace-location"><PageIcon size={22} aria-hidden="true" /><strong>{workspaceLocation}</strong></div>
+      <button ref={menuButtonRef} className="mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label={t("Mở menu điều hướng")} aria-controls="main-sidebar" aria-expanded={menuOpen}><Menu size={21} aria-hidden="true" /></button>
+      <div className="workspace-location"><PageIcon size={22} aria-hidden="true" /><strong>{t(workspaceLocation)}</strong></div>
       <div ref={searchWrap} className="top-search-wrap" onKeyDown={event => { if (event.key === 'Escape' && search) closeSearch() }}>
-        <div className="top-search"><Search size={17} aria-hidden="true" /><input ref={searchInput} value={search} onChange={event => setSearch(event.target.value)} placeholder="Tìm mã ticket, tiêu đề, khách hàng…" aria-label="Tìm kiếm ticket toàn hệ thống" />{search && <button className="search-clear" onClick={closeSearch} aria-label="Xóa tìm kiếm"><X size={16} /></button>}</div>
+        <div className="top-search"><Search size={17} aria-hidden="true" /><input ref={searchInput} value={search} onChange={event => setSearch(event.target.value)} placeholder={t("Tìm mã ticket, tiêu đề, khách hàng…")} aria-label={t("Tìm kiếm ticket toàn hệ thống")} />{search && <button className="search-clear" onClick={closeSearch} aria-label={t("Xóa tìm kiếm")}><X size={16} /></button>}</div>
         <MotionPresence open={searchOpen} className="global-search-results">
-          <div className="dropdown-eyebrow">Kết quả tìm kiếm ticket</div>
+          <div className="dropdown-eyebrow">{t("Kết quả tìm kiếm ticket")}</div>
           {results.length ? results.map(ticket => <button key={ticket.id} className="global-search-result" onClick={() => { navigate(`/tickets?search=${encodeURIComponent(ticket.id)}`); setSearch('') }}>
             <TicketIcon size={18} aria-hidden="true" /><span className="result-copy"><strong>{ticket.title}</strong><small>{ticket.id} · {ticket.customerName}</small></span>
-          </button>) : <p className="search-empty">{loading ? 'Đang tải danh sách ticket…' : ticketLoadFailed ? 'Chưa tải được danh sách ticket.' : 'Không tìm thấy ticket phù hợp.'}</p>}
+          </button>) : <p className="search-empty">{loading ? t('Đang tải danh sách ticket…') : ticketLoadFailed ? t('Chưa tải được danh sách ticket.') : t('Không tìm thấy ticket phù hợp.')}</p>}
         </MotionPresence>
       </div>
       <div className="top-actions">
-        <button className="header-link" type="button" title="Trợ giúp" aria-label="Trợ giúp" onClick={() => setShowHelp(true)}><CircleHelp size={18} aria-hidden="true" /></button>
-        <span className="batch-status" data-status={summaryStatus} role="status"><Layers3 size={16} aria-hidden="true" /><span>{topbarBatchLabel}</span></span>
+        <button className="header-link" type="button" title={t("Trợ giúp")} aria-label={t("Trợ giúp")} onClick={() => setShowHelp(true)}><CircleHelp size={18} aria-hidden="true" /></button>
+        <span className="batch-status" data-status={summaryStatus} role="status"><Layers3 size={16} aria-hidden="true" /><span>{t(topbarBatchLabel)}</span></span>
       </div>
     </header>
     {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}
@@ -226,51 +232,51 @@ export default function MainLayout() {
           <img className="workspace-logo" src={songNhatLogo} alt="" width={52} height={52} />
           <span className="workspace-wordmark">SONG NHẬT<small>Support Resolution Copilot</small></span>
         </Link>
-        <button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label="Đóng menu"><X size={20} aria-hidden="true" /></button>
+        <button className="sidebar-close" onClick={() => setMenuOpen(false)} aria-label={t("Đóng menu")}><X size={20} aria-hidden="true" /></button>
       </div>
-      <nav className="navigation" aria-label="Điều hướng chính">
+      <nav className="navigation" aria-label={t("Điều hướng chính")}>
         {navigation.filter(item => role !== null && item.roles.includes(role))
           .map(({ to, label, accessibleLabel, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
-              aria-label={accessibleLabel}
+              aria-label={t(accessibleLabel)}
               className={({ isActive }) =>
                 `nav-item ${isActive ? 'active' : ''}`
               }
               onClick={() => setMenuOpen(false)}
             >
               <Icon size={21} aria-hidden="true" />
-              {label}
+              {t(label)}
             </NavLink>
             ))}
       </nav>
 
-      <div className="sidebar-account">
-        <div className="sidebar-staff"><span className="staff-avatar" aria-hidden="true">{avatar}</span><div><strong>{userName}</strong><small>{role ? roleLabels[role] : 'Chưa xác định vai trò'}</small></div></div>
-        <button className="logout-button" type="button" onClick={signOut} aria-label="Đăng xuất"><LogOut size={17} aria-hidden="true" /><span>Đăng xuất</span></button>
-      </div>
+      <AccountMenu key={location.pathname + String(menuOpen)}>
+        <div className="sidebar-staff"><span className="staff-avatar" aria-hidden="true">{avatar}</span><div><strong>{userName}</strong><small>{role ? t(roleLabels[role]) : t('Chưa xác định vai trò')}</small></div></div>
+        <button className="logout-button" type="button" onClick={signOut} aria-label={t("Đăng xuất")}><LogOut size={17} aria-hidden="true" /><span>{t("Đăng xuất")}</span></button>
+      </AccountMenu>
     </aside>
     <MotionPresence open={Boolean(notice)} className="toast-notice" role="status">
-      {notice}<button onClick={() => setNotice('')} aria-label="Đóng thông báo"><X size={16} aria-hidden="true" /></button>
+      {t(notice)}<button onClick={() => setNotice('')} aria-label={t("Đóng thông báo")}><X size={16} aria-hidden="true" /></button>
     </MotionPresence>
     <WorkspaceDialog open={showHelp} labelledBy="help-title" onClose={() => setShowHelp(false)}>
         <div className="enterprise-dialog-heading">
           <span className="enterprise-icon"><CircleHelp size={21} aria-hidden="true" /></span>
-          <h2 id="help-title">Trung tâm trợ giúp</h2>
-          <button className="enterprise-icon-button" type="button" aria-label="Đóng trợ giúp" onClick={() => setShowHelp(false)}><X size={18} aria-hidden="true" /></button>
+          <h2 id="help-title">{t("Trung tâm trợ giúp")}</h2>
+          <button className="enterprise-icon-button" type="button" aria-label={t("Đóng trợ giúp")} onClick={() => setShowHelp(false)}><X size={18} aria-hidden="true" /></button>
         </div>
         <div className="enterprise-dialog-content">
-          <p className="subtitle">Chọn Tổng quan để theo dõi hoạt động. Danh sách ticket cho phép tìm kiếm, lọc và mở chi tiết yêu cầu. Báo cáo và thống kê hiển thị các chỉ số hỗ trợ.</p>
+          <p className="subtitle">{t("Chọn Tổng quan để theo dõi hoạt động. Danh sách ticket cho phép tìm kiếm, lọc và mở chi tiết yêu cầu. Báo cáo và thống kê hiển thị các chỉ số hỗ trợ.")}</p>
         </div>
         <div className="form-actions enterprise-dialog-actions">
-          <button className="primary-button" type="button" data-initial-focus onClick={() => setShowHelp(false)}>Đóng</button>
+          <button className="primary-button" type="button" data-initial-focus onClick={() => setShowHelp(false)}>{t("Đóng")}</button>
         </div>
     </WorkspaceDialog>
     <main id="main-content" className="main-content" tabIndex={-1}>
       <div className="page-content">
         <div ref={headingRef} tabIndex={-1} className="route-content"><Outlet /></div>
-        <footer className="page-footer"><span>© 2026 SongNhat Support Resolution AI</span><span className="enterprise-inline" title={errorMessage || undefined}><Database size={14} aria-hidden="true" /> {sourceLabel}</span></footer>
+        <footer className="page-footer"><span>© 2026 SongNhat Support Resolution AI</span><span className="enterprise-inline" title={errorMessage ? t(errorMessage) : undefined}><Database size={14} aria-hidden="true" /> {t(sourceLabel)}</span></footer>
       </div>
     </main>
   </div>

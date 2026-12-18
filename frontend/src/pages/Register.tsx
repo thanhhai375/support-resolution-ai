@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
@@ -8,6 +9,7 @@ import AuthField from '../components/AuthField'
 import { ArrowRight, CircleAlert, LoaderCircle, LockKeyhole, Mail, UserRound, UserRoundPlus } from 'lucide-react'
 
 export default function Register() {
+  const t = useTranslate()
   const { token } = useAuth()
   const navigate = useNavigate()
   const [fullName, setFullName] = useState('')
@@ -55,43 +57,43 @@ export default function Register() {
   }
 
   return (
-    <AuthLayout title="Tạo tài khoản mới" registration>
+    <AuthLayout title={t("Tạo tài khoản mới")} registration>
       <section className="auth-card" aria-labelledby="register-title">
         <header className="auth-heading">
           <span className="auth-heading-icon"><UserRoundPlus size={22} aria-hidden="true" /></span>
-          <h1 id="register-title">Tạo tài khoản mới</h1>
-          <p className="subtitle">Đăng ký để sử dụng không gian hỗ trợ kỹ thuật SongNhat.</p>
+          <h1 id="register-title">{t("Tạo tài khoản mới")}</h1>
+          <p className="subtitle">{t("Đăng ký để sử dụng không gian hỗ trợ kỹ thuật SongNhat.")}</p>
         </header>
         <form className="auth-form" onSubmit={submit} aria-busy={pending}>
-          <AuthField id="register-name" label="Họ và tên" icon={UserRound} autoComplete="name" required
+          <AuthField id="register-name" label={t("Họ và tên")} icon={UserRound} autoComplete="name" required
             maxLength={100} placeholder="Nguyễn Văn A" value={fullName} onChange={event => setFullName(event.target.value)} disabled={pending}
           />
           <AuthField id="register-email" label="Email" icon={Mail} type="email" autoComplete="email" required
             maxLength={254} placeholder="name@company.com" value={email} onChange={event => setEmail(event.target.value)} disabled={pending}
           />
-          <AuthField id="register-password" label="Mật khẩu" icon={LockKeyhole} autoComplete="new-password" required
-            minLength={8} maxLength={72} aria-describedby="password-hint" placeholder="Ít nhất 8 ký tự"
+          <AuthField id="register-password" label={t("Mật khẩu")} icon={LockKeyhole} autoComplete="new-password" required
+            minLength={8} maxLength={72} aria-describedby="password-hint" placeholder={t("Ít nhất 8 ký tự")}
             value={password} onChange={event => setPassword(event.target.value)} disabled={pending}
             passwordVisibility={{ visible: showPassword, toggle: () => setShowPassword(visible => !visible) }}
           />
-          <span id="password-hint" className="sr-only">Mật khẩu có ít nhất 8 ký tự, tối đa 72 byte.</span>
-          <AuthField id="register-confirmation" label="Xác nhận mật khẩu" icon={LockKeyhole} autoComplete="new-password" required
-            minLength={8} maxLength={72} placeholder="Nhập lại mật khẩu" value={confirmation}
+          <span id="password-hint" className="sr-only">{t("Mật khẩu có ít nhất 8 ký tự, tối đa 72 byte.")}</span>
+          <AuthField id="register-confirmation" label={t("Xác nhận mật khẩu")} icon={LockKeyhole} autoComplete="new-password" required
+            minLength={8} maxLength={72} placeholder={t("Nhập lại mật khẩu")} value={confirmation}
             onChange={event => setConfirmation(event.target.value)} disabled={pending}
             passwordVisibility={{ visible: showConfirmation, toggle: () => setShowConfirmation(visible => !visible) }}
           />
           <label className="auth-consent">
             <input type="checkbox" required checked={accepted} onChange={event => setAccepted(event.target.checked)} disabled={pending} />
-            Tôi đồng ý với Điều khoản sử dụng
+            {t("Tôi đồng ý với Điều khoản sử dụng")}
           </label>
-          {error && <p className="auth-feedback auth-feedback--error" role="alert"><CircleAlert size={18} aria-hidden="true" />{error}</p>}
+          {error && <p className="auth-feedback auth-feedback--error" role="alert"><CircleAlert size={18} aria-hidden="true" />{t(error)}</p>}
           <button type="submit" className="primary-button auth-submit" disabled={pending}>
             {pending ? <LoaderCircle size={18} className="auth-spinner" aria-hidden="true" /> : null}
-            {pending ? 'Đang đăng ký…' : 'Đăng ký tài khoản'}
+            {pending ? t('Đang đăng ký…') : t('Đăng ký tài khoản')}
             {pending ? null : <ArrowRight size={17} aria-hidden="true" />}
           </button>
         </form>
-        <p className="auth-switch">Đã có tài khoản? <Link to="/login">Đăng nhập</Link></p>
+        <p className="auth-switch">{t("Đã có tài khoản?")} <Link to="/login">{t("Đăng nhập")}</Link></p>
       </section>
     </AuthLayout>
   )

@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { useEffect } from 'react'
 import type { ReactNode } from 'react'
 import songNhatLogo from '../assets/songnhat/songnhat-logo.png'
@@ -13,6 +14,7 @@ export default function AuthLayout({
   title: string
   registration?: boolean
 }) {
+  const t = useTranslate()
   useEffect(() => {
     document.title = `${title} | Song Nhật — Support Resolution Copilot`
   }, [title])
@@ -25,27 +27,26 @@ export default function AuthLayout({
       <div className="auth-hero-veil" aria-hidden="true" />
 
       <div className="auth-stage">
-        <aside className="auth-brand-panel" aria-label="Công ty TNHH TMDV Song Nhật">
+        <aside className="auth-brand-panel" aria-label={t("Công ty TNHH TMDV Song Nhật")}>
           <div className="auth-wordmark">
             <img
               className="songnhat-flush-logo"
               src={songNhatLogo}
-              alt="Logo Song Nhật"
+              alt={t("Logo Song Nhật")}
               width={60}
               height={60}
             />
-            <strong>CÔNG TY TNHH TMDV SONG NHẬT</strong>
+            <strong>{t("CÔNG TY TNHH TMDV SONG NHẬT")}</strong>
           </div>
 
           <div className="auth-brand-content">
             <div className="auth-brand-copy">
               <h2>
-                Hệ thống Hỗ trợ &amp; Thẩm định
-                <br className="auth-desktop-break" /> Kỹ thuật Nội bộ
+                {t("Hệ thống Hỗ trợ & Thẩm định")}
+                <br className="auth-desktop-break" /> {t("Kỹ thuật Nội bộ")}
               </h2>
               <p>
-                Tra cứu tài liệu chuẩn hóa, kiểm soát an toàn và phê duyệt phản hồi cho Động cơ
-                điện &amp; Biến tần công nghiệp.
+                {t("Tra cứu tài liệu chuẩn hóa, kiểm soát an toàn và phê duyệt phản hồi cho Động cơ điện & Biến tần công nghiệp.")}
               </p>
             </div>
           </div>

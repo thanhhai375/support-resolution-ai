@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { useCallback, useEffect, useState } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router-dom'
 import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, Bot, CheckCircle2, Gauge, Info, LockKeyhole, RotateCcw, Save, ShieldCheck, Sparkles, Tags } from 'lucide-react'
@@ -81,6 +82,7 @@ function formatTokenLimit(limit: number | undefined) {
 }
 
 function ServerAISettings({ token }: { token: string | null }) {
+  const t = useTranslate()
   const { role } = useAuth()
   const [policy, setPolicy] = useState<ServerPolicy | null>(null)
   const [error, setError] = useState('')
@@ -111,16 +113,16 @@ function ServerAISettings({ token }: { token: string | null }) {
 
   return (
     <div className="enterprise-page enterprise-settings workspace-page">
-      <WorkspacePageHeader title="Cài đặt AI" description="Xem cấu hình Copilot trên máy chủ." icon={Sparkles}
-        action={role !== 'ADMIN' && <span className="enterprise-tag"><LockKeyhole size={16} aria-hidden="true" /> Chỉ đọc</span>} />
+      <WorkspacePageHeader title={t("Cài đặt AI")} description={t("Xem cấu hình Copilot trên máy chủ.")} icon={Sparkles}
+        action={role !== 'ADMIN' && <span className="enterprise-tag"><LockKeyhole size={16} aria-hidden="true" /> {t("Chỉ đọc")}</span>} />
 
-      {loading && <span className="sr-only" role="status">Đang tải cấu hình Copilot…</span>}
+      {loading && <span className="sr-only" role="status">{t("Đang tải cấu hình Copilot…")}</span>}
       {loadError && (
-        <WorkspaceState status="error" title="Không tải được cấu hình Copilot" description={loadError} compact>
+        <WorkspaceState status="error" title={t("Không tải được cấu hình Copilot")} description={t(loadError)} compact>
           {token && <button type="button" className="secondary-button" onClick={() => {
             setError('')
             setAttempt(current => current + 1)
-          }}><RotateCcw size={16} aria-hidden="true" /> Thử lại</button>}
+          }}><RotateCcw size={16} aria-hidden="true" /> {t("Thử lại")}</button>}
         </WorkspaceState>
       )}
 
@@ -128,41 +130,41 @@ function ServerAISettings({ token }: { token: string | null }) {
         <section className="panel enterprise-settings-card" aria-labelledby="ai-policy-title" aria-busy={loading}>
           <div className="enterprise-settings-heading">
             <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
-            <div><h2 id="ai-policy-title">Mô hình và giới hạn token</h2><p className="subtitle">Cấu hình đang áp dụng trên máy chủ</p></div>
+            <div><h2 id="ai-policy-title">{t("Mô hình và giới hạn token")}</h2><p className="subtitle">{t("Cấu hình đang áp dụng trên máy chủ")}</p></div>
           </div>
           <dl className="ai-policy-values">
-            <div><dt>Mô hình Copilot</dt><dd>{modelVersion || '—'}</dd></div>
-            <div><dt><ArrowDownToLine size={16} aria-hidden="true" /> Giới hạn token đầu vào</dt><dd>{formatTokenLimit(policy?.max_input_tokens)}</dd></div>
-            <div><dt><ArrowUpFromLine size={16} aria-hidden="true" /> Giới hạn token đầu ra</dt><dd>{formatTokenLimit(policy?.max_output_tokens)}</dd></div>
+            <div><dt>{t("Mô hình Copilot")}</dt><dd>{modelVersion || '—'}</dd></div>
+            <div><dt><ArrowDownToLine size={16} aria-hidden="true" /> {t("Giới hạn token đầu vào")}</dt><dd>{formatTokenLimit(policy?.max_input_tokens)}</dd></div>
+            <div><dt><ArrowUpFromLine size={16} aria-hidden="true" /> {t("Giới hạn token đầu ra")}</dt><dd>{formatTokenLimit(policy?.max_output_tokens)}</dd></div>
           </dl>
         </section>
         <section className="panel enterprise-settings-card" aria-labelledby="server-ai-safety-title">
             <div className="enterprise-settings-heading">
               <span className="enterprise-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
-              <h2 id="server-ai-safety-title">Kiểm tra an toàn</h2>
+              <h2 id="server-ai-safety-title">{t("Kiểm tra an toàn")}</h2>
             </div>
             <div className="enterprise-setting">
-              <h3>Trạng thái bộ kiểm tra an toàn</h3>
-              <p className="subtitle">Chưa có dữ liệu</p>
+              <h3>{t("Trạng thái bộ kiểm tra an toàn")}</h3>
+              <p className="subtitle">{t("Chưa có dữ liệu")}</p>
             </div>
             <div className="enterprise-setting">
-              <h3 className="enterprise-icon-title"><Tags size={17} aria-hidden="true" /> Từ khóa cảnh báo</h3>
-              <p className="subtitle">Chưa có dữ liệu</p>
+              <h3 className="enterprise-icon-title"><Tags size={17} aria-hidden="true" /> {t("Từ khóa cảnh báo")}</h3>
+              <p className="subtitle">{t("Chưa có dữ liệu")}</p>
             </div>
         </section>
 
         <section className="panel enterprise-settings-card" aria-labelledby="server-ai-routing-title">
             <div className="enterprise-settings-heading">
               <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
-              <h2 id="server-ai-routing-title">Phân loại yêu cầu</h2>
+              <h2 id="server-ai-routing-title">{t("Phân loại yêu cầu")}</h2>
             </div>
             <div className="enterprise-setting">
-              <h3>Mô hình phân loại</h3>
-              <p className="subtitle">Chưa có dữ liệu</p>
+              <h3>{t("Mô hình phân loại")}</h3>
+              <p className="subtitle">{t("Chưa có dữ liệu")}</p>
             </div>
             <div className="enterprise-setting">
-              <h3 className="enterprise-icon-title"><Gauge size={17} aria-hidden="true" /> Ngưỡng độ tin cậy</h3>
-              <p className="subtitle">Chưa có dữ liệu</p>
+              <h3 className="enterprise-icon-title"><Gauge size={17} aria-hidden="true" /> {t("Ngưỡng độ tin cậy")}</h3>
+              <p className="subtitle">{t("Chưa có dữ liệu")}</p>
             </div>
         </section>
       </div>
@@ -182,6 +184,7 @@ function errorMessage(cause: unknown) {
 }
 
 function BudgetPanel({ token }: { token: string }) {
+  const t = useTranslate()
   const [budget, setBudget] = useState<CopilotBudget | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -197,23 +200,24 @@ function BudgetPanel({ token }: { token: string }) {
     <section className="panel enterprise-settings-card" aria-labelledby="budget-title">
       <div className="enterprise-settings-heading">
         <span className="enterprise-icon"><Gauge size={22} aria-hidden="true" /></span>
-        <h2 id="budget-title">Hạn mức Copilot theo tháng</h2>
+        <h2 id="budget-title">{t("Hạn mức Copilot theo tháng")}</h2>
       </div>
       {budget ? <>
-        <p className="subtitle">Tháng {budget.year_month}</p>
+        <p className="subtitle">{t("Tháng")} {budget.year_month}</p>
         <dl className="ai-policy-values">
-          <div><dt>Gói đã dùng / hạn mức</dt><dd>{formatTokenLimit(budget.package_count)} / {formatTokenLimit(budget.max_monthly_packages)}</dd></div>
-          <div><dt>Lượt gọi AI / hạn mức</dt><dd>{formatTokenLimit(budget.total_calls)} / {formatTokenLimit(budget.max_monthly_calls)}</dd></div>
-          <div><dt>Chi phí dự toán / trần tháng (500 VND/gói)</dt><dd>{formatTokenLimit(budget.package_count * vndPerPackage)} / {formatTokenLimit(budget.max_monthly_packages * vndPerPackage)} VND</dd></div>
+          <div><dt>{t("Gói đã dùng / hạn mức")}</dt><dd>{formatTokenLimit(budget.package_count)} / {formatTokenLimit(budget.max_monthly_packages)}</dd></div>
+          <div><dt>{t("Lượt gọi AI / hạn mức")}</dt><dd>{formatTokenLimit(budget.total_calls)} / {formatTokenLimit(budget.max_monthly_calls)}</dd></div>
+          <div><dt>{t("Chi phí dự toán / trần tháng (500 VND/gói)")}</dt><dd>{formatTokenLimit(budget.package_count * vndPerPackage)} / {formatTokenLimit(budget.max_monthly_packages * vndPerPackage)} VND</dd></div>
         </dl>
-      </> : error ? <WorkspaceState status="error" title="Không tải được hạn mức" description={error} compact>
-        <button className="secondary-button" onClick={() => { setError(''); setAttempt(n => n + 1) }}>Thử lại</button>
-      </WorkspaceState> : <p role="status">Đang tải hạn mức…</p>}
+      </> : error ? <WorkspaceState status="error" title={t("Không tải được hạn mức")} description={t(error)} compact>
+        <button className="secondary-button" onClick={() => { setError(''); setAttempt(n => n + 1) }}>{t("Thử lại")}</button>
+      </WorkspaceState> : <p role="status">{t("Đang tải hạn mức…")}</p>}
     </section>
   )
 }
 
 function KillSwitchPanel({ token, isAdmin }: { token: string; isAdmin: boolean }) {
+  const t = useTranslate()
   const [state, setState] = useState<AiKillSwitchState | null>(null)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -251,12 +255,12 @@ function KillSwitchPanel({ token, isAdmin }: { token: string; isAdmin: boolean }
     <section className="panel enterprise-settings-card" aria-labelledby="kill-switch-title">
       <div className="enterprise-settings-heading">
         <span className="enterprise-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
-        <h2 id="kill-switch-title">Kiểm soát khẩn cấp AI</h2>
+        <h2 id="kill-switch-title">{t("Kiểm soát khẩn cấp AI")}</h2>
       </div>
       {state && <div className="enterprise-setting">
         <label className="enterprise-switch">
-          <span><strong>Chức năng sinh AI</strong><small>{state.enabled ? 'Đang bật' : 'Đang tắt'}</small></span>
-          <input type="checkbox" role="switch" aria-label="Chức năng sinh AI" checked={state.enabled}
+          <span><strong>{t("Chức năng sinh AI")}</strong><small>{state.enabled ? t('Đang bật') : t('Đang tắt')}</small></span>
+          <input type="checkbox" role="switch" aria-label={t("Chức năng sinh AI")} checked={state.enabled}
             disabled={!isAdmin || target !== null || saving} onChange={event => {
               setTarget(event.target.checked)
               setReason('')
@@ -265,25 +269,25 @@ function KillSwitchPanel({ token, isAdmin }: { token: string; isAdmin: boolean }
             }} />
           <span className="enterprise-switch-track" aria-hidden="true" />
         </label>
-        {state.reason && <p className="subtitle">Lý do: {state.reason}</p>}
-        {!isAdmin && <p className="subtitle">Chỉ quản trị viên được thay đổi trạng thái.</p>}
+        {state.reason && <p className="subtitle">{t("Lý do:")} {state.reason}</p>}
+        {!isAdmin && <p className="subtitle">{t("Chỉ quản trị viên được thay đổi trạng thái.")}</p>}
       </div>}
-      {!state && !error && <p role="status">Đang tải trạng thái AI…</p>}
-      {error && <WorkspaceState status="error" title={state ? 'Chưa áp dụng thay đổi' : 'Không xác định được trạng thái AI'} description={error} compact>
-        {!state && <button className="secondary-button" onClick={() => { setError(''); setAttempt(n => n + 1) }}>Thử lại</button>}
+      {!state && !error && <p role="status">{t("Đang tải trạng thái AI…")}</p>}
+      {error && <WorkspaceState status="error" title={state ? t('Chưa áp dụng thay đổi') : t('Không xác định được trạng thái AI')} description={t(error)} compact>
+        {!state && <button className="secondary-button" onClick={() => { setError(''); setAttempt(n => n + 1) }}>{t("Thử lại")}</button>}
       </WorkspaceState>}
       {isAdmin && target !== null && <form className="enterprise-setting" onSubmit={event => { event.preventDefault(); void confirmChange() }}>
-        <h3>{target ? 'Xác nhận bật chức năng sinh AI?' : 'Xác nhận tắt chức năng sinh AI?'}</h3>
-        {!target && <label className="field-label">Lý do tắt AI
+        <h3>{target ? t('Xác nhận bật chức năng sinh AI?') : t('Xác nhận tắt chức năng sinh AI?')}</h3>
+        {!target && <label className="field-label">{t("Lý do tắt AI")}
           <textarea autoFocus required value={reason} disabled={saving} onChange={event => setReason(event.target.value)} />
         </label>}
         <div className="form-actions">
-          <button type="button" className="secondary-button" disabled={saving} onClick={() => setTarget(null)}>Hủy</button>
-          <button className="primary-button" disabled={saving || (!target && !reason.trim())}>Xác nhận {target ? 'bật' : 'tắt'}</button>
+          <button type="button" className="secondary-button" disabled={saving} onClick={() => setTarget(null)}>{t("Hủy")}</button>
+          <button className="primary-button" disabled={saving || (!target && !reason.trim())}>{t("Xác nhận")} {target ? t('bật') : t('tắt')}</button>
         </div>
       </form>}
-      {saving && <p role="status">Đang cập nhật trạng thái AI…</p>}
-      {message && <p className="enterprise-notice is-success" role="status">{message}</p>}
+      {saving && <p role="status">{t("Đang cập nhật trạng thái AI…")}</p>}
+      {message && <p className="enterprise-notice is-success" role="status">{t(message)}</p>}
     </section>
   )
 }
@@ -316,6 +320,7 @@ async function readFullExport(token: string): Promise<ExitExportData> {
 }
 
 function ExitExportPanel({ token }: { token: string }) {
+  const t = useTranslate()
   const [busy, setBusy] = useState<'zip' | 'json' | null>(null)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -347,31 +352,32 @@ function ExitExportPanel({ token }: { token: string }) {
     <section className="panel enterprise-settings-card" aria-labelledby="exit-export-title">
       <div className="enterprise-settings-heading">
         <span className="enterprise-icon"><ArrowDownToLine size={22} aria-hidden="true" /></span>
-        <h2 id="exit-export-title">Bàn giao dữ liệu (Exit Export)</h2>
+        <h2 id="exit-export-title">{t("Bàn giao dữ liệu (Exit Export)")}</h2>
       </div>
       <div className="form-actions">
-        <button className="primary-button" disabled={!!busy} onClick={() => void run('zip')}>Tải gói Exit Export (ZIP)</button>
-        <button className="secondary-button" disabled={!!busy} onClick={() => void run('json')}>Xem JSON</button>
+        <button className="primary-button" disabled={!!busy} onClick={() => void run('zip')}>{t("Tải gói Exit Export (ZIP)")}</button>
+        <button className="secondary-button" disabled={!!busy} onClick={() => void run('json')}>{t("Xem JSON")}</button>
       </div>
-      {busy && <p role="status">{busy === 'zip' ? 'Đang tải gói ZIP…' : 'Đang tải dữ liệu JSON…'}</p>}
-      {message && <p className="enterprise-notice is-success" role="status">{message}</p>}
-      {error && <p className="enterprise-notice is-error" role="alert">{error}</p>}
+      {busy && <p role="status">{busy === 'zip' ? t('Đang tải gói ZIP…') : t('Đang tải dữ liệu JSON…')}</p>}
+      {message && <p className="enterprise-notice is-success" role="status">{t(message)}</p>}
+      {error && <p className="enterprise-notice is-error" role="alert">{t(error)}</p>}
       {data && <>
         <dl className="ai-policy-values">
-          <div><dt>Hồ sơ hỗ trợ</dt><dd>{formatTokenLimit(data.cases.length)}</dd></div>
-          <div><dt>Tham chiếu tri thức</dt><dd>{formatTokenLimit(data.knowledge_references.length)}</dd></div>
-          <div><dt>Ánh xạ</dt><dd>{formatTokenLimit(data.mappings.length)}</dd></div>
-          <div><dt>Phiên bản lược đồ</dt><dd>{String(data.versions.export_schema_version ?? '—')}</dd></div>
-          <div><dt>Nhật ký kiểm toán</dt><dd>{formatTokenLimit(data.audit_logs.length)}</dd></div>
+          <div><dt>{t("Hồ sơ hỗ trợ")}</dt><dd>{formatTokenLimit(data.cases.length)}</dd></div>
+          <div><dt>{t("Tham chiếu tri thức")}</dt><dd>{formatTokenLimit(data.knowledge_references.length)}</dd></div>
+          <div><dt>{t("Ánh xạ")}</dt><dd>{formatTokenLimit(data.mappings.length)}</dd></div>
+          <div><dt>{t("Phiên bản lược đồ")}</dt><dd>{String(data.versions.export_schema_version ?? '—')}</dd></div>
+          <div><dt>{t("Nhật ký kiểm toán")}</dt><dd>{formatTokenLimit(data.audit_logs.length)}</dd></div>
         </dl>
-        {showFull ? <pre aria-label="Nội dung JSON đầy đủ" style={{ overflow: 'auto', maxHeight: '24rem' }}>{JSON.stringify(data, null, 2)}</pre> :
-          <button className="secondary-button" disabled={!!busy} onClick={() => setShowFull(true)}>Xem nội dung JSON đầy đủ</button>}
+        {showFull ? <pre aria-label={t("Nội dung JSON đầy đủ")} style={{ overflow: 'auto', maxHeight: '24rem' }}>{JSON.stringify(data, null, 2)}</pre> :
+          <button className="secondary-button" disabled={!!busy} onClick={() => setShowFull(true)}>{t("Xem nội dung JSON đầy đủ")}</button>}
       </>}
     </section>
   )
 }
 
 function DemoAISettings() {
+  const t = useTranslate()
   const { role } = useAuth()
   const isAdmin = role === 'ADMIN'
 
@@ -391,8 +397,8 @@ const hasChanges =
     if (blocker.state !== 'blocked') return
 
     const confirmed = window.confirm(
-      'Bạn có thay đổi cấu hình AI chưa lưu.\n\n' +
-      'Bạn có chắc muốn rời trang và bỏ các thay đổi này?'
+      t('Bạn có thay đổi cấu hình AI chưa lưu.\n\n' +
+      'Bạn có chắc muốn rời trang và bỏ các thay đổi này?')
     )
 
     if (confirmed) {
@@ -445,7 +451,7 @@ function resetSettings() {
   if (!isAdmin) return
 
   const confirmed = window.confirm(
-    'Bạn có chắc muốn khôi phục cấu hình AI về mặc định?'
+    t('Bạn có chắc muốn khôi phục cấu hình AI về mặc định?')
   )
 
   if (!confirmed) return
@@ -470,39 +476,39 @@ function resetSettings() {
 
   return (
     <div className="enterprise-page enterprise-settings workspace-page ai-settings-edit">
-      <WorkspacePageHeader title="Cài đặt AI" description="Cấu hình phân loại ticket và kiểm tra cảnh báo an toàn." icon={Sparkles} />
+      <WorkspacePageHeader title={t("Cài đặt AI")} description={t("Cấu hình phân loại ticket và kiểm tra cảnh báo an toàn.")} icon={Sparkles} />
 
       <p className="enterprise-notice" role="note">
         {isAdmin ? <Info size={18} aria-hidden="true" /> : <LockKeyhole size={18} aria-hidden="true" />}
         {isAdmin
-          ? 'Cấu hình thử nghiệm được lưu trên trình duyệt này.'
-          : 'Bạn có quyền xem. Quản trị viên có quyền chỉnh sửa cấu hình thử nghiệm.'}
+          ? t('Cấu hình thử nghiệm được lưu trên trình duyệt này.')
+          : t('Bạn có quyền xem. Quản trị viên có quyền chỉnh sửa cấu hình thử nghiệm.')}
       </p>
 
       <div className="enterprise-settings-grid">
         <section className="panel enterprise-settings-card" aria-labelledby="ai-safety-title">
           <div className="enterprise-settings-heading">
             <span className="enterprise-icon is-success"><ShieldCheck size={22} aria-hidden="true" /></span>
-            <div><h2 id="ai-safety-title">Kiểm tra an toàn</h2><p className="subtitle">Các thiết lập phát hiện cảnh báo trong yêu cầu hỗ trợ.</p></div>
+            <div><h2 id="ai-safety-title">{t("Kiểm tra an toàn")}</h2><p className="subtitle">{t("Các thiết lập phát hiện cảnh báo trong yêu cầu hỗ trợ.")}</p></div>
           </div>
 
           <div className="enterprise-setting">
             <label className="enterprise-switch">
-              <span><strong>Phát hiện cảnh báo</strong><small>Bật hoặc tắt bộ kiểm tra an toàn.</small></span>
+              <span><strong>{t("Phát hiện cảnh báo")}</strong><small>{t("Bật hoặc tắt bộ kiểm tra an toàn.")}</small></span>
               <input type="checkbox" role="switch" checked={config.safetyChecker} disabled={!isAdmin} onChange={event => {
                 setConfig(current => ({ ...current, safetyChecker: event.target.checked }))
                 setMessage('')
               }} />
               <span className="enterprise-switch-track" aria-hidden="true" />
             </label>
-            <span className={`enterprise-tag ${config.safetyChecker ? 'is-success' : ''}`}>{config.safetyChecker ? 'Đang bật' : 'Đang tắt'}</span>
+            <span className={`enterprise-tag ${config.safetyChecker ? 'is-success' : ''}`}>{config.safetyChecker ? t('Đang bật') : t('Đang tắt')}</span>
           </div>
 
           <div className="enterprise-setting">
-            <h3 className="enterprise-icon-title"><Tags size={17} aria-hidden="true" /> Từ khóa cảnh báo</h3>
-            <p className="subtitle">Danh sách minh họa, chỉ đọc.</p>
+            <h3 className="enterprise-icon-title"><Tags size={17} aria-hidden="true" /> {t("Từ khóa cảnh báo")}</h3>
+            <p className="subtitle">{t("Danh sách minh họa, chỉ đọc.")}</p>
             <div className="ai-keyword-list">
-              {safeKeywords.map(keyword => <span className="ai-keyword" key={keyword}>{keyword}</span>)}
+              {safeKeywords.map(keyword => <span className="ai-keyword" key={keyword}>{t(keyword)}</span>)}
             </div>
           </div>
         </section>
@@ -510,24 +516,24 @@ function resetSettings() {
         <section className="panel enterprise-settings-card" aria-labelledby="ai-routing-title">
           <div className="enterprise-settings-heading">
             <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
-            <div><h2 id="ai-routing-title">Phân loại yêu cầu</h2><p className="subtitle">Mô hình thử nghiệm và ngưỡng tin cậy cho gợi ý.</p></div>
+            <div><h2 id="ai-routing-title">{t("Phân loại yêu cầu")}</h2><p className="subtitle">{t("Mô hình thử nghiệm và ngưỡng tin cậy cho gợi ý.")}</p></div>
           </div>
           <div className="enterprise-setting model-setting">
-            <label className="field-label">Mô hình phân loại
+            <label className="field-label">{t("Mô hình phân loại")}
               <select value={config.intentModel} disabled={!isAdmin} onChange={event => {
                 setConfig(current => ({ ...current, intentModel: event.target.value }))
                 setMessage('')
               }}>
-                <option value="default">Mô hình mặc định</option>
-                <option value="enhanced">Mô hình nâng cao</option>
+                <option value="default">{t("Mô hình mặc định")}</option>
+                <option value="enhanced">{t("Mô hình nâng cao")}</option>
               </select>
             </label>
-            <p className="subtitle">{config.intentModel === 'default' ? 'Dùng cấu hình phân loại mặc định cho bản thử nghiệm.' : 'Tùy chọn nâng cao dùng để minh họa trên bản thử nghiệm.'}</p>
+            <p className="subtitle">{config.intentModel === 'default' ? t('Dùng cấu hình phân loại mặc định cho bản thử nghiệm.') : t('Tùy chọn nâng cao dùng để minh họa trên bản thử nghiệm.')}</p>
           </div>
 
           <div className="enterprise-setting">
             <div className="enterprise-section-heading">
-              <label className="enterprise-icon-title" htmlFor="confidence-threshold"><Gauge size={17} aria-hidden="true" /> Ngưỡng độ tin cậy</label>
+              <label className="enterprise-icon-title" htmlFor="confidence-threshold"><Gauge size={17} aria-hidden="true" /> {t("Ngưỡng độ tin cậy")}</label>
               <output className="enterprise-tag" htmlFor="confidence-threshold">{config.confidenceThreshold}%</output>
             </div>
             <div className="confidence-slider">
@@ -540,31 +546,31 @@ function resetSettings() {
             <div className="ai-threshold-marks" aria-hidden="true"><span>0%</span><span>50%</span><span>100%</span></div>
             <p className="subtitle">
               {config.confidenceThreshold < 50
-                ? 'Ngưỡng thấp có thể cho nhiều gợi ý hơn với độ tin cậy thấp hơn.'
+                ? t('Ngưỡng thấp có thể cho nhiều gợi ý hơn với độ tin cậy thấp hơn.')
                 : config.confidenceThreshold < 80
-                  ? 'Ngưỡng trung bình cân bằng số lượng gợi ý và độ tin cậy.'
-                  : 'Ngưỡng cao đòi hỏi độ tin cậy lớn hơn trước khi đưa ra gợi ý.'}
+                  ? t('Ngưỡng trung bình cân bằng số lượng gợi ý và độ tin cậy.')
+                  : t('Ngưỡng cao đòi hỏi độ tin cậy lớn hơn trước khi đưa ra gợi ý.')}
             </p>
           </div>
         </section>
       </div>
 
-      <section className="panel enterprise-settings-footer" aria-label="Lưu cấu hình AI">
+      <section className="panel enterprise-settings-footer" aria-label={t("Lưu cấu hình AI")}>
         <div>
           <p className={`enterprise-inline enterprise-save-state ${hasChanges ? 'is-pending' : ''}`} role="status">
             {hasChanges ? <AlertCircle size={17} aria-hidden="true" /> : <CheckCircle2 size={17} aria-hidden="true" />}
-            {hasChanges ? 'Có thay đổi chưa lưu' : 'Không có thay đổi chờ lưu'}
+            {hasChanges ? t('Có thay đổi chưa lưu') : t('Không có thay đổi chờ lưu')}
           </p>
-          <p className="subtitle">Nhân viên cần kiểm tra gợi ý AI trước khi áp dụng.</p>
+          <p className="subtitle">{t("Nhân viên cần kiểm tra gợi ý AI trước khi áp dụng.")}</p>
         </div>
         <div className="form-actions">
-          <button type="button" className="secondary-button" disabled={!isAdmin} onClick={resetSettings}><RotateCcw size={16} aria-hidden="true" /> Khôi phục mặc định</button>
-          <button type="button" className="primary-button" disabled={!isAdmin || !hasChanges} onClick={saveSettings}><Save size={16} aria-hidden="true" /> Lưu thay đổi</button>
+          <button type="button" className="secondary-button" disabled={!isAdmin} onClick={resetSettings}><RotateCcw size={16} aria-hidden="true" /> {t("Khôi phục mặc định")}</button>
+          <button type="button" className="primary-button" disabled={!isAdmin || !hasChanges} onClick={saveSettings}><Save size={16} aria-hidden="true" /> {t("Lưu thay đổi")}</button>
         </div>
       </section>
       {message && <p className={`enterprise-notice ${message.startsWith('Không thể') ? 'is-error' : 'is-success'}`} role="status">
         {message.startsWith('Không thể') ? <AlertCircle size={17} aria-hidden="true" /> : <CheckCircle2 size={17} aria-hidden="true" />}
-        {message}
+        {t(message)}
       </p>}
     </div>
   )
