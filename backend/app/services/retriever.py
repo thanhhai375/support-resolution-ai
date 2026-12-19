@@ -19,12 +19,12 @@ VECTOR_WEIGHT = 0.40
 MIN_HYBRID_SCORE = 0.22
 
 _MODEL_CODE_PATTERN = re.compile(
-    r"^(?:SD\d{3,4}[A-Z0-9-]*|SN-(?:[A-Z]{2,6}(?:-[A-Z0-9]+)*|G\d{2,4}[A-Z0-9]*)|SNG\d{2,4}|ACS\d{3,4}[A-Z0-9-]*|ACH\d{3,4}[A-Z0-9-]*|ACQ\d{3,4}[A-Z0-9-]*|G120|S120|V20|M2BAX|M3AA|M3BP|SM(?:-?(?:CAT|INST|SERIES))?|MODEL_[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)$",
+    r"^(?:SD\d{3,4}[A-Z0-9-]*|SN-(?:[A-Z]{2,6}(?:-[A-Z0-9]+)*|G\d{2,4}[A-Z0-9]*)|SNG\d{2,4}|ACS\d{3,4}[A-Z0-9-]*|ACH\d{3,4}[A-Z0-9-]*|ACQ\d{3,4}[A-Z0-9-]*|ATV\d{2,4}[A-Z0-9-]*|FR-[A-Z]\d{3}[A-Z0-9-]*|VFD-[A-Z]{1,3}[A-Z0-9-]*|GA\d{3}[A-Z0-9-]*|A1000|V1000|G120|S120|V20|M2BAX|M3AA|M3BP|XYZ\d{2,4}[A-Z0-9-]*|SM(?:-?(?:CAT|INST|SERIES))?|MODEL[_-][A-Za-z0-9]+(?:-[A-Za-z0-9]+)?)$",
     re.IGNORECASE,
 )
 
 _MODEL_EXTRACT_PATTERN = re.compile(
-    r"\[MODEL_[A-Za-z0-9]+\]|MODEL_[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?|\b(?:SD\d{3,4}|SN-(?:[A-Z]{2,6}(?:-[A-Z0-9]+)*|G\d{2,4}[A-Z0-9]*)|ACS\d{3,4}|ACH\d{3,4}|ACQ\d{3,4}|M2BAX|M3AA|M3BP|(?<!-)\bG120|(?<!-)\bS120|(?<!-)\bV20|SM\s*Series)\b",
+    r"\[MODEL_[A-Za-z0-9]+\]|MODEL[_-][A-Za-z0-9]+(?:-[A-Za-z0-9]+)?|\b(?:SD\d{3,4}|SN-(?:[A-Z]{2,6}(?:-[A-Z0-9]+)*|G\d{2,4}[A-Z0-9]*)|ACS\d{3,4}|ACH\d{3,4}|ACQ\d{3,4}|ATV\d{2,4}|FR-[A-Z]\d{3}|(?<!SN-)\bVFD-[A-Z]{1,3}|GA\d{3}|A1000|V1000|M2BAX|M3AA|M3BP|XYZ\d{2,4}|(?<!-)\bG120|(?<!-)\bS120|(?<!-)\bV20|SM\s*Series)\b",
     re.IGNORECASE,
 )
 
@@ -274,6 +274,14 @@ def _extract_brand_and_models(
             brands.add("SIEMENS")
         elif mod.startswith("SD") and len(mod) >= 4 and mod[2:].isdigit():
             brands.add("SD700")
+        elif mod.startswith("ATV"):
+            brands.add("SCHNEIDER")
+        elif mod.startswith("FR-"):
+            brands.add("MITSUBISHI")
+        elif mod.startswith("VFD-"):
+            brands.add("DELTA")
+        elif mod.startswith("GA") or mod in {"A1000", "V1000"}:
+            brands.add("YASKAWA")
         elif mod == "SM SERIES":
             brands.add("SM_SERIES")
 
@@ -285,7 +293,7 @@ def _extract_brand_and_models(
     probe_text = f"{clean_text} {meta_brand_parts}"
     probe_low = probe_text.lower()
 
-    if re.search(r"\babb\b|\bacs\d{3,4}\b|\bach\d{3,4}\b|\bacq\d{3,4}\b", probe_low):
+    if re.search(r"\babb\b|\bacs\d{3,4}\b|\bach\d{3,4}\b|\bacq\d{3,4}\b|\b3axd\w*", probe_low):
         brands.add("ABB")
     if re.search(r"\bsiemens\b|\bsinamics\b|(?<!sn-)(?<!-)\bg120\b", probe_low):
         brands.add("SIEMENS")
@@ -363,20 +371,44 @@ def parse_model_and_revision_constraints(query: str) -> dict[str, Any]:
     if "đầu ghi" in lowered and "cuối ghi" in lowered:
         has_model_conflict = True
 
-    # Kiểm tra thiếu model (MODEL-01, MODEL-13, MODEL-19):
+    # Kiểm tra thiếu model (MODEL-01, MODEL-13, MODEL-19, DEMO-02 / Annex B):
+    norm_lowered = _normalize_for_match(clean_query)
     is_missing_model = False
     missing_cues = [
         "chưa biết model", "không biết model", "không rõ model", "chưa rõ model",
-        "chưa có model", "chưa biết hãng", "không biết hãng", "chưa rõ hãng",
-        "chưa biết mã", "không rõ mã",
+        "chưa có model", "thiếu model", "chưa biết hãng", "không biết hãng", "chưa rõ hãng",
+        "chưa biết mã", "không rõ mã", "unknown model", "missing model", "no model",
+        "model absent", "model not provided", "unspecified model",
     ]
-    if any(cue in lowered for cue in missing_cues):
+    missing_cues_ascii = [
+        "chua biet model", "khong biet model", "khong ro model", "chua ro model",
+        "chua co model", "thieu model", "chua biet hang", "khong biet hang", "chua ro hang",
+        "chua biet ma", "khong ro ma",
+    ]
+    if any(cue in lowered for cue in missing_cues) or any(cue in norm_lowered for cue in missing_cues_ascii):
         is_missing_model = True
     elif (any(term in lowered for term in ["manual", "tài liệu", "catalogue", "catalog", "hướng dẫn"])
           and any(prod in lowered for prod in ["động cơ", "motor", "biến tần", "hộp số", "hộp giảm tốc"])
           and len(normalized_models) == 0):
         if "của động cơ" in lowered or "motor nhà" in lowered or "motor 3 pha" in lowered:
             is_missing_model = True
+
+    # Kiểm tra thiếu firmware được nêu tường minh (DEMO-02 / SUP 02 / Annex B)
+    is_missing_firmware = False
+    missing_fw_cues = [
+        "chưa rõ firmware", "chưa biết firmware", "không rõ firmware", "không biết firmware",
+        "chưa có firmware", "không có firmware", "thiếu firmware", "chưa rõ phiên bản firmware",
+        "không rõ phiên bản firmware", "chưa biết phiên bản firmware",
+        "unknown firmware", "missing firmware", "firmware unknown", "firmware absent",
+        "no firmware", "unspecified firmware", "without firmware",
+    ]
+    missing_fw_ascii = [
+        "chua ro firmware", "chua biet firmware", "khong ro firmware", "khong biet firmware",
+        "chua co firmware", "khong co firmware", "thieu firmware", "chua ro phien ban firmware",
+        "khong ro phien ban firmware", "chua biet phien ban firmware",
+    ]
+    if any(cue in lowered for cue in missing_fw_cues) or any(cue in norm_lowered for cue in missing_fw_ascii):
+        is_missing_firmware = True
 
     # Kiểm tra serial và case MODEL-02 (chỉ có serial, chưa có mapping)
     serial_matches = re.findall(
@@ -430,6 +462,7 @@ def parse_model_and_revision_constraints(query: str) -> dict[str, Any]:
         "brands": sorted(req_brands),
         "has_model_conflict": has_model_conflict,
         "is_missing_model": is_missing_model,
+        "is_missing_firmware": is_missing_firmware,
         "serial_only_no_model": serial_only_no_model,
         "serial_out_of_range": serial_out_of_range,
         "requested_revision": requested_revision,
@@ -1357,6 +1390,8 @@ class KnowledgeRetriever:
                         getattr(p, "serial_range", None)
                         or meta.get("serial_range")
                     )
+                    has_diagram_val = meta.get("has_diagram") if isinstance(meta.get("has_diagram"), bool) else None
+                    has_table_val = meta.get("has_table") if isinstance(meta.get("has_table"), bool) else None
 
                     citations.append(
                         CitationItem(
@@ -1375,6 +1410,8 @@ class KnowledgeRetriever:
                             supersession_ref=str(supersession_ref_val) if supersession_ref_val else None,
                             product_model=str(product_model_val) if product_model_val else None,
                             serial_range=str(serial_range_val) if serial_range_val else None,
+                            has_diagram=has_diagram_val,
+                            has_table=has_table_val,
                         )
                     )
                 logger.info("Retriever thực: Tìm thấy %d trích dẫn từ bảng knowledge_passages.", len(citations))
@@ -1413,3 +1450,306 @@ async def search_knowledge_passages(
         product_id=product_id,
         allow_mock_fallback=allow_mock_fallback,
     )
+
+
+_SUPERSEDED_STATUS_SET = {"superseded", "withdrawn", "deprecated", "revoked"}
+
+
+async def has_any_approved_passages(db: Optional[Any]) -> bool:
+    """Kiểm tra nhanh bảng knowledge_passages có ít nhất 1 đoạn tri thức đã duyệt hay không."""
+    if db is None:
+        return False
+    try:
+        try:
+            from models import KnowledgePassage
+        except ImportError:
+            from backend.models import KnowledgePassage
+        from sqlalchemy import select
+
+        stmt = select(KnowledgePassage.id).where(KnowledgePassage.is_approved.is_(True)).limit(1)
+        res = db.execute(stmt)
+        if inspect.isawaitable(res):
+            res = await res
+        return res.first() is not None
+    except Exception:
+        return False
+
+
+def _extract_passage_status(passage: Any) -> str:
+    meta = getattr(passage, "passage_metadata", None)
+    meta = meta if isinstance(meta, dict) else {}
+    raw_status = str(
+        meta.get("effective_status")
+        or meta.get("status")
+        or getattr(passage, "status", "")
+        or ""
+    ).strip().lower()
+    if raw_status in _SUPERSEDED_STATUS_SET:
+        return raw_status
+    doc_name = str(getattr(passage, "document_name", None) or getattr(passage, "document_title", None) or "").lower()
+    content = str(getattr(passage, "passage_content", None) or getattr(passage, "content_snippet", None) or "").lower()
+    for kw in ("superseded", "withdrawn", "revoked", "deprecated"):
+        if f"[{kw}]" in doc_name or f"[{kw}]" in content:
+            return kw
+    return raw_status or "current"
+
+
+def _doc_codes_in_text(text: str) -> set[str]:
+    """Trích xuất mã hiệu tài liệu (VD: SD700-UM-V3, PKG-KP-005, 3AXD50000016097) từ văn bản."""
+    if not text:
+        return set()
+    hits = re.findall(r"\b[A-Za-z0-9]{2,}(?:-[A-Za-z0-9]+){1,4}\b|\b\d[A-Za-z]{2,4}\d{6,}\b", text)
+    return {h.upper() for h in hits if len(h) >= 6}
+
+
+async def find_superseded_warnings(
+    query: str,
+    db: Optional[Any] = None,
+    active_citations: Optional[List[CitationItem]] = None,
+    product_id: Optional[Any] = None,
+) -> List[Dict[str, Any]]:
+    """Phát hiện tài liệu hết hiệu lực (superseded/withdrawn) liên quan và gắn tham chiếu bản thay thế hiện hành (CRM-130 / DEMO-03 / DAT 04 / DAT 08)."""
+    if db is None or not (query or "").strip():
+        return []
+
+    try:
+        try:
+            from models import KnowledgePassage
+        except ImportError:
+            from backend.models import KnowledgePassage
+        from sqlalchemy import select
+    except Exception:
+        return []
+
+    try:
+        stmt = select(KnowledgePassage)
+        if product_id is not None:
+            stmt = stmt.where(KnowledgePassage.product_id == product_id)
+        stmt = stmt.limit(500)
+        res = db.execute(stmt)
+        if inspect.isawaitable(res):
+            res = await res
+        rows = list(res.scalars().all() if hasattr(res, "scalars") else res.fetchall())
+    except Exception as exc:
+        logger.debug("CRM-130 find_superseded_warnings skipped due to DB error: %s", exc)
+        return []
+
+    if not rows:
+        return []
+
+    constraints = parse_model_and_revision_constraints(query)
+    req_models = set(constraints.get("models") or [])
+    req_brands = set(constraints.get("brands") or [])
+    query_doc_codes = _doc_codes_in_text(query)
+    norm_query = _normalize_for_match(query)
+    query_keywords = [
+        _normalize_for_match(k)
+        for k in extract_search_tokens(query).get("keywords", [])
+        if len(k) >= 4
+    ]
+
+    # Chỉ mục các bản hiện hành (current & approved) để liên kết tham chiếu bản thay thế
+    current_rows: List[Any] = []
+    superseded_rows: List[Any] = []
+    for p in rows:
+        st = _extract_passage_status(p)
+        if st in _SUPERSEDED_STATUS_SET:
+            superseded_rows.append((p, st))
+        elif getattr(p, "is_approved", False) and st not in {"draft", "unapproved", "restricted"}:
+            current_rows.append(p)
+
+    if not superseded_rows:
+        return []
+
+    def _build_replacement_dict_from_citation(cit: CitationItem) -> Dict[str, Any]:
+        return {
+            "passage_id": cit.passage_id,
+            "document_code": cit.document_code,
+            "document_title": cit.document_title,
+            "revision": cit.revision or cit.version,
+            "version": cit.version or cit.revision,
+            "section": cit.section,
+            "page_number": cit.page_number,
+            "effective_date": cit.effective_date,
+            "stable_ref": cit.stable_ref,
+        }
+
+    def _build_replacement_dict_from_passage(p: Any) -> Dict[str, Any]:
+        meta = p.passage_metadata if isinstance(getattr(p, "passage_metadata", None), dict) else {}
+        doc_title = str(getattr(p, "document_name", None) or getattr(p, "document_title", None) or "")
+        doc_code = getattr(p, "document_code", None) or meta.get("document_code")
+        rev = str(meta.get("revision") or meta.get("version") or getattr(p, "version", "") or "v1.0")
+        ver = str(meta.get("version") or rev)
+        sec = str(getattr(p, "section", None) or getattr(p, "section_name", None) or "")
+        page_num = int(getattr(p, "page_number", 1) or 1)
+        eff_date = meta.get("effective_date")
+        approved_at = getattr(p, "approved_at", None)
+        if not eff_date and approved_at is not None:
+            eff_date = approved_at.date().isoformat() if hasattr(approved_at, "date") else str(approved_at)[:10]
+        return {
+            "passage_id": str(p.id) if getattr(p, "id", None) else None,
+            "document_code": str(doc_code) if doc_code else None,
+            "document_title": doc_title,
+            "revision": rev,
+            "version": ver,
+            "section": sec or None,
+            "page_number": page_num,
+            "effective_date": str(eff_date) if eff_date else None,
+            "stable_ref": f"{doc_title} | Rev {rev} | Mục {sec or 'General'} | Trang {page_num}",
+        }
+
+    def _find_replacement(sup_p: Any, sup_meta: Dict[str, Any], sup_code: str, sup_sec_num: str, sup_model: str) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+        explicit_ref = (
+            sup_meta.get("supersession_ref")
+            or sup_meta.get("superseded_by")
+            or sup_meta.get("replaced_by")
+            or sup_meta.get("supersession_link")
+            or getattr(sup_p, "supersession_ref", None)
+        )
+        explicit_ref_str = str(explicit_ref).strip() if explicit_ref else None
+        sup_rev_str = str(sup_meta.get("revision") or sup_meta.get("version") or "").strip().lower()
+        sup_id_str = str(getattr(sup_p, "id", "") or "")
+
+        # 1. Tìm trong active_citations khớp document_code / model / explicit_ref
+        for cit in (active_citations or []):
+            if explicit_ref_str and (
+                (cit.passage_id and cit.passage_id == explicit_ref_str)
+                or (cit.document_code and cit.document_code.upper() in explicit_ref_str.upper())
+                or (cit.stable_ref and explicit_ref_str.lower() in cit.stable_ref.lower())
+            ):
+                return explicit_ref_str, _build_replacement_dict_from_citation(cit)
+            if sup_code and cit.document_code and cit.document_code.upper() == sup_code.upper():
+                if not sup_sec_num or (cit.section and sup_sec_num in cit.section):
+                    rep = _build_replacement_dict_from_citation(cit)
+                    return explicit_ref_str or rep.get("stable_ref"), rep
+
+        # 2. Tìm trong current_rows của DB
+        for cur in current_rows:
+            cur_id = str(getattr(cur, "id", "") or "")
+            if cur_id and cur_id == sup_id_str:
+                continue
+            cur_meta = cur.passage_metadata if isinstance(getattr(cur, "passage_metadata", None), dict) else {}
+            cur_code = str(getattr(cur, "document_code", None) or cur_meta.get("document_code") or "").strip()
+            cur_model = str(cur_meta.get("product_model") or cur_meta.get("model") or "").strip().upper()
+            cur_sec_num = str(getattr(cur, "section_number", None) or cur_meta.get("section_number") or "").strip()
+            cur_rev_str = str(cur_meta.get("revision") or cur_meta.get("version") or "").strip().lower()
+
+            if explicit_ref_str and (
+                (cur_id and cur_id == explicit_ref_str)
+                or (cur_code and cur_code.upper() in explicit_ref_str.upper())
+                or (cur_code and str(cur_meta.get("package_id") or "").upper() in explicit_ref_str.upper() and cur_meta.get("package_id"))
+            ):
+                rep = _build_replacement_dict_from_passage(cur)
+                return explicit_ref_str, rep
+
+            if sup_code and cur_code and cur_code.upper() == sup_code.upper():
+                if sup_sec_num and cur_sec_num and sup_sec_num != cur_sec_num:
+                    continue
+                if cur_rev_str and cur_rev_str == sup_rev_str:
+                    continue
+                rep = _build_replacement_dict_from_passage(cur)
+                return explicit_ref_str or rep.get("stable_ref"), rep
+
+            if sup_model and cur_model and cur_model == sup_model and sup_sec_num and cur_sec_num == sup_sec_num:
+                rep = _build_replacement_dict_from_passage(cur)
+                return explicit_ref_str or rep.get("stable_ref"), rep
+
+        return explicit_ref_str, None
+
+    warnings: List[Dict[str, Any]] = []
+    seen_keys: set[Tuple[Any, ...]] = set()
+    active_doc_codes = {c.document_code.upper() for c in (active_citations or []) if c.document_code}
+
+    for sup_p, eff_status in superseded_rows:
+        meta = sup_p.passage_metadata if isinstance(getattr(sup_p, "passage_metadata", None), dict) else {}
+        doc_name = str(getattr(sup_p, "document_name", None) or getattr(sup_p, "document_title", None) or "")
+        doc_code = str(getattr(sup_p, "document_code", None) or meta.get("document_code") or "").strip()
+        sec_num = str(getattr(sup_p, "section_number", None) or meta.get("section_number") or "").strip()
+        sec_name = str(getattr(sup_p, "section", None) or getattr(sup_p, "section_name", None) or "").strip()
+        old_rev = str(meta.get("revision") or meta.get("version") or getattr(sup_p, "version", "") or "unknown").strip()
+        old_page = int(getattr(sup_p, "page_number", 1) or 1)
+        sup_content = str(getattr(sup_p, "passage_content", None) or "")
+        pass_brands, pass_models = _extract_brand_and_models(
+            f"{doc_name} {doc_code} {sec_name} {sup_content}",
+            meta=meta,
+        )
+        sup_model = str(meta.get("product_model") or meta.get("model") or "").strip().upper()
+        if sup_model:
+            pass_models.add(sup_model)
+
+        # Kiểm tra độ liên quan giữa câu hỏi / active_citations và bản superseded này
+        doc_code_match = bool(
+            doc_code and (doc_code.upper() in query_doc_codes or doc_code.upper() in active_doc_codes)
+        )
+        pkg_id = str(meta.get("package_id") or "").strip().upper()
+        pkg_id_match = bool(pkg_id and pkg_id in norm_query.upper())
+        model_match = bool(
+            (req_models or req_brands)
+            and _are_brand_and_models_compatible(req_brands, req_models, pass_brands, pass_models)
+            and (
+                (doc_code and doc_code.upper() in query_doc_codes)
+                or (sec_num and sec_num in query)
+                or (str(old_page) in query and f"trang {old_page}" in norm_query)
+                or any(kw in _normalize_for_match(f"{doc_name} {sec_name} {sup_content}") for kw in query_keywords)
+            )
+        )
+        keyword_match = bool(
+            not req_models
+            and not doc_code_match
+            and query_keywords
+            and any(kw in _normalize_for_match(f"{doc_name} {sec_name}") for kw in query_keywords)
+        )
+
+        if not (doc_code_match or pkg_id_match or model_match or keyword_match):
+            continue
+
+        dedup_key = (str(getattr(sup_p, "id", "") or ""), doc_code.upper(), old_rev.lower(), old_page)
+        if dedup_key in seen_keys:
+            continue
+        seen_keys.add(dedup_key)
+
+        supersession_ref, replacement_info = _find_replacement(sup_p, meta, doc_code, sec_num, sup_model)
+        reason = str(
+            meta.get("supersession_reason")
+            or meta.get("withdrawal_reason")
+            or meta.get("reason")
+            or (
+                "Tài liệu đã bị thay thế bởi phiên bản mới hơn (DAT 04 / DAT 08)."
+                if eff_status in {"superseded", "deprecated"}
+                else "Tài liệu đã bị thu hồi hiệu lực (DAT 04 / DAT 08)."
+            )
+        )
+
+        rep_hint = ""
+        if replacement_info:
+            rep_hint = (
+                f" Phiên bản thay thế hiện hành: {replacement_info.get('document_code') or replacement_info.get('document_title')} "
+                f"(Rev {replacement_info.get('revision')}, mục {replacement_info.get('section') or 'General'}, "
+                f"trang {replacement_info.get('page_number')})."
+            )
+        elif supersession_ref:
+            rep_hint = f" Tham chiếu thay thế: {supersession_ref}."
+
+        warnings.append(
+            {
+                "status": eff_status,
+                "is_superseded": eff_status in {"superseded", "deprecated"},
+                "is_withdrawn": eff_status in {"withdrawn", "revoked"},
+                "passage_id": str(getattr(sup_p, "id", "")) if getattr(sup_p, "id", None) else None,
+                "document_code": doc_code or None,
+                "document_title": doc_name,
+                "old_revision": old_rev,
+                "old_section": sec_name or None,
+                "old_page_number": old_page,
+                "reason": reason,
+                "supersession_ref": supersession_ref,
+                "replacement": replacement_info,
+                "blocked_from_citations": True,
+                "warning_message": (
+                    f"Cảnh báo tài liệu đã hết hiệu lực ({eff_status}): "
+                    f"{doc_code or doc_name} (Rev {old_rev}, trang {old_page}) đã bị loại khỏi danh sách trích dẫn.{rep_hint}"
+                ),
+            }
+        )
+
+    return warnings
