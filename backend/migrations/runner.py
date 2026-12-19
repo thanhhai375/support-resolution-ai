@@ -26,6 +26,115 @@ def get_migration_sql(filename: str = "002_enable_pg_trgm_knowledge_passages.sql
     )
 
 
+# CRM-137: Bản cuối cùng (Migration 012) của hàm đồng bộ hai chiều ai_usage_meters — bổ sung
+# estimated_cost_vnd <-> total_cost_vnd. Phải khớp từng ký tự với 012_add_estimated_cost_vnd_budget.sql
+# (được khóa bằng unit test backend/tests/test_crm137_schema_sync_011_012.py).
+_SYNC_AI_USAGE_METERS_FUNCTION_SQL_012 = """
+CREATE OR REPLACE FUNCTION sync_ai_usage_meters_columns()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.id IS NULL THEN
+        NEW.id := gen_random_uuid();
+    END IF;
+
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.month_key IS NULL AND NEW.year_month IS NOT NULL THEN
+            NEW.month_key := NEW.year_month;
+        ELSIF NEW.year_month IS NULL AND NEW.month_key IS NOT NULL THEN
+            NEW.year_month := NEW.month_key;
+        END IF;
+
+        IF COALESCE(NEW.packages_count, 0) = 0 AND COALESCE(NEW.package_count, 0) > 0 THEN
+            NEW.packages_count := NEW.package_count;
+        ELSIF COALESCE(NEW.package_count, 0) = 0 AND COALESCE(NEW.packages_count, 0) > 0 THEN
+            NEW.package_count := NEW.packages_count;
+        END IF;
+
+        IF COALESCE(NEW.calls_count, 0) = 0 AND COALESCE(NEW.call_count, 0) > 0 THEN
+            NEW.calls_count := NEW.call_count;
+        ELSIF COALESCE(NEW.call_count, 0) = 0 AND COALESCE(NEW.calls_count, 0) > 0 THEN
+            NEW.call_count := NEW.calls_count;
+        END IF;
+
+        IF COALESCE(NEW.hold_packages, 0) = 0 AND COALESCE(NEW.hold_calls, 0) > 0 THEN
+            NEW.hold_packages := NEW.hold_calls;
+        ELSIF COALESCE(NEW.hold_calls, 0) = 0 AND COALESCE(NEW.hold_packages, 0) > 0 THEN
+            NEW.hold_calls := NEW.hold_packages;
+        END IF;
+
+        IF COALESCE(NEW.input_tokens_total, 0) = 0 AND COALESCE(NEW.input_tokens, 0) > 0 THEN
+            NEW.input_tokens_total := NEW.input_tokens::BIGINT;
+        ELSIF COALESCE(NEW.input_tokens, 0) = 0 AND COALESCE(NEW.input_tokens_total, 0) > 0 THEN
+            NEW.input_tokens := LEAST(NEW.input_tokens_total, 2147483647)::INTEGER;
+        END IF;
+
+        IF COALESCE(NEW.output_tokens_total, 0) = 0 AND COALESCE(NEW.output_tokens, 0) > 0 THEN
+            NEW.output_tokens_total := NEW.output_tokens::BIGINT;
+        ELSIF COALESCE(NEW.output_tokens, 0) = 0 AND COALESCE(NEW.output_tokens_total, 0) > 0 THEN
+            NEW.output_tokens := LEAST(NEW.output_tokens_total, 2147483647)::INTEGER;
+        END IF;
+
+        IF COALESCE(NEW.estimated_cost_vnd, 0) = 0 AND COALESCE(NEW.total_cost_vnd, 0) > 0 THEN
+            NEW.estimated_cost_vnd := NEW.total_cost_vnd;
+        ELSIF COALESCE(NEW.total_cost_vnd, 0) = 0 AND COALESCE(NEW.estimated_cost_vnd, 0) > 0 THEN
+            NEW.total_cost_vnd := NEW.estimated_cost_vnd;
+        END IF;
+    ELSE
+        IF NEW.year_month IS DISTINCT FROM OLD.year_month AND NEW.month_key IS NOT DISTINCT FROM OLD.month_key THEN
+            NEW.month_key := NEW.year_month;
+        ELSIF NEW.month_key IS DISTINCT FROM OLD.month_key AND NEW.year_month IS NOT DISTINCT FROM OLD.year_month THEN
+            NEW.year_month := NEW.month_key;
+        END IF;
+
+        IF NEW.month_key IS NULL AND NEW.year_month IS NOT NULL THEN
+            NEW.month_key := NEW.year_month;
+        ELSIF NEW.year_month IS NULL AND NEW.month_key IS NOT NULL THEN
+            NEW.year_month := NEW.month_key;
+        END IF;
+
+        IF NEW.package_count IS DISTINCT FROM OLD.package_count AND NEW.packages_count IS NOT DISTINCT FROM OLD.packages_count THEN
+            NEW.packages_count := NEW.package_count;
+        ELSIF NEW.packages_count IS DISTINCT FROM OLD.packages_count AND NEW.package_count IS NOT DISTINCT FROM OLD.package_count THEN
+            NEW.package_count := NEW.packages_count;
+        END IF;
+
+        IF NEW.call_count IS DISTINCT FROM OLD.call_count AND NEW.calls_count IS NOT DISTINCT FROM OLD.calls_count THEN
+            NEW.calls_count := NEW.call_count;
+        ELSIF NEW.calls_count IS DISTINCT FROM OLD.calls_count AND NEW.call_count IS NOT DISTINCT FROM OLD.call_count THEN
+            NEW.call_count := NEW.calls_count;
+        END IF;
+
+        IF NEW.hold_calls IS DISTINCT FROM OLD.hold_calls AND NEW.hold_packages IS NOT DISTINCT FROM OLD.hold_packages THEN
+            NEW.hold_packages := NEW.hold_calls;
+        ELSIF NEW.hold_packages IS DISTINCT FROM OLD.hold_packages AND NEW.hold_calls IS NOT DISTINCT FROM OLD.hold_calls THEN
+            NEW.hold_calls := NEW.hold_packages;
+        END IF;
+
+        IF NEW.input_tokens IS DISTINCT FROM OLD.input_tokens AND NEW.input_tokens_total IS NOT DISTINCT FROM OLD.input_tokens_total THEN
+            NEW.input_tokens_total := NEW.input_tokens::BIGINT;
+        ELSIF NEW.input_tokens_total IS DISTINCT FROM OLD.input_tokens_total AND NEW.input_tokens IS NOT DISTINCT FROM OLD.input_tokens THEN
+            NEW.input_tokens := LEAST(NEW.input_tokens_total, 2147483647)::INTEGER;
+        END IF;
+
+        IF NEW.output_tokens IS DISTINCT FROM OLD.output_tokens AND NEW.output_tokens_total IS NOT DISTINCT FROM OLD.output_tokens_total THEN
+            NEW.output_tokens_total := NEW.output_tokens::BIGINT;
+        ELSIF NEW.output_tokens_total IS DISTINCT FROM OLD.output_tokens_total AND NEW.output_tokens IS NOT DISTINCT FROM OLD.output_tokens THEN
+            NEW.output_tokens := LEAST(NEW.output_tokens_total, 2147483647)::INTEGER;
+        END IF;
+
+        IF NEW.estimated_cost_vnd IS DISTINCT FROM OLD.estimated_cost_vnd AND NEW.total_cost_vnd IS NOT DISTINCT FROM OLD.total_cost_vnd THEN
+            NEW.total_cost_vnd := NEW.estimated_cost_vnd;
+        ELSIF NEW.total_cost_vnd IS DISTINCT FROM OLD.total_cost_vnd AND NEW.estimated_cost_vnd IS NOT DISTINCT FROM OLD.estimated_cost_vnd THEN
+            NEW.estimated_cost_vnd := NEW.total_cost_vnd;
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+"""
+
+
 async def seed_default_knowledge_data(db: Any) -> None:
     """Tự động nạp bộ dữ liệu kỹ thuật chuẩn (Motors & Drives) nếu bảng knowledge_passages đang trống."""
     try:
@@ -764,6 +873,7 @@ async def run_migrations(engine: Any) -> None:
 
                 # CRM-118 / OPS 06 / DEL 06: Migration 012 — durable VND cost budget columns
                 logger.info("Thực thi migration 012: estimated_cost_vnd trên ai_usage_meters, ai_package_usage_meters & copilot_packages...")
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto"))
                 for ddl_012_cost in (
                     "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS estimated_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0",
                     "ALTER TABLE ai_usage_meters ADD COLUMN IF NOT EXISTS total_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0",
@@ -778,6 +888,12 @@ async def run_migrations(engine: Any) -> None:
                     "estimated_cost_vnd = GREATEST(COALESCE(estimated_cost_vnd, 0), COALESCE(total_cost_vnd, 0)), "
                     "total_cost_vnd = GREATEST(COALESCE(estimated_cost_vnd, 0), COALESCE(total_cost_vnd, 0)) "
                     "WHERE COALESCE(estimated_cost_vnd, 0) <> COALESCE(total_cost_vnd, 0)"
+                ))
+                # Migration 012: hàm trigger bản cuối (đồng bộ estimated_cost_vnd <-> total_cost_vnd) + DEFAULT 0
+                # cho DB đã có cột copilot_packages.estimated_cost_vnd từ Migration 010 (idempotent).
+                await conn.execute(text(_SYNC_AI_USAGE_METERS_FUNCTION_SQL_012))
+                await conn.execute(text(
+                    "ALTER TABLE copilot_packages ALTER COLUMN estimated_cost_vnd SET DEFAULT 0"
                 ))
             logger.info("Hoàn tất migration 002: pg_trgm & idx_knowledge_passages_content_trgm thành công!")
             logger.info("Hoàn tất migration 005: deletion_ledgers thành công!")

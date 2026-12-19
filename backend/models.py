@@ -20,6 +20,7 @@ from sqlalchemy import (
     func,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 
 from app.main import Base
 
@@ -131,7 +132,8 @@ class Ticket(Base):
     assigned_to = Column(String(150), nullable=True)
     intended_recipient = Column(String(255), nullable=True)
     internal_notes = Column(Text, nullable=True)
-    approved_commercial_decision = Column(JSON, default=None, nullable=True)
+    # CRM-117 / Migration 011 / SUP 06: JSONB trên PostgreSQL 17, JSON trên SQLite (unit test)
+    approved_commercial_decision = Column(JSON().with_variant(JSONB(), "postgresql"), default=None, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
@@ -258,7 +260,8 @@ class CopilotPackage(Base):
     # CRM-116 / CRM-117 / OPS 02: Tách độ trễ truy xuất vs sinh nội dung & chi phí ước tính
     retrieval_latency_ms = Column(Integer, nullable=True)
     generation_latency_ms = Column(Integer, nullable=True)
-    estimated_cost_vnd = Column(Numeric(12, 2), nullable=True)
+    # CRM-118 / Migration 012: NUMERIC(12,2) DEFAULT 0 (nullable) khớp schema.sql
+    estimated_cost_vnd = Column(Numeric(12, 2), nullable=True, default=0, server_default="0")
     package_status = Column(String(30), nullable=True, default="COMPLETED")
     hold_reason = Column(Text, nullable=True)
     hold_reason_code = Column(String(100), nullable=True)
