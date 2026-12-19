@@ -51,7 +51,9 @@ from app.services.copilot_engine import (  # noqa: E402
     DEFAULT_PROMPT_VERSION,
     build_manual_fallback,
     get_max_monthly_calls,
+    get_max_monthly_cost_vnd,
     get_max_monthly_packages,
+    get_unit_cost_per_package_vnd,
     is_ai_generation_enabled,
     get_ai_generation_disabled_reason,
     run_copilot_pipeline,
@@ -107,9 +109,11 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
         "retrieval_latency_ms": ret_ms,
         "generation_latency_ms": gen_ms,
         "latency_ms": tot_ms,
+        "estimated_cost_vnd": float(package_dict.get("estimated_cost_vnd") or 0.0),
         "telemetry": tel_obj,
         "grounding_score": package_dict.get("grounding_score"),
         "quarantined_passages": list(package_dict.get("quarantined_passages") or []),
+        "conflicting_references": list(package_dict.get("conflicting_references") or []),
         "procedural_metadata": dict(proc_meta) if isinstance(proc_meta, dict) else None,
         "whitelist_verification": dict(proc_meta) if isinstance(proc_meta, dict) else None,
         "commercial_routing": package_dict.get("commercial_routing"),
@@ -421,19 +425,31 @@ async def compute_copilot_kpi_stats(db: Optional[AsyncSession] = None) -> dict[s
 
 
 def build_monthly_budget_report(db: Optional[AsyncSession] = None) -> dict[str, Any]:
-    """Return persistent monthly OPS 06 call/package/token budget telemetry from DB (CRM-106)."""
+    """Return persistent monthly OPS 06 call/package/token/cost VND budget telemetry from DB (CRM-106 / CRM-118)."""
     summary = copilot_repository.get_telemetry_summary(db)
     max_calls = get_max_monthly_calls()
     max_packages = get_max_monthly_packages()
+    max_cost_vnd = get_max_monthly_cost_vnd()
+    unit_cost_vnd = get_unit_cost_per_package_vnd()
     total_calls = int(summary.get("total_calls", 0))
     pkg_count = int(summary.get("package_count", 0))
+    used_cost_vnd = round(float(summary.get("estimated_cost_vnd", 0.0) or 0.0), 2)
+    remaining_cost_vnd = round(max(0.0, max_cost_vnd - used_cost_vnd), 2)
     return {
         **summary,
+        "estimated_cost_vnd": used_cost_vnd,
+        "total_cost_vnd": used_cost_vnd,
+        "unit_cost_per_package_vnd": unit_cost_vnd,
         "max_monthly_calls": max_calls,
         "max_monthly_packages": max_packages,
+        "max_monthly_cost_vnd": max_cost_vnd,
         "remaining_calls": max(0, max_calls - total_calls),
         "remaining_packages": max(0, max_packages - pkg_count),
-        "is_budget_exhausted": bool(total_calls >= max_calls or pkg_count >= max_packages),
+        "remaining_cost_vnd": remaining_cost_vnd,
+        "is_cost_budget_exhausted": bool(used_cost_vnd >= max_cost_vnd),
+        "is_budget_exhausted": bool(
+            total_calls >= max_calls or pkg_count >= max_packages or used_cost_vnd >= max_cost_vnd
+        ),
     }
 
 
@@ -441,7 +457,7 @@ def build_monthly_budget_report(db: Optional[AsyncSession] = None) -> dict[str, 
 async def get_copilot_monthly_budget(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """Return persistent monthly OPS 06 budget & telemetry counters from DB (CRM-106)."""
+    """Return persistent monthly OPS 06 budget & telemetry counters from DB (CRM-106 / CRM-118)."""
     return build_monthly_budget_report(db)
 
 
@@ -478,6 +494,15 @@ def _normalize_user_for_legacy_guard(current_user: dict) -> dict:
 def require_viewer_role(current_user: dict = Depends(get_current_user)) -> dict:
     """Require any authenticated SongNhat user (STAFF, ENGINEER, MANAGER, ADMIN) to view approval state."""
     return _viewer_access(_normalize_user_for_legacy_guard(current_user))
+
+
+@approval_router.get("/budget")
+async def get_copilot_monthly_budget_v1(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_viewer_role),
+) -> dict[str, Any]:
+    """Alias `GET /api/v1/copilot/budget` returning persistent monthly OPS 06 VND cost & call budget counters."""
+    return build_monthly_budget_report(db)
 
 
 def require_approver_role(current_user: dict = Depends(get_current_user)) -> dict:
@@ -574,8 +599,12 @@ def _infer_hold_reason_code(hold_reason: Optional[str]) -> Optional[str]:
     low = hold_reason.lower()
     if "sup-02" in low or "tiên quyết" in low or "exact_model" in low:
         return "SUP_02_MISSING_PREREQUISITES"
-    if "annex b" in low or "altered procedure" in low:
+    if "annex b" in low and "altered procedure" in low:
         return "ANNEX_B_ALTERED_PROCEDURE"
+    if "xung đột" in low or "dat 06" in low or "conflicting" in low:
+        return "CONFLICTING_SOURCES"
+    if "chi phí" in low or "vnd" in low or "cost" in low:
+        return "COST_BUDGET_EXHAUSTED"
     if (
         "ngân sách" in low
         or "budget" in low
@@ -761,6 +790,7 @@ async def _load_approval_from_db(
             "retrieval_latency_ms": ret_ms if ret_ms is not None else 0.0,
             "generation_latency_ms": gen_ms if gen_ms is not None else 0.0,
             "latency_ms": tot_ms,
+            "estimated_cost_vnd": float(getattr(pkg, "estimated_cost_vnd", None) or 0.0),
             "telemetry": {
                 "retrieval_latency_ms": float(ret_ms or 0.0),
                 "generation_latency_ms": float(gen_ms or 0.0),
@@ -771,6 +801,11 @@ async def _load_approval_from_db(
                 "grounding_score": float(g_score) if g_score is not None else 1.0,
             },
             "grounding_score": g_score,
+            "conflicting_references": list(
+                (manual_fallback or {}).get("conflicting_references", [])
+                if isinstance(manual_fallback, dict)
+                else []
+            ),
             "procedural_metadata": proc_meta,
             "whitelist_verification": proc_meta,
             "is_hazard_escalated": bool(getattr(ticket_row, "is_hazard_escalated", False)) if ticket_row is not None else False,

@@ -256,13 +256,13 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
     reviewed_at TIMESTAMPTZ,
     review_note TEXT,
 
-    -- CRM-61 / CRM-96 / CRM-116 / CRM-117: Telemetry, Split Latency (OPS 02), Grounding, HOLD & Procedural Whitelist metadata
+    -- CRM-61 / CRM-96 / CRM-116 / CRM-117 / CRM-118: Telemetry, Split Latency (OPS 02), Cost (OPS 06), Grounding, HOLD & Procedural Whitelist metadata
     model_version VARCHAR(100),
     prompt_version VARCHAR(100),
     token_usage JSONB DEFAULT '{}'::JSONB,
     retrieval_latency_ms INT,
     generation_latency_ms INT,
-    estimated_cost_vnd NUMERIC(12,2),
+    estimated_cost_vnd NUMERIC(12,2) DEFAULT 0,
     latency_ms DOUBLE PRECISION,
     package_status VARCHAR(30) DEFAULT 'COMPLETED',
     hold_reason TEXT,
@@ -482,6 +482,9 @@ CREATE TABLE IF NOT EXISTS ai_usage_meters (
     hold_calls          INTEGER      NOT NULL DEFAULT 0,
     input_tokens        INTEGER      NOT NULL DEFAULT 0,
     output_tokens       INTEGER      NOT NULL DEFAULT 0,
+    estimated_cost_vnd  NUMERIC(14,2) NOT NULL DEFAULT 0,
+    total_cost_vnd      NUMERIC(14,2) NOT NULL DEFAULT 0,
+    monthly_cost_cap_vnd NUMERIC(14,2),
     extra_status_counts JSONB        NOT NULL DEFAULT '{}'::JSONB,
     created_at          TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at          TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -515,6 +518,7 @@ CREATE TABLE IF NOT EXISTS ai_package_usage_meters (
     hold_calls         INTEGER      NOT NULL DEFAULT 0,
     input_tokens       INTEGER      NOT NULL DEFAULT 0,
     output_tokens      INTEGER      NOT NULL DEFAULT 0,
+    estimated_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0,
     last_status        VARCHAR(40),
     last_reason_code   VARCHAR(100),
     created_at         TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,

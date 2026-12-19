@@ -15,6 +15,7 @@ import threading
 import uuid
 import weakref
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Dict, List, Optional
 from urllib.parse import unquote, urlparse
 
@@ -26,6 +27,7 @@ from sqlalchemy import (
     Integer,
     JSON,
     MetaData,
+    Numeric,
     String,
     Table,
     UniqueConstraint,
@@ -76,6 +78,8 @@ _ai_usage_meters_table = Table(
     Column("hold_calls", Integer, nullable=False, default=0),
     Column("input_tokens", Integer, nullable=False, default=0),
     Column("output_tokens", Integer, nullable=False, default=0),
+    Column("estimated_cost_vnd", Numeric(14, 2), nullable=False, default=Decimal("0.00")),
+    Column("total_cost_vnd", Numeric(14, 2), nullable=False, default=Decimal("0.00")),
     Column("extra_status_counts", JSON, nullable=False, default=dict),
     Column("created_at", DateTime(timezone=True), nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
@@ -102,6 +106,7 @@ _ai_package_usage_table = Table(
     Column("hold_calls", Integer, nullable=False, default=0),
     Column("input_tokens", Integer, nullable=False, default=0),
     Column("output_tokens", Integer, nullable=False, default=0),
+    Column("estimated_cost_vnd", Numeric(14, 2), nullable=False, default=Decimal("0.00")),
     Column("last_status", String(40), nullable=True),
     Column("last_reason_code", String(100), nullable=True),
     Column("created_at", DateTime(timezone=True), nullable=False),
@@ -200,8 +205,36 @@ def _extract_sync_bind_from_db(db: Optional[Any]) -> Optional[Any]:
         return None
 
 
+def _ensure_sqlite_cost_columns(target_eng: Any) -> None:
+    """Idempotently add `estimated_cost_vnd` / `total_cost_vnd` columns on existing SQLite tables."""
+    try:
+        with target_eng.begin() as conn:
+            usage_cols = {
+                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(ai_usage_meters)").fetchall()
+            }
+            if usage_cols:
+                for col_name, col_ddl in (
+                    ("estimated_cost_vnd", "NUMERIC(14,2) NOT NULL DEFAULT 0"),
+                    ("total_cost_vnd", "NUMERIC(14,2) NOT NULL DEFAULT 0"),
+                ):
+                    if col_name not in usage_cols:
+                        conn.exec_driver_sql(
+                            f"ALTER TABLE ai_usage_meters ADD COLUMN {col_name} {col_ddl}"
+                        )
+
+            pkg_cols = {
+                row[1] for row in conn.exec_driver_sql("PRAGMA table_info(ai_package_usage_meters)").fetchall()
+            }
+            if pkg_cols and "estimated_cost_vnd" not in pkg_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE ai_package_usage_meters ADD COLUMN estimated_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0"
+                )
+    except Exception:
+        pass
+
+
 def _ensure_tables_on_bind(bind: Any, *, force: bool = False) -> None:
-    """Idempotently create `ai_usage_meters` and `ai_package_usage_meters` on a sync bind if needed."""
+    """Idempotently create `ai_usage_meters` and `ai_package_usage_meters` (plus VND cost columns) on a sync bind."""
     if bind is None:
         return
     dialect = getattr(bind, "dialect", None)
@@ -225,6 +258,8 @@ def _ensure_tables_on_bind(bind: Any, *, force: bool = False) -> None:
             _ai_usage_meters_table.create(bind=target_eng, checkfirst=True)
         if pkg_meter_tbl is not _ai_package_usage_table:
             _ai_package_usage_table.create(bind=target_eng, checkfirst=True)
+        if dialect_name == "sqlite":
+            _ensure_sqlite_cost_columns(target_eng)
         for obj in (bind, target_eng):
             _INITIALIZED_ENGINE_IDS.add(id(obj))
             try:
@@ -399,7 +434,7 @@ def _resolve_target_sync_url(db: Optional[Any] = None) -> str:
 
 def _get_sync_engine(db: Optional[Any] = None) -> Engine:
     """Resolve a synchronous SQLAlchemy `Engine` from `db` (sync Session/Engine or AsyncSession/AsyncEngine)
-    and idempotently ensure `ai_usage_meters` & `ai_package_usage_meters` exist on it.
+    and idempotently ensure `ai_usage_meters` & `ai_package_usage_meters` (including VND cost columns) exist on it.
     """
     if not _CONFIGURED_DB_URL:
         sync_bind = _extract_sync_bind_from_db(db)
@@ -479,6 +514,7 @@ def _record_postgresql(
     d_hold: int,
     d_in_tok: int,
     d_out_tok: int,
+    d_cost: Decimal,
     reason_code: Optional[str],
     now: datetime,
 ) -> None:
@@ -512,6 +548,7 @@ def _record_postgresql(
                                 hold_calls=d_hold,
                                 input_tokens=d_in_tok,
                                 output_tokens=d_out_tok,
+                                estimated_cost_vnd=d_cost,
                                 last_status=canonical_status,
                                 last_reason_code=reason_code,
                                 created_at=now,
@@ -555,6 +592,7 @@ def _record_postgresql(
                             hold_calls=_ai_package_usage_table.c.hold_calls + d_hold,
                             input_tokens=_ai_package_usage_table.c.input_tokens + d_in_tok,
                             output_tokens=_ai_package_usage_table.c.output_tokens + d_out_tok,
+                            estimated_cost_vnd=_ai_package_usage_table.c.estimated_cost_vnd + d_cost,
                             last_status=canonical_status,
                             last_reason_code=reason_code,
                             updated_at=now,
@@ -580,6 +618,7 @@ def _record_postgresql(
                         hold_calls=_ai_package_usage_table.c.hold_calls + d_hold,
                         input_tokens=_ai_package_usage_table.c.input_tokens + d_in_tok,
                         output_tokens=_ai_package_usage_table.c.output_tokens + d_out_tok,
+                        estimated_cost_vnd=_ai_package_usage_table.c.estimated_cost_vnd + d_cost,
                         last_status=canonical_status,
                         last_reason_code=reason_code,
                         updated_at=now,
@@ -607,6 +646,8 @@ def _record_postgresql(
             hold_calls=d_hold,
             input_tokens=d_in_tok,
             output_tokens=d_out_tok,
+            estimated_cost_vnd=d_cost,
+            total_cost_vnd=d_cost,
             extra_status_counts=extra_init,
             created_at=now,
             updated_at=now,
@@ -623,6 +664,8 @@ def _record_postgresql(
                 "hold_calls": _ai_usage_meters_table.c.hold_calls + pg_stmt.excluded.hold_calls,
                 "input_tokens": _ai_usage_meters_table.c.input_tokens + pg_stmt.excluded.input_tokens,
                 "output_tokens": _ai_usage_meters_table.c.output_tokens + pg_stmt.excluded.output_tokens,
+                "estimated_cost_vnd": _ai_usage_meters_table.c.estimated_cost_vnd + pg_stmt.excluded.estimated_cost_vnd,
+                "total_cost_vnd": _ai_usage_meters_table.c.total_cost_vnd + pg_stmt.excluded.total_cost_vnd,
                 "updated_at": pg_stmt.excluded.updated_at,
             },
         )
@@ -672,6 +715,7 @@ def _record_sqlite(
     d_hold: int,
     d_in_tok: int,
     d_out_tok: int,
+    d_cost: Decimal,
     reason_code: Optional[str],
     now: datetime,
 ) -> None:
@@ -702,6 +746,7 @@ def _record_sqlite(
                             hold_calls=d_hold,
                             input_tokens=d_in_tok,
                             output_tokens=d_out_tok,
+                            estimated_cost_vnd=d_cost,
                             last_status=canonical_status,
                             last_reason_code=reason_code,
                             created_at=now,
@@ -728,6 +773,7 @@ def _record_sqlite(
                             hold_calls=_ai_package_usage_table.c.hold_calls + d_hold,
                             input_tokens=_ai_package_usage_table.c.input_tokens + d_in_tok,
                             output_tokens=_ai_package_usage_table.c.output_tokens + d_out_tok,
+                            estimated_cost_vnd=_ai_package_usage_table.c.estimated_cost_vnd + d_cost,
                             last_status=canonical_status,
                             last_reason_code=reason_code,
                             updated_at=now,
@@ -760,6 +806,8 @@ def _record_sqlite(
                         hold_calls=d_hold,
                         input_tokens=d_in_tok,
                         output_tokens=d_out_tok,
+                        estimated_cost_vnd=d_cost,
+                        total_cost_vnd=d_cost,
                         extra_status_counts=extra_init,
                         created_at=now,
                         updated_at=now,
@@ -776,6 +824,8 @@ def _record_sqlite(
                     "hold_calls": _ai_usage_meters_table.c.hold_calls + d_hold,
                     "input_tokens": _ai_usage_meters_table.c.input_tokens + d_in_tok,
                     "output_tokens": _ai_usage_meters_table.c.output_tokens + d_out_tok,
+                    "estimated_cost_vnd": _ai_usage_meters_table.c.estimated_cost_vnd + d_cost,
+                    "total_cost_vnd": _ai_usage_meters_table.c.total_cost_vnd + d_cost,
                     "updated_at": now,
                 }
                 if is_extra:
@@ -807,8 +857,9 @@ def record_llm_telemetry(
     output_tokens: int = 0,
     reason_code: Optional[str] = None,
     package_id: Optional[Any] = None,
+    estimated_cost_vnd: Optional[float] = None,
 ) -> Dict[str, Any]:
-    """Ghi nhận nguyên tử telemetry vào DB cho mọi lượt gọi/sinh gói (SUCCESS, FAILED, RETRY, HOLD_BLOCKED)."""
+    """Ghi nhận nguyên tử telemetry & chi phí VND vào DB cho mọi lượt thực thi (SUCCESS, FAILED, RETRY, HOLD_BLOCKED)."""
     _ensure_usage_meter_tables(db)
     now = _now()
     month = f"{now.year:04d}-{now.month:02d}"
@@ -822,6 +873,8 @@ def record_llm_telemetry(
     d_hold = 1 if canonical_status == "HOLD_BLOCKED" else 0
     d_in_tok = max(0, int(input_tokens or 0))
     d_out_tok = max(0, int(output_tokens or 0))
+    cost_float = round(max(0.0, float(estimated_cost_vnd or 0.0)), 2)
+    d_cost = Decimal(f"{cost_float:.2f}")
     eligible_pkg = canonical_status in {"SUCCESS", "FAILED", "RETRY"}
 
     eng = _get_ready_engine(db)
@@ -839,6 +892,7 @@ def record_llm_telemetry(
             d_hold=d_hold,
             d_in_tok=d_in_tok,
             d_out_tok=d_out_tok,
+            d_cost=d_cost,
             reason_code=reason_code,
             now=now,
         )
@@ -856,6 +910,7 @@ def record_llm_telemetry(
             d_hold=d_hold,
             d_in_tok=d_in_tok,
             d_out_tok=d_out_tok,
+            d_cost=d_cost,
             reason_code=reason_code,
             now=now,
         )
@@ -868,6 +923,7 @@ def record_llm_telemetry(
         "status": canonical_status,
         "input_tokens": d_in_tok,
         "output_tokens": d_out_tok,
+        "estimated_cost_vnd": cost_float,
         "reason_code": reason_code,
         "created_at": now.isoformat(),
     }
@@ -901,6 +957,28 @@ def get_monthly_package_count(db: Optional[Any] = None) -> int:
             )
         ).first()
         return int(row[0] or 0) if row is not None else 0
+
+
+def get_monthly_estimated_cost_vnd(db: Optional[Any] = None) -> float:
+    """Đọc trực tiếp tổng chi phí VND ước tính (`estimated_cost_vnd`) đã dùng trong tháng từ `ai_usage_meters`."""
+    eng = _ensure_usage_meter_tables(db)
+    month = _current_month_key()
+    stmt = select(
+        _ai_usage_meters_table.c.estimated_cost_vnd,
+        _ai_usage_meters_table.c.total_cost_vnd,
+    ).where(_ai_usage_meters_table.c.year_month == month)
+    try:
+        with eng.connect() as conn:
+            row = conn.execute(stmt).first()
+    except (OperationalError, ProgrammingError):
+        _ensure_tables_on_bind(eng, force=True)
+        with eng.connect() as conn:
+            row = conn.execute(stmt).first()
+    if row is None:
+        return 0.0
+    est_val = float(row[0] or 0.0)
+    tot_val = float(row[1] or 0.0)
+    return round(max(est_val, tot_val), 2)
 
 
 def is_package_counted_in_month(ticket_id: Optional[Any], db: Optional[Any] = None) -> bool:
@@ -996,6 +1074,8 @@ def get_telemetry_summary(db: Optional[Any] = None) -> Dict[str, Any]:
         _ai_usage_meters_table.c.input_tokens,
         _ai_usage_meters_table.c.output_tokens,
         _ai_usage_meters_table.c.extra_status_counts,
+        _ai_usage_meters_table.c.estimated_cost_vnd,
+        _ai_usage_meters_table.c.total_cost_vnd,
     ).where(_ai_usage_meters_table.c.year_month == month)
     try:
         with eng.connect() as conn:
@@ -1019,6 +1099,8 @@ def get_telemetry_summary(db: Optional[Any] = None) -> Dict[str, Any]:
             "input_tokens": 0,
             "output_tokens": 0,
             "total_tokens": 0,
+            "estimated_cost_vnd": 0.0,
+            "total_cost_vnd": 0.0,
             "by_status": {},
         }
 
@@ -1031,6 +1113,7 @@ def get_telemetry_summary(db: Optional[Any] = None) -> Dict[str, Any]:
     input_tokens = int(row[6] or 0)
     output_tokens = int(row[7] or 0)
     raw_extra = row[8]
+    est_cost = round(max(float(row[9] or 0.0), float(row[10] or 0.0)), 2)
 
     by_status: Dict[str, int] = {}
     if success_calls > 0:
@@ -1067,6 +1150,8 @@ def get_telemetry_summary(db: Optional[Any] = None) -> Dict[str, Any]:
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
         "total_tokens": input_tokens + output_tokens,
+        "estimated_cost_vnd": est_cost,
+        "total_cost_vnd": est_cost,
         "by_status": by_status,
     }
 

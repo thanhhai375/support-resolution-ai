@@ -375,6 +375,7 @@ class AIUsageMeter(Base):
     output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
     input_tokens_total = Column(BigInteger, nullable=False, default=0, server_default="0")
     output_tokens_total = Column(BigInteger, nullable=False, default=0, server_default="0")
+    estimated_cost_vnd = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
     total_cost_vnd = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
     monthly_package_cap = Column(Integer, nullable=False, default=800, server_default="800")
     monthly_call_cap = Column(Integer, nullable=False, default=1600, server_default="1600")
@@ -413,6 +414,11 @@ class AIUsageMeter(Base):
             kwargs["output_tokens"] = min(int(kwargs["output_tokens_total"]), 2147483647)
         elif "output_tokens" in kwargs and "output_tokens_total" not in kwargs:
             kwargs["output_tokens_total"] = int(kwargs["output_tokens"])
+
+        if "estimated_cost_vnd" in kwargs and "total_cost_vnd" not in kwargs:
+            kwargs["total_cost_vnd"] = kwargs["estimated_cost_vnd"]
+        elif "total_cost_vnd" in kwargs and "estimated_cost_vnd" not in kwargs:
+            kwargs["estimated_cost_vnd"] = kwargs["total_cost_vnd"]
 
         super().__init__(**kwargs)
 
@@ -453,6 +459,7 @@ class AIPackageUsageMeter(Base):
     hold_calls = Column(Integer, nullable=False, default=0, server_default="0")
     input_tokens = Column(Integer, nullable=False, default=0, server_default="0")
     output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    estimated_cost_vnd = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
     last_status = Column(String(40), nullable=True)
     last_reason_code = Column(String(100), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
