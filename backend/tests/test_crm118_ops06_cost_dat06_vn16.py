@@ -48,7 +48,7 @@ from app.services.safety_checker import check_safety_hazard
 from migrations.runner import run_migrations
 from models import AIUsageMeter, Category, CopilotPackage, KnowledgePassage, Product
 
-MIGRATION_011 = BACKEND_DIR / "migrations" / "011_add_estimated_cost_vnd_budget.sql"
+MIGRATION_012 = BACKEND_DIR / "migrations" / "012_add_estimated_cost_vnd_budget.sql"
 
 
 @pytest.fixture
@@ -215,18 +215,18 @@ def _create_and_generate_ticket(
 
 
 # =============================================================================
-# TEST 0: IDEMPOTENT & NON-DESTRUCTIVE MIGRATION 011
+# TEST 0: IDEMPOTENT & NON-DESTRUCTIVE MIGRATION 012
 # =============================================================================
-def test_0_migration_011_is_idempotent_lf_and_non_destructive(crm118_env):
-    """Migration 011 must exist, use LF endings, have zero destructive DDL, and run idempotently."""
-    assert MIGRATION_011.exists(), "011_add_estimated_cost_vnd_budget.sql must exist"
-    raw_bytes = MIGRATION_011.read_bytes()
-    assert b"\r\n" not in raw_bytes, "011_add_estimated_cost_vnd_budget.sql must use LF line endings"
+def test_0_migration_012_is_idempotent_lf_and_non_destructive(crm118_env):
+    """Migration 012 must exist, use LF endings, have zero destructive DDL, and run idempotently."""
+    assert MIGRATION_012.exists(), "012_add_estimated_cost_vnd_budget.sql must exist"
+    raw_bytes = MIGRATION_012.read_bytes()
+    assert b"\r\n" not in raw_bytes, "012_add_estimated_cost_vnd_budget.sql must use LF line endings"
 
     sql = raw_bytes.decode("utf-8")
     for forbidden in ("DROP TABLE", "DROP COLUMN", "TRUNCATE", "RENAME COLUMN", "ALTER COLUMN"):
         assert not re.search(rf"\b{forbidden}\b", sql, re.IGNORECASE), (
-            f"Forbidden destructive DDL '{forbidden}' found in 011_add_estimated_cost_vnd_budget.sql"
+            f"Forbidden destructive DDL '{forbidden}' found in 012_add_estimated_cost_vnd_budget.sql"
         )
     assert "ADD COLUMN IF NOT EXISTS estimated_cost_vnd" in sql
 

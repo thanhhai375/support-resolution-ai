@@ -54,6 +54,8 @@ from app.services.copilot_engine import (  # noqa: E402
     get_max_monthly_cost_vnd,
     get_max_monthly_packages,
     get_unit_cost_per_package_vnd,
+    is_ai_generation_enabled,
+    get_ai_generation_disabled_reason,
     run_copilot_pipeline,
 )
 from app.services.procedural_whitelist import (  # noqa: E402
@@ -76,11 +78,24 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
     key = str(ticket_id)
     draft_text = package_dict.get("draft") or package_dict.get("draft_response") or ""
     proc_meta = package_dict.get("procedural_metadata") or package_dict.get("whitelist_verification")
+    ret_ms = package_dict.get("retrieval_latency_ms", 0.0)
+    gen_ms = package_dict.get("generation_latency_ms", 0.0)
+    tot_ms = package_dict.get("latency_ms", 0.0)
+    tel_obj = dict(package_dict.get("telemetry") or {})
+    tel_obj.setdefault("retrieval_latency_ms", ret_ms)
+    tel_obj.setdefault("generation_latency_ms", gen_ms)
+    tel_obj.setdefault("latency_ms", tot_ms)
+    tel_obj.setdefault("model_version", package_dict.get("model_version") or DEFAULT_MODEL_VERSION)
+    tel_obj.setdefault("prompt_version", package_dict.get("prompt_version") or DEFAULT_PROMPT_VERSION)
+    tel_obj.setdefault("token_usage", dict(package_dict.get("token_usage") or {}))
+    tel_obj.setdefault("grounding_score", package_dict.get("grounding_score"))
     _APPROVAL_CACHE[key] = {
         "ticket_id": key,
         "intent": package_dict.get("intent") or "TECHNICAL_ESCALATION",
         "draft": draft_text,
+        "customer_draft": draft_text,
         "draft_response": draft_text,
+        "internal_summary": package_dict.get("internal_summary"),
         "citations": list(package_dict.get("citations") or []),
         "missing_facts": list(package_dict.get("missing_facts") or []),
         "next_step": package_dict.get("next_step"),
@@ -91,13 +106,17 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
         "model_version": package_dict.get("model_version") or DEFAULT_MODEL_VERSION,
         "prompt_version": package_dict.get("prompt_version") or DEFAULT_PROMPT_VERSION,
         "token_usage": dict(package_dict.get("token_usage") or {}),
-        "latency_ms": package_dict.get("latency_ms"),
+        "retrieval_latency_ms": ret_ms,
+        "generation_latency_ms": gen_ms,
+        "latency_ms": tot_ms,
         "estimated_cost_vnd": float(package_dict.get("estimated_cost_vnd") or 0.0),
+        "telemetry": tel_obj,
         "grounding_score": package_dict.get("grounding_score"),
         "quarantined_passages": list(package_dict.get("quarantined_passages") or []),
         "conflicting_references": list(package_dict.get("conflicting_references") or []),
         "procedural_metadata": dict(proc_meta) if isinstance(proc_meta, dict) else None,
         "whitelist_verification": dict(proc_meta) if isinstance(proc_meta, dict) else None,
+        "commercial_routing": package_dict.get("commercial_routing"),
         "is_hazard_escalated": bool(package_dict.get("is_hazard_escalated", False)),
         "approval_status": "PENDING",
         "rejection_reason": None,
@@ -117,8 +136,17 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
 
 
 class CamundaAnalyzeRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     ticket_description: str = Field(..., min_length=1)
     ticket_id: Optional[str] = Field(default=None)
+    product_id: Optional[uuid.UUID] = Field(default=None)
+    limit: Optional[int] = Field(default=3, ge=1, le=10)
+    internal_notes: Optional[Any] = Field(default=None)
+    approved_commercial_decision: Optional[dict[str, Any]] = Field(
+        default=None,
+        validation_alias=AliasChoices("approved_commercial_decision", "authoritative_decision"),
+    )
 
 
 @router.post("/analyze")
@@ -131,12 +159,65 @@ async def analyze_with_camunda_workflow(
     This is the single `POST /api/copilot/analyze` handler: it uses the shared DB session
     (real retriever + saved `copilot_packages`) exactly like the legacy copilot router.
     """
+    # CRM-119 / SEC-08: chặn ngay tại API trước khi vào pipeline.
+    # Engine vẫn tự kiểm tra lần nữa để bảo vệ mọi caller nội bộ khác.
+    try:
+        ai_enabled = await is_ai_generation_enabled(db)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_KILL_SWITCH_UNAVAILABLE",
+                "status": "HOLD",
+                "reason": "Cannot verify AI emergency control because the database is unavailable.",
+                "message": "Không thể xác minh trạng thái Kill Switch. Hệ thống đã chặn yêu cầu AI để đảm bảo an toàn.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt hoặc chuyển cấp kỹ sư trực."
+                }
+            },
+        ) from exc
+
+    if not ai_enabled:
+        reason = (await get_ai_generation_disabled_reason(db) or "").strip()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_EMERGENCY_DISABLED",
+                "status": "HOLD",
+                "reason": reason or "AI generation has been disabled by an administrator.",
+                "message": "Không gửi yêu cầu tới AI provider. Vui lòng tra cứu Kho tri thức thủ công hoặc chuyển cấp kỹ sư trực.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt theo model, mã lỗi và Serial thiết bị.",
+                },
+            },
+        )
+
     try:
         package = await run_copilot_pipeline(
             ticket_description=payload.ticket_description,
             ticket_id=payload.ticket_id,
             db=db,
+            product_id=payload.product_id,
+            limit=payload.limit or 3,
+            internal_notes=payload.internal_notes,
+            approved_commercial_decision=payload.approved_commercial_decision,
         )
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_KILL_SWITCH_UNAVAILABLE",
+                "status": "HOLD",
+                "reason": "Cannot verify AI emergency control.",
+                "message": "Không thể xác minh trạng thái Kill Switch. Yêu cầu AI đã bị chặn.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt hoặc chuyển cấp kỹ sư trực."
+                }
+            },
+        ) from exc
     except (
         auth_service.PolicyServiceUnavailableError,
         revocation_repository.RevocationStoreUnavailableError,
@@ -145,8 +226,13 @@ async def analyze_with_camunda_workflow(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
-    result = package.model_dump(mode="json")
 
+    # run_copilot_pipeline returns a Pydantic package, not a dict.
+    result = (
+        package.model_dump(mode="json")
+        if hasattr(package, "model_dump")
+        else dict(package)
+    )
     if payload.ticket_id:
         cache_copilot_package(str(payload.ticket_id), result)
 
@@ -583,7 +669,7 @@ async def _load_approval_from_db(
     try:
         from models import CopilotPackage, Ticket
 
-        async def _query(session: AsyncSession) -> tuple[Optional[CopilotPackage], Optional[Ticket]]:
+        async def _query(session: AsyncSession) -> tuple[Optional[CopilotPackage], Optional[Ticket], dict[str, Any]]:
             pkg_id = await _resolve_ticket_uuid_in_session(session, ticket_id)
             stmt = (
                 select(CopilotPackage)
@@ -592,16 +678,23 @@ async def _load_approval_from_db(
             )
             pkg_row = (await session.execute(stmt)).scalars().first()
             ticket_row = (await session.execute(select(Ticket).where(Ticket.id == pkg_id))).scalars().first()
-            return pkg_row, ticket_row
+            source_check: dict[str, Any] = {"forbidden_403": None, "drifted_sources": [], "extra_source_ids": []}
+            if pkg_row is not None and _normalize_approval_status(pkg_row.approval_status) == "APPROVED":
+                source_check = await ticket_repository.inspect_live_source_integrity(
+                    session,
+                    getattr(pkg_row, "citations", None),
+                    getattr(pkg_row, "source_versions", None),
+                )
+            return pkg_row, ticket_row, source_check
 
         if db is not None:
-            pkg, ticket_row = await _query(db)
+            pkg, ticket_row, source_check = await _query(db)
         else:
             import app.main as app_main
 
             await app_main.ensure_db_initialized()
             async with app_main.AsyncSessionLocal() as session:
-                pkg, ticket_row = await _query(session)
+                pkg, ticket_row, source_check = await _query(session)
 
         if pkg is None:
             return None
@@ -662,13 +755,27 @@ async def _load_approval_from_db(
                 if inv_reason:
                     break
 
+        drifted_sources = list(source_check.get("drifted_sources") or [])
+        if status_upper == "APPROVED" and not inv_reason:
+            if source_check.get("forbidden_403"):
+                inv_reason = str(source_check["forbidden_403"])
+            elif drifted_sources:
+                inv_reason = "SOURCE_VERSION_CHANGED"
+
         unresolved_placeholders = find_unresolved_placeholders(pkg.draft_response or draft_text)
         is_valid = bool(status_upper == "APPROVED" and not expired and not inv_reason)
+        ret_ms = getattr(pkg, "retrieval_latency_ms", None)
+        gen_ms = getattr(pkg, "generation_latency_ms", None)
+        tot_ms = getattr(pkg, "latency_ms", None)
+        tok_usage = dict(getattr(pkg, "token_usage", None) or {})
+        g_score = getattr(pkg, "grounding_score", None)
         return {
             "ticket_id": str(ticket_id),
             "intent": pkg.intent or "TECHNICAL_ESCALATION",
             "case_summary": pkg.case_summary,
+            "internal_summary": pkg.case_summary,
             "draft": draft_text,
+            "customer_draft": pkg.draft_response or draft_text,
             "draft_response": pkg.draft_response or draft_text,
             "citations": list(pkg.citations or []),
             "missing_facts": list(pkg.missing_facts or []),
@@ -679,10 +786,21 @@ async def _load_approval_from_db(
             "manual_fallback": manual_fallback,
             "model_version": model_version,
             "prompt_version": prompt_version,
-            "token_usage": dict(getattr(pkg, "token_usage", None) or {}),
-            "latency_ms": getattr(pkg, "latency_ms", None),
+            "token_usage": tok_usage,
+            "retrieval_latency_ms": ret_ms if ret_ms is not None else 0.0,
+            "generation_latency_ms": gen_ms if gen_ms is not None else 0.0,
+            "latency_ms": tot_ms,
             "estimated_cost_vnd": float(getattr(pkg, "estimated_cost_vnd", None) or 0.0),
-            "grounding_score": getattr(pkg, "grounding_score", None),
+            "telemetry": {
+                "retrieval_latency_ms": float(ret_ms or 0.0),
+                "generation_latency_ms": float(gen_ms or 0.0),
+                "latency_ms": float(tot_ms or 0.0),
+                "model_version": model_version,
+                "prompt_version": prompt_version,
+                "token_usage": tok_usage,
+                "grounding_score": float(g_score) if g_score is not None else 1.0,
+            },
+            "grounding_score": g_score,
             "conflicting_references": list(
                 (manual_fallback or {}).get("conflicting_references", [])
                 if isinstance(manual_fallback, dict)
@@ -704,6 +822,7 @@ async def _load_approval_from_db(
             "approval_expires_at": exp_dt.isoformat() if exp_dt else None,
             "is_approval_expired": bool(status_upper == "APPROVED" and expired),
             "invalidation_reason": inv_reason,
+            "drifted_sources": drifted_sources,
             "unresolved_placeholders": unresolved_placeholders,
             "is_approval_valid": is_valid,
             "can_export": bool(is_valid and not unresolved_placeholders),
@@ -800,29 +919,14 @@ async def _persist_decision_inner(
                 )
                 effective_customer_text = _public_text(pkg.draft_response or pkg.draft or "")
                 locked_hash = ticket_repository.compute_text_sha256(effective_customer_text)
-                locked_sources = ticket_repository.extract_source_versions(pkg.citations)
-
-                # Enrich source_versions from live KnowledgePassage rows if cited by UUID
-                passage_uuids: list[uuid.UUID] = []
-                for sid in list(locked_sources.keys()):
-                    try:
-                        passage_uuids.append(uuid.UUID(sid))
-                    except ValueError:
-                        pass
-                if passage_uuids:
-                    kp_rows = (
-                        await session.execute(
-                            select(KnowledgePassage).where(KnowledgePassage.id.in_(passage_uuids))
-                        )
-                    ).scalars().all()
-                    for kp in kp_rows:
-                        locked_sources[str(kp.id)] = kp.version
-                        if kp.document_code:
-                            locked_sources[kp.document_code] = kp.version
+                synced_citations, locked_sources = await ticket_repository.sync_citations_and_source_versions(
+                    session, pkg.citations
+                )
 
                 locked_policy = (policy_version or "").strip() or ticket_repository.get_current_policy_version()
                 expires_dt = ticket_repository.compute_approval_expiry(ts)
 
+                pkg.citations = synced_citations
                 pkg.intended_recipient = locked_recipient
                 pkg.approved_text_hash = locked_hash
                 pkg.source_versions = locked_sources
@@ -837,6 +941,7 @@ async def _persist_decision_inner(
                     timestamp=ts.isoformat(),
                 )
                 meta_out = {
+                    "citations": synced_citations,
                     "intended_recipient": locked_recipient,
                     "approved_text_hash": locked_hash,
                     "source_versions": locked_sources,
@@ -1007,6 +1112,10 @@ async def _review(
             entry["approved_by"] = reviewer
             entry["approved_at"] = reviewed_iso
             entry["rejection_reason"] = None
+            if "citations" in persisted_meta:
+                entry["citations"] = list(persisted_meta["citations"])
+            if "source_versions" in persisted_meta:
+                entry["source_versions"] = dict(persisted_meta["source_versions"])
             entry["intended_recipient"] = persisted_meta.get("intended_recipient") or intended_recipient or key
             entry["approved_text_hash"] = persisted_meta.get("approved_text_hash") or ticket_repository.compute_text_sha256(
                 _public_text(entry.get("draft_response") or entry.get("draft") or "")
@@ -1035,6 +1144,8 @@ async def _review(
         body["intended_recipient"] = persisted_meta.get("intended_recipient") or intended_recipient
         body["approved_text_hash"] = persisted_meta.get("approved_text_hash")
         body["source_versions"] = persisted_meta.get("source_versions", {})
+        if "citations" in persisted_meta:
+            body["citations"] = persisted_meta["citations"]
         body["policy_version"] = persisted_meta.get("policy_version") or policy_version or ticket_repository.get_current_policy_version()
     else:
         body["rejected_by"] = reviewer
@@ -1404,6 +1515,87 @@ def _citation_public_fields(citation: Any) -> dict[str, str]:
     return result
 
 
+def _register_unicode_pdf_fonts() -> tuple[str, str]:
+    """Register Unicode regular/bold/italic font family for crisp Vietnamese PDF rendering (CRM-114)."""
+    import os
+    from pathlib import Path
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    assets_fonts_dir = Path(__file__).resolve().parents[2] / "assets" / "fonts"
+    font_families: list[tuple[str, str, str, str]] = [
+        (
+            str(assets_fonts_dir / "DejaVuSans.ttf"),
+            str(assets_fonts_dir / "DejaVuSans-Bold.ttf"),
+            str(assets_fonts_dir / "DejaVuSans-Oblique.ttf"),
+            str(assets_fonts_dir / "DejaVuSans-BoldOblique.ttf"),
+        ),
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
+        ),
+        (
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Italic.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-BoldItalic.ttf",
+        ),
+        (
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf",
+        ),
+        (
+            "C:/Windows/Fonts/arial.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+            "C:/Windows/Fonts/ariali.ttf",
+            "C:/Windows/Fonts/arialbi.ttf",
+        ),
+        (
+            "C:/Windows/Fonts/tahoma.ttf",
+            "C:/Windows/Fonts/tahomabd.ttf",
+            "C:/Windows/Fonts/tahoma.ttf",
+            "C:/Windows/Fonts/tahomabd.ttf",
+        ),
+        (
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Italic.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf",
+        ),
+    ]
+
+    for regular_path, bold_path, italic_path, bold_italic_path in font_families:
+        if not os.path.isfile(regular_path):
+            continue
+        try:
+            pdfmetrics.registerFont(TTFont("SongNhatUnicode", regular_path))
+            effective_bold = bold_path if os.path.isfile(bold_path) else regular_path
+            effective_italic = italic_path if os.path.isfile(italic_path) else regular_path
+            effective_bold_italic = (
+                bold_italic_path if os.path.isfile(bold_italic_path) else effective_bold
+            )
+            pdfmetrics.registerFont(TTFont("SongNhatUnicode-Bold", effective_bold))
+            pdfmetrics.registerFont(TTFont("SongNhatUnicode-Italic", effective_italic))
+            pdfmetrics.registerFont(TTFont("SongNhatUnicode-BoldItalic", effective_bold_italic))
+            pdfmetrics.registerFontFamily(
+                "SongNhatUnicode",
+                normal="SongNhatUnicode",
+                bold="SongNhatUnicode-Bold",
+                italic="SongNhatUnicode-Italic",
+                boldItalic="SongNhatUnicode-BoldItalic",
+            )
+            return "SongNhatUnicode", "SongNhatUnicode-Bold"
+        except Exception:
+            continue
+
+    logger.warning("No Unicode TrueType font found; falling back to Helvetica for PDF export")
+    return "Helvetica", "Helvetica-Bold"
+
+
 def _build_customer_pdf(ticket: Any, package: Any, engineer_name: str) -> bytes:
     try:
         from reportlab.lib import colors
@@ -1411,30 +1603,27 @@ def _build_customer_pdf(ticket: Any, package: Any, engineer_name: str) -> bytes:
         from reportlab.lib.pagesizes import A4
         from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
         from reportlab.lib.units import mm
-        from reportlab.pdfbase import pdfmetrics
-        from reportlab.pdfbase.ttfonts import TTFont
         from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
     except ImportError as exc:  # pragma: no cover - dependency guard
         raise HTTPException(status_code=503, detail="PDF export dependency is not installed") from exc
 
-    # Register a Unicode font when available so Vietnamese text renders correctly.
-    font_name = "Helvetica"
-    font_candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-    ]
-    for font_path in font_candidates:
-        try:
-            pdfmetrics.registerFont(TTFont("SongNhatUnicode", font_path))
-            font_name = "SongNhatUnicode"
-            break
-        except Exception:
-            continue
+    font_name, bold_font_name = _register_unicode_pdf_fonts()
+    ticket_number = _public_text(getattr(ticket, "ticket_number", "")) or str(ticket.id)
+    safe_meta_ticket = re.sub(r"[^A-Za-z0-9_.-]", "_", ticket_number) or "Support"
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
-        buffer, pagesize=A4, rightMargin=20 * mm, leftMargin=20 * mm, topMargin=18 * mm, bottomMargin=18 * mm
+        buffer,
+        pagesize=A4,
+        rightMargin=20 * mm,
+        leftMargin=20 * mm,
+        topMargin=18 * mm,
+        bottomMargin=18 * mm,
+        title=f"SongNhat Support Response - {safe_meta_ticket}",
+        author="SongNhat Technical Support",
+        subject="Official Technical Support Response",
+        creator="SongNhat Support System",
+        keywords="SongNhat, Technical Support, Approved Response",
     )
     styles = getSampleStyleSheet()
     styles.add(
@@ -1452,7 +1641,7 @@ def _build_customer_pdf(ticket: Any, package: Any, engineer_name: str) -> bytes:
         ParagraphStyle(
             name="SNTitle",
             parent=styles["Title"],
-            fontName=font_name,
+            fontName=bold_font_name,
             fontSize=17,
             leading=22,
             textColor=colors.HexColor("#17365D"),
@@ -1462,7 +1651,7 @@ def _build_customer_pdf(ticket: Any, package: Any, engineer_name: str) -> bytes:
         ParagraphStyle(
             name="SNHeading",
             parent=styles["Heading2"],
-            fontName=font_name,
+            fontName=bold_font_name,
             fontSize=11,
             leading=15,
             textColor=colors.HexColor("#17365D"),
@@ -1474,7 +1663,6 @@ def _build_customer_pdf(ticket: Any, package: Any, engineer_name: str) -> bytes:
         Paragraph("PHẢN HỒI HỖ TRỢ KỸ THUẬT CHÍNH THỨC", styles["SNHeading"]),
         Spacer(1, 5 * mm),
     ]
-    ticket_number = _public_text(getattr(ticket, "ticket_number", "")) or str(ticket.id)
     story.append(Paragraph(f"<b>Mã Ticket:</b> {escape(ticket_number)}", styles["SNBody"]))
     story.append(Paragraph("<b>Tiêu đề:</b> " + escape(_public_text(ticket.subject)), styles["SNBody"]))
     story.append(Paragraph("<b>Nội dung hướng dẫn kỹ thuật</b>", styles["SNHeading"]))
@@ -1538,14 +1726,19 @@ def _build_customer_pdf(ticket: Any, package: Any, engineer_name: str) -> bytes:
     return buffer.getvalue()
 
 
-def _extract_package_source_ids_and_validate_statuses(package: Any) -> list[str]:
-    """Extract cited knowledge source identifiers and reject non-exportable citation statuses."""
+def _extract_package_source_ids_and_validate_statuses(package: Any) -> tuple[list[str], list[str]]:
+    """Extract cited knowledge source identifiers and reject forbidden citation statuses.
+
+    Returns `(cited_source_ids, superseded_sources)` so forbidden statuses (`withdrawn`, `revoked`,
+    `draft`, `unapproved`, `restricted`) block 403 immediately while `superseded` feeds REV 07 drift.
+    """
     cited_source_ids: list[str] = []
+    superseded_sources: list[str] = []
     raw_citations = getattr(package, "citations", None)
     if not isinstance(raw_citations, list):
-        return cited_source_ids
+        return cited_source_ids, superseded_sources
 
-    forbidden_statuses = {"withdrawn", "revoked", "superseded", "draft", "unapproved", "restricted"}
+    forbidden_statuses = set(ticket_repository.FORBIDDEN_SOURCE_STATUSES)
     for cit in raw_citations:
         if not isinstance(cit, dict):
             continue
@@ -1555,13 +1748,16 @@ def _extract_package_source_ids_and_validate_statuses(package: Any) -> list[str]
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Knowledge source status '{cit_status}' is not permitted for export",
             )
+        if cit_status in ticket_repository.SUPERSEDED_SOURCE_STATUSES:
+            label = str(cit.get("document_code") or cit.get("passage_id") or cit.get("document_name") or "unknown")
+            superseded_sources.append(f"'{label}' (status='superseded')")
         for key in ("passage_id", "source_id", "id", "document_code"):
             val = cit.get(key)
             if val is not None and str(val).strip():
                 val_str = str(val).strip()
                 if val_str not in cited_source_ids:
                     cited_source_ids.append(val_str)
-    return cited_source_ids
+    return cited_source_ids, superseded_sources
 
 
 @approval_router.get("/{ticket_id}/outcome")
@@ -1692,62 +1888,26 @@ async def export_approved_response(
     ).scalars().first()
     if ticket is None or package is None:
         raise HTTPException(status_code=404, detail="Ticket or Copilot response not found")
-    if str(package.approval_status).upper() != "APPROVED":
-        raise HTTPException(status_code=409, detail="Only approved responses can be exported")
-    if not package.reviewed_by:
-        raise HTTPException(status_code=409, detail="Approval reviewer is missing")
 
-    cited_source_ids = _extract_package_source_ids_and_validate_statuses(package)
+    cited_source_ids, superseded_from_citations = _extract_package_source_ids_and_validate_statuses(package)
     locked_source_versions = getattr(package, "source_versions", None)
     if not isinstance(locked_source_versions, dict):
         locked_source_versions = {}
-    version_drift_detail: Optional[str] = None
 
-    # Verify live PostgreSQL knowledge_passages approval/withdrawal status & version when cited by UUID.
-    if isinstance(db, AsyncSession) and cited_source_ids:
-        passage_uuids: list[uuid.UUID] = []
-        for sid in cited_source_ids:
-            try:
-                passage_uuids.append(uuid.UUID(sid))
-            except ValueError:
-                pass
-        if passage_uuids:
-            kp_rows = (
-                await db.execute(
-                    select(KnowledgePassage).where(KnowledgePassage.id.in_(passage_uuids))
-                )
-            ).scalars().all()
-            for kp in kp_rows:
-                if not kp.is_approved:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail=f"Knowledge passage '{kp.id}' is no longer approved for export",
-                    )
-                meta = kp.passage_metadata if isinstance(kp.passage_metadata, dict) else {}
-                kp_status = str(meta.get("status") or "current").strip().lower()
-                if kp_status in {"withdrawn", "revoked", "superseded", "draft", "unapproved", "restricted"}:
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail=f"Knowledge passage '{kp.id}' has status '{kp_status}' and cannot be exported",
-                    )
-                expected_ver = locked_source_versions.get(str(kp.id)) or (
-                    locked_source_versions.get(kp.document_code) if kp.document_code else None
-                )
-                if expected_ver and kp.version != expected_ver and version_drift_detail is None:
-                    version_drift_detail = (
-                        f"Phiên bản nguồn trích dẫn '{kp.document_code or kp.id}' đã thay đổi "
-                        f"('{expected_ver}' -> '{kp.version}') — cần phê duyệt lại (REV 02/07)."
-                    )
-                if kp.document_code and kp.document_code not in cited_source_ids:
-                    cited_source_ids.append(kp.document_code)
-
-    reviewer = user_repository.get_user_by_email(package.reviewed_by)
-    raw_reviewer_role = (reviewer or {}).get("role", "")
-    normalized_reviewer_role = (
-        _CRM40_ROLE_TO_LEGACY.get(str(raw_reviewer_role).strip().upper(), str(raw_reviewer_role).strip().lower())
-        if raw_reviewer_role
-        else None
-    )
+    live_source_check: dict[str, Any] = {
+        "forbidden_403": None,
+        "drifted_sources": [],
+        "extra_source_ids": [],
+    }
+    if isinstance(db, AsyncSession) and (cited_source_ids or locked_source_versions):
+        live_source_check = await ticket_repository.inspect_live_source_integrity(
+            db,
+            getattr(package, "citations", None),
+            locked_source_versions,
+        )
+        for extra_id in live_source_check["extra_source_ids"]:
+            if extra_id not in cited_source_ids:
+                cited_source_ids.append(extra_id)
 
     normalized_caller = _normalize_user_for_legacy_guard(current_user)
     candidate_case_ids = [
@@ -1784,7 +1944,49 @@ async def export_approved_response(
 
     effective_account_id = getattr(ticket, "account_id", None) or getattr(ticket, "account_key", None)
 
-    # Security & revocation checks run first so revoked user/case/source always return 403/503 (SEC 04).
+    # CRM-114 / OPS 05 / SEC 04: Run user/case/source revocation & scope checks BEFORE pending-approval check
+    # so revoked user/case/source consistently returns 403 Forbidden whether package is PENDING or APPROVED.
+    try:
+        auth_service.verify_export_access(
+            normalized_caller,
+            case_id=effective_case_id,
+            account_id=effective_account_id,
+            source_ids=cited_source_ids,
+            requires_technical_approval=False,
+        )
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except (auth_service.AccessRevokedError, auth_service.InsufficientScopeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    if live_source_check["forbidden_403"]:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(live_source_check["forbidden_403"]),
+        )
+
+    if str(package.approval_status).upper() != "APPROVED":
+        raise HTTPException(status_code=409, detail="Only approved responses can be exported")
+    if not package.reviewed_by:
+        raise HTTPException(status_code=409, detail="Approval reviewer is missing")
+
+    reviewer = user_repository.get_user_by_email(package.reviewed_by)
+    raw_reviewer_role = (reviewer or {}).get("role", "")
+    normalized_reviewer_role = (
+        _CRM40_ROLE_TO_LEGACY.get(str(raw_reviewer_role).strip().upper(), str(raw_reviewer_role).strip().lower())
+        if raw_reviewer_role
+        else None
+    )
+
     try:
         auth_service.verify_export_access(
             normalized_caller,
@@ -1808,13 +2010,30 @@ async def export_approved_response(
             detail=str(exc),
         ) from exc
 
+    # CRM-114 / REV 07: Live source version/revision/superseded drift check; persist invalidation_reason.
+    drifted_sources = list(
+        dict.fromkeys([*superseded_from_citations, *live_source_check["drifted_sources"]])
+    )
+    if drifted_sources:
+        if isinstance(db, AsyncSession) and hasattr(package, "invalidation_reason"):
+            package.invalidation_reason = "SOURCE_VERSION_CHANGED"
+            package.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+        cache_key = str(ticket_id)
+        if cache_key in _APPROVAL_CACHE:
+            _APPROVAL_CACHE[cache_key]["invalidation_reason"] = "SOURCE_VERSION_CHANGED"
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "SOURCE_VERSION_CHANGED: Nguồn trích dẫn đã thay đổi phiên bản hoặc bị thay thế "
+                f"({'; '.join(drifted_sources)}) — cần phê duyệt lại (REV 02/07)."
+            ),
+        )
+
     # CRM-92 / REV 07: Explicit invalidation reason check (new reply, changed recipient/device).
     stored_invalidation = getattr(package, "invalidation_reason", None)
     if stored_invalidation:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(stored_invalidation))
-
-    if version_drift_detail:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=version_drift_detail)
 
     # CRM-92 / REV 02: Live 1-business-day expiration enforcement.
     expired, exp_dt = ticket_repository.is_approval_expired(

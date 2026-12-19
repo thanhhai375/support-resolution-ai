@@ -174,6 +174,8 @@ CREATE TABLE IF NOT EXISTS tickets (
     created_by VARCHAR(150),
     assigned_to VARCHAR(150),
     intended_recipient VARCHAR(255),
+    internal_notes TEXT,
+    approved_commercial_decision JSONB,
 
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -254,7 +256,7 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
     reviewed_at TIMESTAMPTZ,
     review_note TEXT,
 
-    -- CRM-61 / CRM-96 / CRM-116 / CRM-118: Telemetry, Grounding, HOLD, Cost & Procedural Whitelist metadata
+    -- CRM-61 / CRM-96 / CRM-116 / CRM-117 / CRM-118: Telemetry, Split Latency (OPS 02), Cost (OPS 06), Grounding, HOLD & Procedural Whitelist metadata
     model_version VARCHAR(100),
     prompt_version VARCHAR(100),
     token_usage JSONB DEFAULT '{}'::JSONB,

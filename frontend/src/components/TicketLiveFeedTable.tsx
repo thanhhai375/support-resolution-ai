@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { Ticket, TicketStatus } from '../types/ticket'
@@ -12,6 +13,7 @@ const filterStatuses: TicketStatus[] = ['PENDING_REVIEW', 'PROCESSING', 'HAZARD_
 const PAGE_SIZE = 7
 
 export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSelect }: { tickets: Ticket[]; loading: boolean; loadFailed: boolean; onSelect: (ticket: Ticket) => void }) {
+  const t = useTranslate()
   const { demo, ticketOptions, optionsLoading, optionsError, reloadTicketOptions, getDeviceLabel } = useTickets()
   const [params, setParams] = useSearchParams()
   const keyword = params.get('search') ?? ''
@@ -61,10 +63,10 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
   }
   return <>
     <section className="panel workspace-filter-panel" aria-labelledby="ticket-filters-title">
-      <h2 id="ticket-filters-title" className="enterprise-icon-title"><SlidersHorizontal size={18} aria-hidden="true" /> Tìm kiếm và lọc</h2>
+      <h2 id="ticket-filters-title" className="enterprise-icon-title"><SlidersHorizontal size={18} aria-hidden="true" /> {t("Tìm kiếm và lọc")}</h2>
       <div className="workspace-filter-grid ticket-filter-grid">
-      <label className="field-label">Tìm kiếm
-        <span className="workspace-search"><Search size={18} aria-hidden="true" /><input aria-label="Tìm kiếm ticket" placeholder="Mã, tiêu đề hoặc khách hàng" value={keyword} onChange={event => {
+      <label className="field-label">{t("Tìm kiếm")}
+        <span className="workspace-search"><Search size={18} aria-hidden="true" /><input aria-label={t("Tìm kiếm ticket")} placeholder={t("Mã, tiêu đề hoặc khách hàng")} value={keyword} onChange={event => {
         setPage(1)
         setParams(current => {
           const next = new URLSearchParams(current)
@@ -73,8 +75,8 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
           return next
         }, { replace: true })
       }} /></span></label>
-      <label className="field-label">Trạng thái
-        <select aria-label="Lọc trạng thái" value={status} onChange={event => {
+      <label className="field-label">{t("Trạng thái")}
+        <select aria-label={t("Lọc trạng thái")} value={status} onChange={event => {
         const { value } = event.target
         setPage(1)
         setParams(current => {
@@ -84,22 +86,22 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
           return next
         }, { replace: true })
       }}>
-        <option value="ALL">Tất cả trạng thái</option>
-        <optgroup label="Trạng thái xử lý">
-          {filterStatuses.map(value => <option key={value} value={value}>{ticketStatusLabels[value]}</option>)}
+        <option value="ALL">{t("Tất cả trạng thái")}</option>
+        <optgroup label={t("Trạng thái xử lý")}>
+          {filterStatuses.map(value => <option key={value} value={value}>{t(ticketStatusLabels[value])}</option>)}
         </optgroup>
-        <optgroup label="Nhãn an toàn">
-          <option value="SAFETY_ALERT">Có cảnh báo an toàn</option>
+        <optgroup label={t("Nhãn an toàn")}>
+          <option value="SAFETY_ALERT">{t("Có cảnh báo an toàn")}</option>
         </optgroup>
       </select></label>
-      <label className="field-label">Ưu tiên
-        <select aria-label="Lọc mức ưu tiên" value={priority} onChange={event => { setPriority(event.target.value); setPage(1) }}>
-        <option value="ALL">Tất cả ưu tiên</option>
-        {Object.entries(ticketPriorityLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      <label className="field-label">{t("Ưu tiên")}
+        <select aria-label={t("Lọc mức ưu tiên")} value={priority} onChange={event => { setPriority(event.target.value); setPage(1) }}>
+        <option value="ALL">{t("Tất cả ưu tiên")}</option>
+        {Object.entries(ticketPriorityLabels).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
       </select></label>
-      <label className="field-label">Thiết bị
-        <select aria-label="Lọc thiết bị" value={device} disabled={!devices.length} onChange={event => { setDevice(event.target.value); setPage(1) }}>
-        <option value="ALL">{!demo && optionsLoading ? 'Đang tải thiết bị…' : 'Tất cả thiết bị'}</option>
+      <label className="field-label">{t("Thiết bị")}
+        <select aria-label={t("Lọc thiết bị")} value={device} disabled={!devices.length} onChange={event => { setDevice(event.target.value); setPage(1) }}>
+        <option value="ALL">{!demo && optionsLoading ? t('Đang tải thiết bị…') : t('Tất cả thiết bị')}</option>
         {devices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select></label>
           <button
@@ -109,48 +111,48 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
             disabled={!hasActiveFilters}
           >
             <RotateCcw size={16} aria-hidden="true" />
-            Xóa bộ lọc
+            {t("Xóa bộ lọc")}
           </button>
       </div>
     </section>
 
     <section className="ticket-feed enterprise-table-card workspace-data-card" aria-labelledby="ticket-feed-title">
       <div className="workspace-card-heading">
-        <h2 id="ticket-feed-title">Yêu cầu hỗ trợ</h2>
+        <h2 id="ticket-feed-title">{t("Yêu cầu hỗ trợ")}</h2>
         {!loading && !loadFailed && <span className="enterprise-tag">{filtered.length.toLocaleString('vi-VN')} ticket</span>}
       </div>
     {!demo && optionsError && !loadFailed && (
-      <WorkspaceState status="error" title="Không tải được danh sách thiết bị" compact>
-        <button type="button" className="secondary-button" onClick={reloadTicketOptions}>Thử lại</button>
+      <WorkspaceState status="error" title={t("Không tải được danh sách thiết bị")} compact>
+        <button type="button" className="secondary-button" onClick={reloadTicketOptions}>{t("Thử lại")}</button>
       </WorkspaceState>
     )}
-    {loading && <div className="sr-only" role="status">Đang tải danh sách ticket…</div>}
+    {loading && <div className="sr-only" role="status">{t("Đang tải danh sách ticket…")}</div>}
     {!loading && loadFailed && (
-      <WorkspaceState status="error" title="Không tải được danh sách ticket" description="Tải lại trang để thử kết nối với API ticket." />
+      <WorkspaceState status="error" title={t("Không tải được danh sách ticket")} description={t("Tải lại trang để thử kết nối với API ticket.")} />
     )}
     {!loading && !loadFailed && filtered.length === 0 && (
       <WorkspaceState
-        title={hasActiveFilters ? 'Không tìm thấy ticket phù hợp' : 'Chưa có ticket'}
-        description={hasActiveFilters ? 'Thử từ khóa khác hoặc xóa bộ lọc.' : 'Nguồn dữ liệu hiện tại chưa có yêu cầu hỗ trợ.'}
+        title={hasActiveFilters ? t('Không tìm thấy ticket phù hợp') : t('Chưa có ticket')}
+        description={hasActiveFilters ? t('Thử từ khóa khác hoặc xóa bộ lọc.') : t('Nguồn dữ liệu hiện tại chưa có yêu cầu hỗ trợ.')}
       >
-        {hasActiveFilters && <button className="secondary-button" onClick={clearFilters}>Hiện tất cả ticket</button>}
+        {hasActiveFilters && <button className="secondary-button" onClick={clearFilters}>{t("Hiện tất cả ticket")}</button>}
       </WorkspaceState>
     )}
 
     {(loading || (!loadFailed && filtered.length > 0)) && <>
-      <p className="enterprise-table-hint">Cuộn ngang để xem tất cả cột.</p>
-      <div className="table-scroll" role="region" aria-label="Bảng ticket" tabIndex={0}>
+      <p className="enterprise-table-hint">{t("Cuộn ngang để xem tất cả cột.")}</p>
+      <div className="table-scroll" role="region" aria-label={t("Bảng ticket")} tabIndex={0}>
         <table className="crm22-ticket-table">
           <thead>
             <tr>
-              <th scope="col">Mã ticket</th>
-              <th scope="col">Tiêu đề</th>
-              <th scope="col">Thiết bị</th>
-              <th scope="col">Trạng thái</th>
-              <th scope="col">Ưu tiên</th>
-              <th scope="col">Nhãn an toàn</th>
-              <th scope="col">Người phụ trách</th>
-              <th scope="col" aria-sort="descending"><span className="enterprise-inline">Ngày tiếp nhận <ArrowDown size={13} aria-hidden="true" /></span></th>
+              <th scope="col">{t("Mã ticket")}</th>
+              <th scope="col">{t("Tiêu đề")}</th>
+              <th scope="col">{t("Thiết bị")}</th>
+              <th scope="col">{t("Trạng thái")}</th>
+              <th scope="col">{t("Ưu tiên")}</th>
+              <th scope="col">{t("Nhãn an toàn")}</th>
+              <th scope="col">{t("Người phụ trách")}</th>
+              <th scope="col" aria-sort="descending"><span className="enterprise-inline">{t("Ngày tiếp nhận")} <ArrowDown size={13} aria-hidden="true" /></span></th>
             </tr>
           </thead>
 
@@ -167,15 +169,15 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
                   <td><TicketStatusBadge status={ticket.status} /></td>
                   <td><TicketPriorityBadge priority={ticket.priority} /></td>
 
-                  <td>{ticket.safetyLabel ? <span className="ticket-badge" data-tone="danger"><ShieldAlert size={14} aria-hidden="true" /> Có cảnh báo</span> : 'Không'}</td>
+                  <td>{ticket.safetyLabel ? <span className="ticket-badge" data-tone="danger"><ShieldAlert size={14} aria-hidden="true" /> {t("Có cảnh báo")}</span> : t('Không')}</td>
                   <td>
-                    {ticket.assignee || 'Chưa phân công'}
+                    {ticket.assignee || t('Chưa phân công')}
                   </td>
 
                   <td title={ticket.createdAt ? new Date(ticket.createdAt).toLocaleString('vi-VN') : undefined}>
                     {ticket.createdAt
                       ? new Date(ticket.createdAt).toLocaleDateString('vi-VN')
-                      : 'Chưa có'}
+                      : t('Chưa có')}
                   </td>
                 </tr>)}
           </tbody>
@@ -183,8 +185,8 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
       </div>
 
       <div className="table-footer">
-        <span aria-live="polite">{loading ? 'Đang tải…' : <>Hiển thị {filtered.length ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, filtered.length)} trên {filtered.length} ticket</>}</span>
-        <nav className="pagination" aria-label="Phân trang ticket"><button aria-label="Trang trước" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} aria-hidden="true" /></button><span aria-current="page">Trang {currentPage} / {pageCount}</span><button aria-label="Trang sau" disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} aria-hidden="true" /></button></nav>
+        <span aria-live="polite">{loading ? t('Đang tải…') : <>{t("Hiển thị")} {filtered.length ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, filtered.length)} {t("trên")} {filtered.length} ticket</>}</span>
+        <nav className="pagination" aria-label={t("Phân trang ticket")}><button aria-label={t("Trang trước")} disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} aria-hidden="true" /></button><span aria-current="page">{t("Trang")} {currentPage} / {pageCount}</span><button aria-label={t("Trang sau")} disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} aria-hidden="true" /></button></nav>
       </div>
     </>}
     </section>

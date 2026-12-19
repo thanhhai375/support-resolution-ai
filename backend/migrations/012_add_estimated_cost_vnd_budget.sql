@@ -1,5 +1,5 @@
 -- ============================================================
--- Migration 011: add_estimated_cost_vnd_budget (CRM-118 / OPS 06 / DEL 06)
+-- Migration 012: add_estimated_cost_vnd_budget (CRM-118 / OPS 06 / DEL 06)
 -- Adds idempotent estimated_cost_vnd columns (DEFAULT 0) to ai_usage_meters,
 -- ai_package_usage_meters, and copilot_packages, and keeps estimated_cost_vnd
 -- bidirectionally synchronized with total_cost_vnd on ai_usage_meters.

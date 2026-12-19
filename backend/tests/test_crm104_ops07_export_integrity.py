@@ -12,6 +12,7 @@ Test case tương ứng: TC-OPS07-xx trong docs/test-cases (bản nháp CRM-104)
 """
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -109,26 +110,54 @@ def test_ops07_pdf_metadata_and_hidden_content_are_clean(e2e_client, e2e_tokens,
 
 
 # ───────────────────── TC-OPS07-06: placeholder ─────────────────────
-@pytest.mark.xfail(reason="CRM-105: placeholder chưa điền vẫn xuất hiện trong PDF gửi khách", strict=True)
 def test_ops07_unresolved_placeholders_do_not_reach_customer(
     e2e_client, e2e_tokens, e2e_users, e2e_pg_url, ingested
 ):
-    """TC-OPS07-06 [RFP]: bản nháp còn placeholder thì export bị chặn, hoặc PDF không chứa placeholder.
+    """TC-OPS07-06 [RFP + CRM-105]: bản nháp còn placeholder thì KHÔNG đến được khách.
 
-    DỰ ĐOÁN FAIL: _public_text() chỉ che email, dòng nội bộ và passage_id, không xử lý placeholder.
-    Nếu Fail: tạo bug (Severity cao vì khách nhận văn bản dang dở), link US/RFP OPS 07.
+    Hành vi đúng sau khi sửa CRM-105 (HTTP 409 ở cả hai điểm chặn):
+      (1) Duyệt bản nháp còn placeholder -> PATCH /approve trả 409, nêu rõ placeholder.
+      (2) Duyệt bản nháp sạch, sau đó bản nháp trong DB bị chèn placeholder -> GET /export trả 409, không có PDF.
     """
-    ticket_id = s.approved_ticket(
-        e2e_client, e2e_tokens, e2e_users, e2e_pg_url, draft_text=PLACEHOLDER_DRAFT, title="OPS07 placeholder"
+    staff, engineer = e2e_tokens["staff"], e2e_tokens["engineer"]
+    engineer_email = e2e_users["engineer"]["email"]
+    markers = ("{{customer_name}}", "[TÊN KHÁCH HÀNG]", "<placeholder>", "TODO")
+
+    # (1) Chặn ở bước duyệt
+    ticket_a = s.create_ticket(e2e_client, staff, title="OPS07 placeholder approve")
+    s.generate_package(e2e_client, staff, ticket_a)
+    s.set_draft_text(e2e_pg_url, ticket_a, PLACEHOLDER_DRAFT)
+    res_approve = e2e_client.patch(
+        f"/api/v1/copilot/{ticket_a}/approve",
+        json={"approved_by": engineer_email},
+        headers=engineer,
     )
-    res = s.export_pdf(e2e_client, e2e_tokens["staff"], ticket_id)
-    if res.status_code != 200:
-        assert res.status_code in (403, 409, 422), f"Mã chặn không mong đợi: {res.status_code} {res.text[:200]}"
-        return
-    s.save_evidence("crm104_ops07_placeholder.pdf", res.content)
-    text = s.pdf_text(res.content)
-    found = [p for p in PLACEHOLDER_PATTERNS if re.search(p, text)]
-    assert not found, f"PDF gửi khách còn placeholder chưa điền: {found}"
+    assert res_approve.status_code == 409, f"Duyệt bản nháp còn placeholder phải bị chặn 409: {res_approve.status_code} {res_approve.text[:200]}"
+    detail = str(res_approve.json().get("detail", ""))
+    assert "placeholder" in detail.lower(), detail
+    assert any(m in detail for m in markers), f"Thông báo lỗi phải nêu placeholder cụ thể: {detail}"
+
+    # (2) Chặn ở bước xuất (bản nháp bị sửa sau khi đã duyệt)
+    ticket_b = s.approved_ticket(e2e_client, e2e_tokens, e2e_users, e2e_pg_url, title="OPS07 placeholder export")
+    s.set_draft_text(e2e_pg_url, ticket_b, PLACEHOLDER_DRAFT)
+    res_export = s.export_pdf(e2e_client, staff, ticket_b)
+    assert res_export.status_code == 409, f"Xuất bản nháp còn placeholder phải bị chặn 409: {res_export.status_code}"
+    assert not res_export.content.startswith(b"%PDF"), "Không được trả file PDF khi còn placeholder"
+    detail_export = str(res_export.json().get("detail", ""))
+    assert any(m in detail_export for m in markers), f"Thông báo lỗi phải nêu placeholder cụ thể: {detail_export}"
+    s.save_evidence(
+        "crm129_ops07_placeholder_blocked.json",
+        json.dumps(
+            {
+                "approve_status": res_approve.status_code,
+                "approve_detail": detail,
+                "export_status": res_export.status_code,
+                "export_detail": detail_export,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+    )
 
 
 # ───────────────────── TC-OPS07-07: không lẫn dữ liệu ca khác ─────────────────────

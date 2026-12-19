@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -17,6 +18,7 @@ interface TicketListProps {
 }
 
 export default function TicketList({ tickets, loading, onCreate }: TicketListProps) {
+  const t = useTranslate()
   const { ticketLoadFailed, demo, ticketOptions, optionsLoading, optionsError, reloadTicketOptions, metrics, dataSource } = useTickets()
   const [creating, setCreating] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -54,8 +56,8 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
 
     if (hasDraft) {
       const confirmed = window.confirm(
-        'Bạn có thông tin ticket chưa lưu.\n\n' +
-        'Bạn có chắc muốn đóng và bỏ các thông tin đã nhập?'
+        t('Bạn có thông tin ticket chưa lưu.\n\n' +
+        'Bạn có chắc muốn đóng và bỏ các thông tin đã nhập?')
       )
 
       if (!confirmed) return
@@ -132,15 +134,15 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
 
   return (
     <div className="enterprise-page enterprise-tickets workspace-page">
-      <WorkspacePageHeader title="Danh sách ticket" description="Quản lý, phân loại và theo dõi các yêu cầu hỗ trợ kỹ thuật." icon={TicketIcon}
-        action={<button type="button" className="primary-button" onClick={openCreateModal}><Plus size={18} aria-hidden="true" /> Tạo ticket</button>} />
+      <WorkspacePageHeader title={t("Danh sách ticket")} description={t("Quản lý, phân loại và theo dõi các yêu cầu hỗ trợ kỹ thuật.")} icon={TicketIcon}
+        action={<button type="button" className="primary-button" onClick={openCreateModal}><Plus size={18} aria-hidden="true" /> {t("Tạo ticket")}</button>} />
 
       <TicketSourceNotice />
       {!ticketLoadFailed && (loading || dataSource === 'api') && (
-        <dl className="workspace-metric-grid" aria-label="Tổng quan ticket" aria-busy={loading}>
+        <dl className="workspace-metric-grid" aria-label={t("Tổng quan ticket")} aria-busy={loading}>
           {overview.map(({ title, value, icon: Icon }) => (
             <div className="panel workspace-metric" key={title}>
-              <dt><span className="enterprise-icon"><Icon size={22} aria-hidden="true" /></span><span>{title}</span></dt>
+              <dt><span className="enterprise-icon"><Icon size={22} aria-hidden="true" /></span><span>{t(title)}</span></dt>
               <dd>{loading ? '—' : value.toLocaleString('vi-VN')}</dd>
             </div>
           ))}
@@ -153,49 +155,49 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
             <div className="enterprise-dialog-heading">
               <span className="enterprise-icon"><TicketPlus size={21} aria-hidden="true" /></span>
               <div>
-                <h2 id="create-ticket-title">Tạo ticket mới</h2>
-                <p className="subtitle">Ghi nhận yêu cầu hỗ trợ của khách hàng.</p>
+                <h2 id="create-ticket-title">{t("Tạo ticket mới")}</h2>
+                <p className="subtitle">{t("Ghi nhận yêu cầu hỗ trợ của khách hàng.")}</p>
               </div>
-              <button type="button" className="enterprise-icon-button" onClick={closeCreateModal} disabled={submitting} aria-label="Đóng"><X size={19} aria-hidden="true" /></button>
+              <button type="button" className="enterprise-icon-button" onClick={closeCreateModal} disabled={submitting} aria-label={t("Đóng")}><X size={19} aria-hidden="true" /></button>
             </div>
 
             <div className="enterprise-form-grid">
               <label className="field-label ticket-field-full">
-                Tiêu đề ticket
-                <input data-initial-focus value={title} onChange={e => setTitle(e.target.value)} placeholder="Ví dụ: Biến tần báo lỗi quá dòng" />
+                {t("Tiêu đề ticket")}
+                <input data-initial-focus value={title} onChange={e => setTitle(e.target.value)} placeholder={t("Ví dụ: Biến tần báo lỗi quá dòng")} />
               </label>
               <label className="field-label">
-                Tên khách hàng
-                <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder="Nhập tên khách hàng" />
+                {t("Tên khách hàng")}
+                <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder={t("Nhập tên khách hàng")} />
               </label>
               <label className="field-label">
-                Mức độ ưu tiên
+                {t("Mức độ ưu tiên")}
                 <select value={priority} onChange={e => setPriority(e.target.value as TicketPriority)}>
-                  <option value="LOW">Thấp</option><option value="MEDIUM">Trung bình</option>
-                  <option value="HIGH">Cao</option><option value="URGENT">Khẩn cấp</option>
+                  <option value="LOW">{t("Thấp")}</option><option value="MEDIUM">{t("Trung bình")}</option>
+                  <option value="HIGH">{t("Cao")}</option><option value="URGENT">{t("Khẩn cấp")}</option>
                 </select>
               </label>
               <label className="field-label">
-                Sản phẩm
+                {t("Sản phẩm")}
                 <select value={productId} onChange={e => setProductId(e.target.value)} required disabled={!ticketOptions}>
-                  <option value="">{optionsLoading ? 'Đang tải…' : 'Chọn sản phẩm'}</option>
+                  <option value="">{optionsLoading ? t('Đang tải…') : t('Chọn sản phẩm')}</option>
                   {products.map(product => <option key={product.id} value={product.id}>{product.name}</option>)}
                 </select>
               </label>
               <label className="field-label">
-                Danh mục yêu cầu
+                {t("Danh mục yêu cầu")}
                 <select value={categoryId} onChange={e => setCategoryId(e.target.value)} required disabled={!ticketOptions}>
-                  <option value="">{optionsLoading ? 'Đang tải…' : 'Chọn danh mục'}</option>
+                  <option value="">{optionsLoading ? t('Đang tải…') : t('Chọn danh mục')}</option>
                   {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
                 </select>
               </label>
               <label className="field-label ticket-field-full">
-                Mô tả
-                <textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Mô tả vấn đề khách hàng đang gặp..." rows={3} />
+                {t("Mô tả")}
+                <textarea value={description} onChange={e => setDescription(e.target.value)} placeholder={t("Mô tả vấn đề khách hàng đang gặp...")} rows={3} />
               </label>
               <div className={`enterprise-safety-field ticket-field-full ${isHazardEscalated ? 'is-alert' : ''}`}>
                 <label className="field-label">
-                  <span>{isHazardEscalated ? <ShieldAlert size={17} aria-hidden="true" /> : <ShieldCheck size={17} aria-hidden="true" />} Nhãn an toàn</span>
+                  <span>{isHazardEscalated ? <ShieldAlert size={17} aria-hidden="true" /> : <ShieldCheck size={17} aria-hidden="true" />} {t("Nhãn an toàn")}</span>
                   <select
                     value={isHazardEscalated ? 'true' : 'false'}
                     onChange={e => {
@@ -204,29 +206,29 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
                       if (!checked) setHazardReason('')
                     }}
                   >
-                    <option value="false">Không có cảnh báo</option>
-                    <option value="true">Có cảnh báo</option>
+                    <option value="false">{t("Không có cảnh báo")}</option>
+                    <option value="true">{t("Có cảnh báo")}</option>
                   </select>
                 </label>
                 {isHazardEscalated && (
                   <label className="field-label">
-                    Lý do cảnh báo an toàn
-                    <textarea value={hazardReason} onChange={e => setHazardReason(e.target.value)} placeholder="Ví dụ: Động cơ có dấu hiệu quá nhiệt..." rows={2} required />
+                    {t("Lý do cảnh báo an toàn")}
+                    <textarea value={hazardReason} onChange={e => setHazardReason(e.target.value)} placeholder={t("Ví dụ: Động cơ có dấu hiệu quá nhiệt...")} rows={2} required />
                   </label>
                 )}
               </div>
-              {formError && <p className="enterprise-notice is-error ticket-field-full" role="alert"><AlertCircle size={18} aria-hidden="true" /> {formError}</p>}
+              {formError && <p className="enterprise-notice is-error ticket-field-full" role="alert"><AlertCircle size={18} aria-hidden="true" /> {t(formError)}</p>}
               {optionsError && (
                 <div className="enterprise-notice is-error ticket-field-full" role="alert">
-                  <AlertCircle size={18} aria-hidden="true" /> {optionsError}
-                  <button type="button" className="secondary-button" onClick={reloadTicketOptions}>Thử lại</button>
+                  <AlertCircle size={18} aria-hidden="true" /> {t(optionsError)}
+                  <button type="button" className="secondary-button" onClick={reloadTicketOptions}>{t("Thử lại")}</button>
                 </div>
               )}
             </div>
 
             <div className="form-actions enterprise-dialog-actions">
-              <button type="button" className="secondary-button" onClick={closeCreateModal} disabled={submitting}>Hủy</button>
-              <button type="submit" className="primary-button" disabled={!products.length || !categories.length || submitting}><Plus size={17} aria-hidden="true" /> {submitting ? 'Đang tạo…' : 'Tạo ticket'}</button>
+              <button type="button" className="secondary-button" onClick={closeCreateModal} disabled={submitting}>{t("Hủy")}</button>
+              <button type="submit" className="primary-button" disabled={!products.length || !categories.length || submitting}><Plus size={17} aria-hidden="true" /> {submitting ? t('Đang tạo…') : t('Tạo ticket')}</button>
             </div>
           </form>
       </WorkspaceDialog>

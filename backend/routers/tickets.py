@@ -94,7 +94,7 @@ PRIORITY_ALIASES = {"URGENT": "CRITICAL"}
 
 
 class TicketCreateSchema(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     ticket_number: Optional[str] = None
     product_id: Optional[UUID] = None
@@ -121,6 +121,11 @@ class TicketCreateSchema(BaseModel):
             "customer_email",
             "customerEmail",
         ),
+    )
+    internal_notes: Optional[Any] = None
+    approved_commercial_decision: Optional[dict[str, Any]] = Field(
+        default=None,
+        validation_alias=AliasChoices("approved_commercial_decision", "authoritative_decision"),
     )
 
 
@@ -150,14 +155,28 @@ class TicketUpdateSchema(BaseModel):
             "customerEmail",
         ),
     )
+    internal_notes: Optional[Any] = None
+    approved_commercial_decision: Optional[dict[str, Any]] = Field(
+        default=None,
+        validation_alias=AliasChoices("approved_commercial_decision", "authoritative_decision"),
+    )
 
 
 class TicketNoteRequest(BaseModel):
     content: str = Field(max_length=4000)
+    visibility: str = Field(default="internal")
+    is_recipient_disclosable: bool = Field(default=False)
 
 
 def _serialize_note(note: TicketNote) -> dict:
-    return {"id": str(note.id), "content": note.content, "author": note.author, "createdAt": note.created_at.isoformat()}
+    return {
+        "id": str(note.id),
+        "content": note.content,
+        "author": note.author,
+        "visibility": getattr(note, "visibility", "internal") or "internal",
+        "is_recipient_disclosable": bool(getattr(note, "is_recipient_disclosable", False)),
+        "createdAt": note.created_at.isoformat(),
+    }
 
 
 @router.get("/{ticket_id}/notes")
@@ -184,7 +203,14 @@ async def create_ticket_note(
     content = payload.content.strip()
     if not content:
         raise HTTPException(status_code=422, detail="Note content is required")
-    note = TicketNote(ticket_id=ticket_id, content=content, author=current_user["email"])
+    vis_norm = (payload.visibility or "internal").strip().lower() or "internal"
+    note = TicketNote(
+        ticket_id=ticket_id,
+        content=content,
+        author=current_user["email"],
+        visibility=vis_norm,
+        is_recipient_disclosable=bool(payload.is_recipient_disclosable and vis_norm != "internal"),
+    )
     db.add(note)
 
     # CRM-92 / REV 07: Automatically invalidate active approved response when a new reply/note arrives.
@@ -256,6 +282,8 @@ def _serialize_ticket(ticket: Ticket) -> dict[str, Any]:
         "created_by": ticket.created_by,
         "assigned_to": ticket.assigned_to,
         "intended_recipient": getattr(ticket, "intended_recipient", None),
+        "internal_notes": getattr(ticket, "internal_notes", None),
+        "approved_commercial_decision": getattr(ticket, "approved_commercial_decision", None),
         "created_at": ticket.created_at.isoformat() if ticket.created_at else None,
         "updated_at": ticket.updated_at.isoformat() if ticket.updated_at else None,
     }
@@ -364,6 +392,8 @@ async def create_ticket(
         created_by=str(payload.created_by) if payload.created_by is not None else current_user["email"],
         assigned_to=str(payload.assigned_to) if payload.assigned_to is not None else None,
         intended_recipient=payload.intended_recipient.strip() if payload.intended_recipient else None,
+        internal_notes=payload.internal_notes,
+        approved_commercial_decision=payload.approved_commercial_decision,
     )
 
     db.add(new_ticket)
@@ -503,6 +533,13 @@ async def update_ticket(
         ticket.assigned_to = str(payload.assigned_to)
     if payload.intended_recipient is not None:
         ticket.intended_recipient = payload.intended_recipient.strip() or None
+    if payload.internal_notes is not None:
+        if isinstance(payload.internal_notes, (list, tuple)):
+            ticket.internal_notes = "\n".join(str(item) for item in payload.internal_notes if item)
+        else:
+            ticket.internal_notes = str(payload.internal_notes)
+    if payload.approved_commercial_decision is not None:
+        ticket.approved_commercial_decision = payload.approved_commercial_decision
 
     if payload.is_hazard_escalated is not None or payload.hazard_reason is not None:
         target_hazard = (
@@ -1003,6 +1040,8 @@ async def generate_ticket_copilot_package(
             db=db,
             product_id=ticket.product_id,
             limit=(payload.limit or 3) if payload else 3,
+            internal_notes=payload.internal_notes if payload else None,
+            approved_commercial_decision=payload.approved_commercial_decision if payload else None,
         )
     except (
         auth_service.PolicyServiceUnavailableError,

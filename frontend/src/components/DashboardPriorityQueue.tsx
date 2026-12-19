@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { useMemo, useState } from 'react'
 import { List, ShieldAlert } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -31,6 +32,7 @@ function formatWaitingTime(createdAt: string, now: number) {
 }
 
 export default function DashboardPriorityQueue({ tickets, loading }: { tickets: Ticket[] | null; loading: boolean }) {
+  const t = useTranslate()
   const [filter, setFilter] = useState<(typeof filters)[number]['id']>('all')
   const rows = useMemo(() => {
     if (!tickets || filter === 'hold') return []
@@ -55,26 +57,26 @@ export default function DashboardPriorityQueue({ tickets, loading }: { tickets: 
 
   return (
     <section className="panel dashboard-queue" aria-labelledby="dashboard-queue-title" aria-busy={loading}>
-      <h2 id="dashboard-queue-title" className="enterprise-icon-title"><List size={22} aria-hidden="true" /> Hàng đợi cần xử lý ưu tiên</h2>
-      <div className="dashboard-filters" role="group" aria-label="Lọc hàng đợi ưu tiên">
-        {filters.map(({ id, label }) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
+      <h2 id="dashboard-queue-title" className="enterprise-icon-title"><List size={22} aria-hidden="true" /> {t("Hàng đợi cần xử lý ưu tiên")}</h2>
+      <div className="dashboard-filters" role="group" aria-label={t("Lọc hàng đợi ưu tiên")}>
+        {filters.map(({ id, label }) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => setFilter(id)}>{t(label)}</button>)}
       </div>
-      <div className="table-scroll dashboard-queue-table" role="region" aria-label="Bảng hàng đợi ưu tiên" tabIndex={rows.length ? 0 : undefined}>
+      <div className="table-scroll dashboard-queue-table" role="region" aria-label={t("Bảng hàng đợi ưu tiên")} tabIndex={rows.length ? 0 : undefined}>
         <table>
           <thead><tr>
-            <th scope="col">Mã ticket</th><th scope="col">Tiêu đề</th><th scope="col">Nhãn an toàn</th>
-            <th scope="col">Trạng thái</th><th scope="col">Ưu tiên</th><th scope="col">Thời gian chờ</th>
+            <th scope="col">{t("Mã ticket")}</th><th scope="col">{t("Tiêu đề")}</th><th scope="col">{t("Nhãn an toàn")}</th>
+            <th scope="col">{t("Trạng thái")}</th><th scope="col">{t("Ưu tiên")}</th><th scope="col">{t("Thời gian chờ")}</th>
           </tr></thead>
           <tbody>
             {rows.map(ticket => <tr key={ticket.backendId ?? ticket.id}>
               <td><Link className="ticket-id" to={`/tickets/${encodeURIComponent(ticket.id)}`}>{ticket.id}</Link></td>
               <td className="ticket-title">{ticket.title}</td>
-              <td>{ticket.safetyLabel ? <span className="ticket-badge" data-tone="danger"><ShieldAlert size={13} aria-hidden="true" /> Nguy hiểm</span> : '—'}</td>
+              <td>{ticket.safetyLabel ? <span className="ticket-badge" data-tone="danger"><ShieldAlert size={13} aria-hidden="true" /> {t("Nguy hiểm")}</span> : '—'}</td>
               <td><TicketStatusBadge status={ticket.status} /></td>
               <td><TicketPriorityBadge priority={ticket.priority} /></td>
-              <td>{formatWaitingTime(ticket.createdAt, now)}</td>
+              <td>{t(formatWaitingTime(ticket.createdAt, now))}</td>
             </tr>)}
-            {!rows.length && <tr><td className="dashboard-queue-state" colSpan={6}><span role="status">{message}</span></td></tr>}
+            {!rows.length && <tr><td className="dashboard-queue-state" colSpan={6}><span role="status">{t(message)}</span></td></tr>}
           </tbody>
         </table>
       </div>

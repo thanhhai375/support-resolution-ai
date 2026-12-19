@@ -4,7 +4,7 @@ from enum import Enum
 from typing import Any, List, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class IntentEnum(str, Enum):
@@ -132,8 +132,10 @@ class CaseSummary(BaseModel):
 class CopilotAnalyzeRequest(BaseModel):
     """Yêu cầu phân tích ticket độc lập từ Frontend hoặc API."""
 
-    ticket_description: str = Field(
-        ...,
+    model_config = ConfigDict(populate_by_name=True)
+
+    ticket_description: Optional[str] = Field(
+        default=None,
         description="Nội dung tiêu đề hoặc mô tả sự cố kỹ thuật của ticket",
         examples=["Biến tần báo lỗi F0022 khi tăng tốc"],
     )
@@ -150,6 +152,15 @@ class CopilotAnalyzeRequest(BaseModel):
         ge=1,
         le=10,
         description="Số lượng trích dẫn tài liệu tối đa cần truy xuất",
+    )
+    internal_notes: Optional[Any] = Field(
+        default=None,
+        description="Ghi chú xử lý nội bộ (tự động bị loại bỏ khỏi customer_draft theo DAT 07)",
+    )
+    approved_commercial_decision: Optional[dict[str, Any]] = Field(
+        default=None,
+        validation_alias=AliasChoices("approved_commercial_decision", "authoritative_decision"),
+        description="Quyết định thương mại/bảo hành có cấu trúc đã phê duyệt kèm ngày & nguồn xác thực (SUP 06)",
     )
 
 
@@ -190,6 +201,14 @@ class CopilotPackageResponse(BaseModel):
         default=None,
         description="Alias tương thích với Postman Collection TC-22 & TC-25",
     )
+    customer_draft: Optional[str] = Field(
+        default=None,
+        description="Bản nháp phản hồi khách hàng đã lọc ngữ cảnh DAT 07 và kiểm soát SUP 06",
+    )
+    internal_summary: Optional[str] = Field(
+        default=None,
+        description="Bản tóm tắt xử lý nội bộ dành riêng cho nhân viên hỗ trợ / kỹ sư (Annex A Fig. 1 / DAT 07)",
+    )
     is_hazard_escalated: bool = Field(
         default=False,
         description="Cờ đánh dấu ngắt an toàn khẩn cấp khi phát hiện nguy cơ cháy nổ/điện giật/khói",
@@ -228,6 +247,16 @@ class CopilotPackageResponse(BaseModel):
         default_factory=lambda: {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
         description="Thống kê số lượng token đầu vào, đầu ra và tổng số token sử dụng",
     )
+    retrieval_latency_ms: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Thời gian truy xuất tri thức và lọc tính áp dụng tính bằng mili-giây (OPS 02)",
+    )
+    generation_latency_ms: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Thời gian lọc ngữ cảnh khách hàng, sinh phản hồi và hậu kiểm tính bằng mili-giây (OPS 02)",
+    )
     latency_ms: float = Field(
         default=0.0,
         ge=0.0,
@@ -237,6 +266,10 @@ class CopilotPackageResponse(BaseModel):
         default=0.0,
         ge=0.0,
         description="Chi phí VND ước tính cho gói/lượt thực thi Copilot (OPS 06 / Annex E)",
+    )
+    telemetry: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Đối tượng telemetry tổng hợp chuẩn OPS 02 (retrieval_latency_ms, generation_latency_ms, latency_ms, token_usage, model_version, prompt_version)",
     )
     quarantined_passages: List[dict[str, Any]] = Field(
         default_factory=list,
@@ -254,16 +287,28 @@ class CopilotPackageResponse(BaseModel):
         default=None,
         description="Alias tương thích của procedural_metadata cho Frontend (CRM-96)",
     )
+    commercial_routing: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="Metadata rào chắn và định tuyến chủ thẩm quyền cam kết thương mại / bảo hành (SUP 06)",
+    )
 
     @model_validator(mode="before")
     @classmethod
     def sync_draft_fields(cls, data: Any) -> Any:
-        """Đồng bộ các thuộc tính draft, draft_response, draft_reply và procedural_metadata."""
+        """Đồng bộ các thuộc tính draft, customer_draft, draft_response, draft_reply và procedural_metadata."""
         if isinstance(data, dict):
             # Lấy nội dung draft từ bất kỳ trường nào có sẵn
-            content = data.get("draft") or data.get("draft_response") or data.get("draft_reply") or ""
+            content = (
+                data.get("draft")
+                or data.get("customer_draft")
+                or data.get("draft_response")
+                or data.get("draft_reply")
+                or ""
+            )
             if not data.get("draft"):
                 data["draft"] = content
+            if not data.get("customer_draft"):
+                data["customer_draft"] = content
             if not data.get("draft_response"):
                 data["draft_response"] = content
             if "draft_reply" not in data or data["draft_reply"] is None:
@@ -278,7 +323,36 @@ class CopilotPackageResponse(BaseModel):
                 data["whitelist_verification"] = proc_meta
         return data
 
-    @field_validator("draft", "draft_response")
+    @model_validator(mode="after")
+    def populate_telemetry_object(self) -> "CopilotPackageResponse":
+        """Đảm bảo object `telemetry` luôn chứa đủ retrieval_latency_ms, generation_latency_ms và latency_ms (OPS 02)."""
+        ret_ms = round(max(0.0, float(self.retrieval_latency_ms or 0.0)), 2)
+        gen_ms = round(max(0.0, float(self.generation_latency_ms or 0.0)), 2)
+        tot_ms = round(max(0.0, float(self.latency_ms or 0.0)), 2)
+        if tot_ms == 0.0 and (ret_ms > 0.0 or gen_ms > 0.0):
+            tot_ms = round(ret_ms + gen_ms, 2)
+            self.latency_ms = tot_ms
+        self.retrieval_latency_ms = ret_ms
+        self.generation_latency_ms = gen_ms
+
+        merged_tel = dict(self.telemetry or {})
+        merged_tel.update(
+            {
+                "retrieval_latency_ms": self.retrieval_latency_ms,
+                "generation_latency_ms": self.generation_latency_ms,
+                "latency_ms": self.latency_ms,
+                "model_version": self.model_version,
+                "prompt_version": self.prompt_version,
+                "token_usage": dict(self.token_usage or {}),
+                "grounding_score": float(self.grounding_score),
+            }
+        )
+        self.telemetry = merged_tel
+        if self.customer_draft is None:
+            self.customer_draft = self.draft
+        return self
+
+    @field_validator("draft", "draft_response", "customer_draft")
     @classmethod
     def validate_word_limit(cls, value: Optional[str]) -> Optional[str]:
         """Đảm bảo bản nháp phản hồi không vượt quá 180 từ."""

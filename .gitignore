@@ -32,3 +32,8 @@ backups/*.tar.gz
 
 # Local document backup files — KHÔNG commit
 *.bak
+
+# Ignore local environment files; keep committed example templates
+.env.*
+!.env.example
+!.env.production.example

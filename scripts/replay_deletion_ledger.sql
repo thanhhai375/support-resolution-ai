@@ -93,6 +93,7 @@ DECLARE
     v_cpl_del integer := 0;
     v_ce_upd integer := 0;
     v_ce_del integer := 0;
+    v_rev integer := 0;
 BEGIN
     INSERT INTO deletion_ledgers (
         id, entity_type, entity_id, action, reason,
@@ -263,6 +264,19 @@ BEGIN
               (r.entity_type = 'TICKET' AND (ce.id::text = r.entity_id OR ce.case_key = r.entity_id))
           );
         GET DIAGNOSTICS v_ce_del = ROW_COUNT;
+    END IF;
+
+    -- CRM-124 / SEC-04: re-apply source revocations into revoked_entities (not part of old dump)
+    IF to_regclass('public.revoked_entities') IS NOT NULL THEN
+        INSERT INTO revoked_entities (target_type, target_id, reason, cache_cleaned, cache_cleaned_at)
+        SELECT DISTINCT ON (r.entity_id)
+            'source', r.entity_id, 'Replayed from deletion_ledgers during DB restore', TRUE, CURRENT_TIMESTAMP
+        FROM _active_replays r
+        WHERE r.entity_type IN ('DOCUMENT', 'KNOWLEDGE_PASSAGE')
+          AND r.action IN ('WITHDRAW', 'DELETE_REQUEST', 'TOMBSTONE')
+        ORDER BY r.entity_id, r.requested_at ASC
+        ON CONFLICT (target_type, target_id) DO NOTHING;
+        GET DIAGNOSTICS v_rev = ROW_COUNT;
     END IF;
 
     UPDATE deletion_ledgers dl

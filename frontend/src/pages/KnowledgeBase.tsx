@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { BookOpen, ChevronLeft, ChevronRight, Cpu, FileText, FolderOpen, Info, RotateCcw, Search, Settings } from 'lucide-react'
@@ -83,6 +84,7 @@ export default function KnowledgeBase() {
 }
 
 function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean }) {
+  const t = useTranslate()
   const [params, setParams] = useSearchParams()
   const reference = params.get('ref')
   const query = reference ?? params.get('search') ?? ''
@@ -190,42 +192,42 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
 
   return (
     <div className="enterprise-page knowledge-page workspace-page">
-      <WorkspacePageHeader title="Kho tri thức kỹ thuật" description="Tra cứu đoạn trích và đối chiếu tài liệu nguồn." icon={BookOpen}>
+      <WorkspacePageHeader title={t("Kho tri thức kỹ thuật")} description={t("Tra cứu đoạn trích và đối chiếu tài liệu nguồn.")} icon={BookOpen}>
         <label className="field-label kb-header-search">
-          Tìm đoạn trích
+          {t("Tìm đoạn trích")}
           <span className="workspace-search">
             <Search size={19} aria-hidden="true" />
-            <input type="search" placeholder="Tìm nội dung, tên hoặc mã tài liệu…" value={query} onChange={event => setQuery(event.target.value)} />
+            <input type="search" placeholder={t("Tìm nội dung, tên hoặc mã tài liệu…")} value={query} onChange={event => setQuery(event.target.value)} />
           </span>
         </label>
       </WorkspacePageHeader>
-      {demo && <p className="enterprise-notice" role="note"><Info size={18} aria-hidden="true" /> Các đoạn trích dưới đây thuộc bộ dữ liệu minh họa.</p>}
+      {demo && <p className="enterprise-notice" role="note"><Info size={18} aria-hidden="true" /> {t("Các đoạn trích dưới đây thuộc bộ dữ liệu minh họa.")}</p>}
 
       <div className="workspace-rail-layout">
         <aside className="panel kb-catalog" aria-labelledby="kb-catalog-title">
-          <h2 id="kb-catalog-title" className="enterprise-icon-title"><FolderOpen size={19} aria-hidden="true" /> Danh mục tài liệu</h2>
-          <div className="kb-catalog-list" role="group" aria-label="Dòng sản phẩm" aria-busy={statsLoading}>
+          <h2 id="kb-catalog-title" className="enterprise-icon-title"><FolderOpen size={19} aria-hidden="true" /> {t("Danh mục tài liệu")}</h2>
+          <div className="kb-catalog-list" role="group" aria-label={t("Dòng sản phẩm")} aria-busy={statsLoading}>
             {productFilters.map(filter => {
               const { label, icon: Icon } = productCatalog[filter]
               return <button key={filter} type="button" aria-pressed={product === filter} onClick={() => setProduct(filter)}>
-                <Icon size={17} aria-hidden="true" /><span>{label}</span><span className="enterprise-tag">{formatCount(filter)}</span>
+                <Icon size={17} aria-hidden="true" /><span>{t(label)}</span><span className="enterprise-tag">{formatCount(filter)}</span>
               </button>
             })}
           </div>
           <button type="button" className="secondary-button" disabled={!query && product === 'all' && page === 1} onClick={() => setParams({})}>
-            <RotateCcw size={16} aria-hidden="true" /> Xóa bộ lọc
+            <RotateCcw size={16} aria-hidden="true" /> {t("Xóa bộ lọc")}
           </button>
         </aside>
 
         <section className="panel kb-results workspace-data-card" aria-labelledby="kb-results-title">
           <div className="workspace-card-heading">
-            <h2 id="kb-results-title">Danh sách đoạn trích</h2>
+            <h2 id="kb-results-title">{t("Danh sách đoạn trích")}</h2>
             {(demo || remote) && (
-              <p role="status" className="subtitle">{total} đoạn trích · Hiển thị {total ? `${start + 1}–${Math.min(start + PAGE_SIZE, total)}` : '0'} / {total}</p>
+              <p role="status" className="subtitle">{total} {t("đoạn trích · Hiển thị")} {total ? `${start + 1}–${Math.min(start + PAGE_SIZE, total)}` : '0'} / {total}</p>
             )}
           </div>
-          {error && <WorkspaceState status="error" title="Không tải được kho tri thức" description={error} />}
-          {!demo && !remote && !error && <WorkspaceState status="loading" title="Đang tải kho tri thức…" />}
+          {error && <WorkspaceState status="error" title={t("Không tải được kho tri thức")} description={t(error)} />}
+          {!demo && !remote && !error && <WorkspaceState status="loading" title={t("Đang tải kho tri thức…")} />}
           {visibleItems.length > 0 && (
             <div ref={grid} className="kb-passage-list">
               {visibleItems.map(item => <PassageCard key={item.id} item={item} demo={demo} onOpen={() => setSelected(item)} />)}
@@ -234,18 +236,18 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
           {(demo || remote) && total === 0 && (
             <div className="panel kb-empty">
               <Search size={22} aria-hidden="true" />
-              <h3>Không tìm thấy đoạn trích</h3>
-              <p className="subtitle">Thử từ khóa khác hoặc xóa bộ lọc sản phẩm.</p>
+              <h3>{t("Không tìm thấy đoạn trích")}</h3>
+              <p className="subtitle">{t("Thử từ khóa khác hoặc xóa bộ lọc sản phẩm.")}</p>
             </div>
           )}
           {total > 0 && (
-            <nav className="kb-pagination" aria-label="Phân trang tri thức">
+            <nav className="kb-pagination" aria-label={t("Phân trang tri thức")}>
               <button type="button" className="secondary-button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>
-                <ChevronLeft size={17} aria-hidden="true" /> Trang trước
+                <ChevronLeft size={17} aria-hidden="true" /> {t("Trang trước")}
               </button>
-              <span className="enterprise-tag">Trang {currentPage} / {pages}</span>
+              <span className="enterprise-tag">{t("Trang")} {currentPage} / {pages}</span>
               <button type="button" className="secondary-button" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}>
-                Trang sau <ChevronRight size={17} aria-hidden="true" />
+                {t("Trang sau")} <ChevronRight size={17} aria-hidden="true" />
               </button>
             </nav>
           )}
@@ -257,6 +259,7 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
 }
 
 function PassageCard({ item, demo, onOpen }: { item: Passage; demo: boolean; onOpen: () => void }) {
+  const t = useTranslate()
   const approved = demo || item.approved === true
   const approval = approved ? (demo ? 'Đã phê duyệt · mẫu' : 'Đã phê duyệt')
     : item.approved === false ? 'Chưa phê duyệt' : 'Chưa có trạng thái phê duyệt'
@@ -266,7 +269,7 @@ function PassageCard({ item, demo, onOpen }: { item: Passage; demo: boolean; onO
       <header className="kb-passage-title">
         <span className="enterprise-icon"><FileText size={21} aria-hidden="true" /></span>
         <div>
-          <small className="kb-card-code">{item.documentCode || 'Chưa có mã tài liệu'}</small>
+          <small className="kb-card-code">{item.documentCode || t('Chưa có mã tài liệu')}</small>
           <h3>{item.title}</h3>
           <p className="kb-card-excerpt">{item.content}</p>
           {item.document !== item.title && <p className="kb-card-document">{item.document}</p>}
@@ -275,14 +278,14 @@ function PassageCard({ item, demo, onOpen }: { item: Passage; demo: boolean; onO
       <div className="kb-passage-metadata">
         <div className="kb-card-tags">
           <span className="enterprise-tag">{item.productLine}</span>
-          <span className={`enterprise-tag${approved ? ' is-success' : ''}`}>{approval}</span>
+          <span className={`enterprise-tag${approved ? ' is-success' : ''}`}>{t(approval)}</span>
         </div>
         <SourceFreshness excerpt={item} />
       </div>
       <footer className="kb-passage-actions">
-          <p className="subtitle">Trang {item.page} · Phiên bản {item.revision || '—'}</p>
-        <button type="button" className="secondary-button" aria-label={`Xem nguồn ${demo ? item.id : item.documentCode || item.title}`} onClick={onOpen}>
-          <BookOpen size={16} aria-hidden="true" /> Xem nguồn
+          <p className="subtitle">{t("Trang")} {item.page} {t("· Phiên bản")} {item.revision || '—'}</p>
+        <button type="button" className="secondary-button" aria-label={t(`Xem nguồn ${demo ? item.id : item.documentCode || item.title}`)} onClick={onOpen}>
+          <BookOpen size={16} aria-hidden="true" /> {t("Xem nguồn")}
         </button>
       </footer>
     </article>
