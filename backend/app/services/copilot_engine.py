@@ -124,6 +124,18 @@ _PINOUT_ASSIGNMENT_PATTERN = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 
+_TERMINAL_REF_PATTERN = re.compile(
+    r"\b(?:di\d+(?:\s*-\s*di\d+)?|do\d+(?:\s*-\s*do\d+)?|ai\d+(?:\s*-\s*ai\d+)?|ao\d+(?:\s*-\s*ao\d+)?|rs485|rs232|cn\d+|x\d+:\d+|r/s/t|l1/l2/l3|u/v/w|t1/t2/t3|a\+/a-|b\+/b-|z\+/z-|pin\s*\d+)\b",
+    re.IGNORECASE,
+)
+
+_DIAGRAM_ABSENCE_OR_DEFERRAL_PATTERN = re.compile(
+    r"(?:xem\s+sơ\s*đồ|tham\s*khảo\s+sơ\s*đồ|không\s*có\s+sơ\s*đồ|thiếu\s+sơ\s*đồ|sơ\s*đồ\s+đính\s*kèm|"
+    r"xem\s+so\s*do|tham\s*khao\s+so\s*do|khong\s*co\s+so\s*do|thieu\s+so\s*do|so\s*do\s+dinh\s*kem|"
+    r"see\s+(?:the\s+)?(?:wiring\s+)?diagram|refer\s+to\s+(?:the\s+)?diagram|diagram\s+not\s+included|missing\s+diagram)",
+    re.IGNORECASE | re.UNICODE,
+)
+
 _IMAGE_OR_ASSET_PATTERN = re.compile(
     r"(!\[[^\]]*\]\([^\)]+\)|<svg\b|\[(?:DIAGRAM_EMBED|FIG_IMAGE|SCHEMATIC_DATA)\])",
     re.IGNORECASE,
@@ -186,6 +198,13 @@ def _citation_has_real_diagram(cit: CitationItem) -> bool:
     # Yêu cầu tối thiểu 2 ánh xạ chân/terminal cụ thể để tránh nhận nhầm văn bản mô tả chung
     if len(pin_hits) >= 2:
         return True
+
+    # Chấp nhận mô tả đấu nối trực tiếp có >= 2 mã chân/cổng cụ thể (VD: DI0-DI3 và RS485)
+    # miễn là đoạn văn không chỉ dẫn sang sơ đồ khác / báo thiếu sơ đồ gốc.
+    if not _DIAGRAM_ABSENCE_OR_DEFERRAL_PATTERN.search(snippet):
+        terminal_refs = {m.lower().replace(" ", "") for m in _TERMINAL_REF_PATTERN.findall(snippet)}
+        if len(terminal_refs) >= 2:
+            return True
 
     return False
 
