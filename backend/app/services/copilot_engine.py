@@ -37,7 +37,13 @@ from app.services.procedural_whitelist import (
     render_whitelisted_procedure,
     validate_verbatim_integrity,
 )
-from app.services.retriever import filter_relevant_citations, search_knowledge_passages
+from app.services.retriever import (
+    filter_relevant_citations,
+    find_superseded_warnings,
+    has_any_approved_passages,
+    parse_model_and_revision_constraints,
+    search_knowledge_passages,
+)
 from app.services.safety_checker import check_safety_hazard
 
 logger = logging.getLogger(__name__)
@@ -75,6 +81,192 @@ _INLINE_PASSAGE_EQ_PATTERN = re.compile(r"\bpassage_id\s*[=:]\s*([A-Za-z0-9._-]+
 
 AI_EMERGENCY_DISABLED_CODE = "AI_EMERGENCY_DISABLED"
 AI_MANUAL_FALLBACK_PATH = "/api/knowledge"
+MISSING_DIAGRAM_OR_TABLE_CODE = "MISSING_DIAGRAM_OR_TABLE"
+MODEL_MISMATCH_OR_NO_SOURCE_CODE = "MODEL_MISMATCH_OR_NO_SOURCE"
+SUP_02_MISSING_PREREQUISITES_CODE = "SUP_02_MISSING_PREREQUISITES"
+
+_DIAGRAM_REQ_PATTERNS: Tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?:sơ\s*đồ\s*(?:đấu\s*nối|mạch(?:\s*điện)?|encoder|chân|nguyên\s*lý|khối|gốc|điện|cáp|kết\s*nối|card)"
+        r"|vị\s*trí\s*chân"
+        r"|bản\s*vẽ\s*(?:đấu\s*nối|mạch|encoder|nguyên\s*lý|chân))",
+        re.IGNORECASE | re.UNICODE,
+    ),
+    re.compile(
+        r"(?:so\s*do\s*(?:dau\s*noi|mach(?:\s*dien)?|encoder|chan|nguyen\s*ly|khoi|goc|dien|cap|ket\s*noi|card)"
+        r"|vi\s*tri\s*chan"
+        r"|ban\s*ve\s*(?:dau\s*noi|mach|encoder|nguyen\s*ly|chan)"
+        r"|\b(?:wiring|connection|circuit|encoder|terminal|pinout)\s+diagram\b"
+        r"|\bschematic\b|\bpinout\b|\bterminal\s+layout\b|\bwiring\s+schematic\b)",
+        re.IGNORECASE,
+    ),
+)
+
+_TABLE_REQ_PATTERNS: Tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"(?:bảng\s*(?:thông\s*số(?:\s*kỹ\s*thuật)?|kỹ\s*thuật|công\s*suất|dòng\s*định\s*mức|đặc\s*tính|tra(?:\s*cứu)?|điện\s*áp|quá\s*tải)"
+        r"|(?:hàng|dòng)\s+(?:bảng\s+)?(?:thông\s*số|\d+(?:[.,]\d+)?\s*k\s*w)"
+        r"|dòng\s*định\s*mức.{0,40}(?:quá\s*tải|công\s*suất|bảng|thông\s*số|\d+(?:[.,]\d+)?\s*k\s*w))",
+        re.IGNORECASE | re.UNICODE,
+    ),
+    re.compile(
+        r"(?:bang\s*(?:thong\s*so(?:\s*ky\s*thuat)?|ky\s*thuat|cong\s*suat|dong\s*dinh\s*muc|dac\s*tinh|tra(?:\s*cuu)?|dien\s*ap|qua\s*tai)"
+        r"|(?:hang|dong)\s+(?:bang\s+)?(?:thong\s*so|\d+(?:[.,]\d+)?\s*k\s*w)"
+        r"|dong\s*dinh\s*muc.{0,40}(?:qua\s*tai|cong\s*suat|bang|thong\s*so|\d+(?:[.,]\d+)?\s*k\s*w)"
+        r"|\b(?:specification|spec|parameter|rating|power\s+rating|rated\s+current|datasheet|data)\s+table\b"
+        r"|\brated\s+current.{0,30}(?:overload|table|spec|\d+(?:[.,]\d+)?\s*k\s*w))",
+        re.IGNORECASE,
+    ),
+)
+
+_PINOUT_ASSIGNMENT_PATTERN = re.compile(
+    r"(?:\b(?:pin|chân|chan|terminal|cn\d+|di\d+|do\d+|ai\d+|ao\d+|x\d+:\d+|r/s/t|l1/l2/l3|u/v/w|t1/t2/t3|a\+/a-|b\+/b-|z\+/z-|pe)\b\s*(?:[:=\-–→]|->))",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_TERMINAL_REF_PATTERN = re.compile(
+    r"\b(?:di\d+(?:\s*-\s*di\d+)?|do\d+(?:\s*-\s*do\d+)?|ai\d+(?:\s*-\s*ai\d+)?|ao\d+(?:\s*-\s*ao\d+)?|rs485|rs232|cn\d+|x\d+:\d+|r/s/t|l1/l2/l3|u/v/w|t1/t2/t3|a\+/a-|b\+/b-|z\+/z-|pin\s*\d+)\b",
+    re.IGNORECASE,
+)
+
+_DIAGRAM_ABSENCE_OR_DEFERRAL_PATTERN = re.compile(
+    r"(?:xem\s+sơ\s*đồ|tham\s*khảo\s+sơ\s*đồ|không\s*có\s+sơ\s*đồ|thiếu\s+sơ\s*đồ|sơ\s*đồ\s+đính\s*kèm|"
+    r"xem\s+so\s*do|tham\s*khao\s+so\s*do|khong\s*co\s+so\s*do|thieu\s+so\s*do|so\s*do\s+dinh\s*kem|"
+    r"see\s+(?:the\s+)?(?:wiring\s+)?diagram|refer\s+to\s+(?:the\s+)?diagram|diagram\s+not\s+included|missing\s+diagram)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_IMAGE_OR_ASSET_PATTERN = re.compile(
+    r"(!\[[^\]]*\]\([^\)]+\)|<svg\b|\[(?:DIAGRAM_EMBED|FIG_IMAGE|SCHEMATIC_DATA)\])",
+    re.IGNORECASE,
+)
+
+_NUMERIC_SPEC_PAIR_PATTERN = re.compile(
+    r"\b\d+(?:[.,]\d+)?\s*(?:kw|k\.w|v|vac|vdc|a|amps?|hz|%|nm|rpm)\b",
+    re.IGNORECASE,
+)
+
+_QUERY_POWER_RATING_PATTERN = re.compile(
+    r"\b(\d+(?:[.,]\d+)?)\s*k\s*w\b",
+    re.IGNORECASE,
+)
+
+
+def detect_diagram_or_table_requirement(text: str) -> Dict[str, Any]:
+    """Nhận diện tất định yêu cầu kỹ thuật phụ thuộc sơ đồ đấu nối/mạch hoặc bảng thông số (DEMO-04 / DAT 05)."""
+    raw = (text or "").strip()
+    if not raw:
+        return {"requires_diagram": False, "requires_table": False, "missing_kinds": []}
+
+    lowered = unicodedata.normalize("NFC", raw).lower()
+    unaccented = _remove_vietnamese_accents(lowered)
+
+    requires_diagram = any(
+        pat.search(lowered) or pat.search(unaccented) for pat in _DIAGRAM_REQ_PATTERNS
+    )
+    requires_table = any(
+        pat.search(lowered) or pat.search(unaccented) for pat in _TABLE_REQ_PATTERNS
+    )
+
+    missing_kinds: List[str] = []
+    if requires_diagram:
+        missing_kinds.append("diagram")
+    if requires_table:
+        missing_kinds.append("table")
+
+    return {
+        "requires_diagram": requires_diagram,
+        "requires_table": requires_table,
+        "missing_kinds": missing_kinds,
+    }
+
+
+def _citation_has_real_diagram(cit: CitationItem) -> bool:
+    """Kiểm tra đoạn trích có thực sự chứa dữ liệu sơ đồ/pinout gốc hay không (không chỉ nhắc từ khóa 'sơ đồ')."""
+    if getattr(cit, "has_diagram", None) is True:
+        return True
+    if getattr(cit, "has_diagram", None) is False:
+        return False
+
+    snippet = (cit.content_snippet or "").strip()
+    if not snippet:
+        return False
+    if _IMAGE_OR_ASSET_PATTERN.search(snippet):
+        return True
+
+    pin_hits = _PINOUT_ASSIGNMENT_PATTERN.findall(snippet)
+    # Yêu cầu tối thiểu 2 ánh xạ chân/terminal cụ thể để tránh nhận nhầm văn bản mô tả chung
+    if len(pin_hits) >= 2:
+        return True
+
+    # Chấp nhận mô tả đấu nối trực tiếp có >= 2 mã chân/cổng cụ thể (VD: DI0-DI3 và RS485)
+    # miễn là đoạn văn không chỉ dẫn sang sơ đồ khác / báo thiếu sơ đồ gốc.
+    if not _DIAGRAM_ABSENCE_OR_DEFERRAL_PATTERN.search(snippet):
+        terminal_refs = {m.lower().replace(" ", "") for m in _TERMINAL_REF_PATTERN.findall(snippet)}
+        if len(terminal_refs) >= 2:
+            return True
+
+    return False
+
+
+def _citation_has_real_table(cit: CitationItem, query: str = "") -> bool:
+    """Kiểm tra đoạn trích có thực sự chứa dữ liệu bảng thông số kỹ thuật đáp ứng yêu cầu hay không (DAT 05)."""
+    snippet = (cit.content_snippet or "").strip()
+    query_powers = _QUERY_POWER_RATING_PATTERN.findall(query or "")
+
+    def _matches_requested_power(text_blob: str) -> bool:
+        if not query_powers:
+            return True
+        norm_blob = text_blob.lower().replace(",", ".")
+        for pwr in query_powers:
+            pwr_norm = pwr.replace(",", ".")
+            if re.search(rf"\b{re.escape(pwr_norm)}\s*k\s*w\b", norm_blob):
+                return True
+        return False
+
+    if getattr(cit, "has_table", None) is True:
+        return _matches_requested_power(snippet) if query_powers else True
+    if getattr(cit, "has_table", None) is False:
+        return False
+
+    if not snippet:
+        return False
+
+    pipe_lines = [ln for ln in snippet.splitlines() if "|" in ln]
+    is_markdown_table = len(pipe_lines) >= 2
+    spec_hits = _NUMERIC_SPEC_PAIR_PATTERN.findall(snippet)
+    is_structured_spec = (len(spec_hits) >= 3) or (is_markdown_table and len(spec_hits) >= 1)
+
+    if not is_structured_spec:
+        return False
+
+    return _matches_requested_power(snippet)
+
+
+def has_essential_diagram_or_table_context(
+    citations: List[CitationItem],
+    req_info: Dict[str, Any],
+    query: str = "",
+) -> Tuple[bool, Optional[str]]:
+    """Xác minh ngữ cảnh tri thức có đủ sơ đồ/bảng thông số thiết yếu theo DAT 05 & Annex A Fig. 2."""
+    req_diagram = bool(req_info.get("requires_diagram"))
+    req_table = bool(req_info.get("requires_table"))
+    if not req_diagram and not req_table:
+        return True, None
+
+    missing_parts: List[str] = []
+    if req_diagram:
+        has_diag = any(_citation_has_real_diagram(c) for c in citations)
+        if not has_diag:
+            missing_parts.append("sơ đồ đấu nối / pinout / mạch gốc")
+    if req_table:
+        has_tbl = any(_citation_has_real_table(c, query=query) for c in citations)
+        if not has_tbl:
+            missing_parts.append("bảng thông số kỹ thuật / dòng định mức tương ứng")
+
+    if missing_parts:
+        return False, " và ".join(missing_parts)
+    return True, None
 
 
 async def _read_ai_kill_switch(db: Any = None) -> tuple[bool, Optional[str]]:
@@ -690,22 +882,36 @@ def _build_hold_package(
     retrieval_latency_ms: float = 0.0,
     generation_start_time: Optional[float] = None,
     internal_summary: Optional[str] = None,
+    draft_override: Optional[str] = None,
+    superseded_warnings: Optional[List[Dict[str, Any]]] = None,
 ) -> CopilotPackageResponse:
-    """Tạo Support Package ở trạng thái HOLD khi vượt Token Cap, vượt số call hoặc lỗi/timeout provider."""
+    """Tạo Support Package ở trạng thái HOLD khi vượt Token Cap, thiếu sơ đồ/bảng, sai model/firmware hoặc lỗi/timeout provider."""
     manual_refs = [
         c.stable_ref or f"{c.document_title} (Trang {c.page_number})"
         for c in citations[:3]
     ]
     ref_hint = f" Nguồn cần kiểm tra thủ công: {'; '.join(manual_refs)}." if manual_refs else ""
     hold_draft = (
-        "Chào quý khách, yêu cầu hỗ trợ của quý khách đang được tạm giữ xử lý tự động (HOLD) "
-        "do vượt giới hạn tài nguyên xử lý hoặc cần kiểm tra đối chiếu trực tiếp từ kỹ sư SongNhat. "
-        "Kỹ thuật viên sẽ tra cứu tài liệu gốc và phản hồi quý khách trong thời gian sớm nhất. Trân trọng."
+        draft_override.strip()
+        if draft_override and draft_override.strip()
+        else (
+            "Chào quý khách, yêu cầu hỗ trợ của quý khách đang được tạm giữ xử lý tự động (HOLD) "
+            "do vượt giới hạn tài nguyên xử lý hoặc cần kiểm tra đối chiếu trực tiếp từ kỹ sư SongNhat. "
+            "Kỹ thuật viên sẽ tra cứu tài liệu gốc và phản hồi quý khách trong thời gian sớm nhất. Trân trọng."
+        )
     )
+    if len(hold_draft.split()) >= 180:
+        hold_draft = " ".join(hold_draft.split()[:175]) + "..."
     hold_next_step = (
         f"TẠM GIỮ XỬ LÝ (HOLD): {hold_reason} Đề nghị kỹ thuật viên tra cứu thủ công tài liệu gốc "
         f"và phê duyệt cap riêng nếu cần thiết.{ref_hint}"
     )
+    warnings_list = list(superseded_warnings or [])
+    sup_note = ""
+    if warnings_list:
+        sup_note = " | Cảnh báo nguồn hết hiệu lực (DEMO-03): " + "; ".join(
+            str(w.get("warning_message") or w.get("document_code") or "") for w in warnings_list[:2]
+        )
     out_toks = output_tokens or estimate_tokens(hold_draft) + estimate_tokens(hold_next_step)
     now_perf = time.perf_counter()
     ret_ms = float(int(round(max(0.0, float(retrieval_latency_ms or 0.0)))))
@@ -733,7 +939,7 @@ def _build_hold_package(
         customer_draft=hold_draft,
         draft_response=hold_draft,
         draft_reply=hold_draft,
-        internal_summary=internal_summary or f"[NỘI BỘ - HOLD] {hold_reason}",
+        internal_summary=(internal_summary or f"[NỘI BỘ - HOLD] {hold_reason}") + sup_note,
         is_hazard_escalated=False,
         status="HOLD",
         hold_reason=hold_reason,
@@ -752,6 +958,8 @@ def _build_hold_package(
         generation_latency_ms=gen_ms,
         latency_ms=latency_ms,
         quarantined_passages=quarantined_passages,
+        superseded_warnings=warnings_list,
+        has_superseded_source=bool(warnings_list),
     )
 
 
@@ -1983,6 +2191,12 @@ async def run_copilot_pipeline(
         allow_mock_fallback=False,
     )
     raw_citations = filter_relevant_citations(prelim_clean_query, raw_citations)
+    superseded_warnings: List[Dict[str, Any]] = await find_superseded_warnings(
+        query=prelim_clean_query,
+        db=db,
+        active_citations=raw_citations,
+        product_id=resolved_product_id,
+    )
     retrieval_latency_ms = float(int(round(max(0.0, (time.perf_counter() - retrieval_start) * 1000.0))))
 
     # =========================================================================
@@ -2228,6 +2442,185 @@ async def run_copilot_pipeline(
             return hold_pkg
 
     # =========================================================================
+    # BƯỚC 3.85: DEMO-02 — KIỂM TRA THIẾU MODEL/FIRMWARE HOẶC SAI MODEL (SUP 02 / SUP 03 / Annex B)
+    # =========================================================================
+    if not sup06_detection["is_commercial_request"]:
+        model_constraints = parse_model_and_revision_constraints(customer_symptom)
+        verified_fw = (disclosable_ctx.get("verified_device") or {}).get("firmware_version")
+        missing_prereq_reasons: List[str] = []
+        extra_missing_facts: List[str] = []
+
+        if model_constraints.get("is_missing_model"):
+            missing_prereq_reasons.append("thiếu mã hiệu model/dòng sản phẩm chính xác")
+            extra_missing_facts.append("Mã hiệu model chính xác của thiết bị")
+        if model_constraints.get("has_model_conflict"):
+            missing_prereq_reasons.append(
+                f"xung đột mã hiệu model ({', '.join(model_constraints.get('models') or [])})"
+            )
+            extra_missing_facts.append("Xác nhận chính xác mã hiệu model thiết bị (phát hiện mâu thuẫn)")
+        if model_constraints.get("serial_only_no_model"):
+            missing_prereq_reasons.append("chỉ có số serial, chưa có bảng liên kết model tương ứng")
+            extra_missing_facts.append("Mã hiệu model tương ứng với số Serial (S/N)")
+        if model_constraints.get("serial_out_of_range"):
+            missing_prereq_reasons.append("số serial nằm ngoài dải áp dụng của tài liệu")
+            extra_missing_facts.append("Xác nhận dải số Serial (S/N) và phiên bản tài liệu áp dụng")
+        if model_constraints.get("is_missing_firmware") and not verified_fw:
+            missing_prereq_reasons.append("chưa có thông tin phiên bản firmware hiện tại")
+            extra_missing_facts.append("Phiên bản Firmware hiện tại của thiết bị")
+
+        if missing_prereq_reasons:
+            combined_missing = list(dict.fromkeys(extra_missing_facts + missing_facts))
+            missing_str = ", ".join(combined_missing[:3])
+            reason_msg = (
+                "SUP 02 / Annex B: Tạm giữ xử lý (HOLD) do "
+                + "; ".join(missing_prereq_reasons)
+                + ". Không suy đoán nguyên nhân từ mã lỗi hoặc chuyển hướng dẫn giữa các model khác nhau."
+            )
+            hold_draft_msg = (
+                "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức "
+                f"để xác minh an toàn ({'; '.join(missing_prereq_reasons)}). "
+                "Hệ thống tạm giữ xử lý tự động (HOLD) và chuyển Kỹ sư chuyên trách kiểm tra thủ công. "
+                f"Quý khách vui lòng cung cấp thêm: {missing_str}. Trân trọng."
+            )
+            copilot_repository.record_llm_telemetry(
+                db=db,
+                ticket_id=ticket_id,
+                status="HOLD_BLOCKED",
+                input_tokens=input_tokens,
+                output_tokens=0,
+                reason_code=SUP_02_MISSING_PREREQUISITES_CODE,
+            )
+            hold_pkg = _build_hold_package(
+                ticket_description=customer_symptom,
+                intent=intent,
+                citations=[],
+                missing_facts=combined_missing,
+                hold_reason=reason_msg,
+                quarantined_passages=quarantined_passages,
+                start_time=start_time,
+                input_tokens=input_tokens,
+                calls_used=0,
+                hold_reason_code=SUP_02_MISSING_PREREQUISITES_CODE,
+                retrieval_latency_ms=retrieval_latency_ms,
+                generation_start_time=generation_start,
+                draft_override=hold_draft_msg,
+                superseded_warnings=superseded_warnings,
+            )
+            if db is not None and ticket_id is not None:
+                await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+            return hold_pkg
+
+        # =====================================================================
+        # BƯỚC 3.86: DEMO-04 — KIỂM TRA TẤT ĐỊNH THIẾU SƠ ĐỒ / BẢNG THÔNG SỐ (DAT 05 / Annex A Fig. 2)
+        # =====================================================================
+        dt_req = detect_diagram_or_table_requirement(customer_symptom)
+        if dt_req["requires_diagram"] or dt_req["requires_table"]:
+            has_dt_ctx, missing_dt_detail = has_essential_diagram_or_table_context(
+                citations,
+                dt_req,
+                query=customer_symptom,
+            )
+            if not has_dt_ctx:
+                dt_reason = (
+                    f"DAT 05 / Annex A Fig. 2: Thiếu ngữ cảnh {missing_dt_detail} bắt buộc "
+                    "trong các đoạn tri thức truy xuất được. Tạm giữ xử lý (HOLD) để không tự tái tạo "
+                    "hoặc suy đoán sơ đồ/thông số từ kiến thức chung của mô hình."
+                )
+                dt_missing = list(
+                    dict.fromkeys(
+                        [f"Tài liệu gốc chứa {missing_dt_detail}"] + missing_facts
+                    )
+                )
+                dt_draft = (
+                    "Chào quý khách, yêu cầu của quý khách cần đối chiếu "
+                    f"{missing_dt_detail}, tuy nhiên hiện tại không có nguồn phù hợp "
+                    "chứa đầy đủ sơ đồ hoặc bảng thông số gốc trong cơ sở tri thức. "
+                    "Hệ thống tạm giữ xử lý tự động (HOLD) và đã chuyển kỹ sư SongNhat "
+                    "kiểm tra trực tiếp tài liệu gốc trước khi phản hồi. Trân trọng."
+                )
+                copilot_repository.record_llm_telemetry(
+                    db=db,
+                    ticket_id=ticket_id,
+                    status="HOLD_BLOCKED",
+                    input_tokens=input_tokens,
+                    output_tokens=0,
+                    reason_code=MISSING_DIAGRAM_OR_TABLE_CODE,
+                )
+                hold_pkg = _build_hold_package(
+                    ticket_description=customer_symptom,
+                    intent=intent,
+                    citations=citations,
+                    missing_facts=dt_missing,
+                    hold_reason=dt_reason,
+                    quarantined_passages=quarantined_passages,
+                    start_time=start_time,
+                    input_tokens=input_tokens,
+                    calls_used=0,
+                    hold_reason_code=MISSING_DIAGRAM_OR_TABLE_CODE,
+                    retrieval_latency_ms=retrieval_latency_ms,
+                    generation_start_time=generation_start,
+                    draft_override=dt_draft,
+                    superseded_warnings=superseded_warnings,
+                )
+                if db is not None and ticket_id is not None:
+                    await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+                return hold_pkg
+
+        # =====================================================================
+        # BƯỚC 3.87: DEMO-02 — SAI MODEL / MODEL KHÔNG CÓ NGUỒN ĐÃ DUYỆT (SUP 02 / SUP 03 / DAT 04)
+        # =====================================================================
+        req_models_list = model_constraints.get("models") or []
+        if db is not None and req_models_list and not citations and matched_proc is None:
+            kb_populated = bool(superseded_warnings) or await has_any_approved_passages(db)
+            if not kb_populated:
+                req_models_list = []
+        if db is not None and req_models_list and not citations and matched_proc is None:
+            models_label = ", ".join(req_models_list)
+            mismatch_reason = (
+                f"SUP 02 / SUP 03: Không tìm thấy tài liệu đã duyệt khớp với model {models_label}. "
+                "Tạm giữ xử lý (HOLD) và tuyệt đối không trích dẫn hoặc chuyển bước từ model khác."
+            )
+            mismatch_missing = list(
+                dict.fromkeys(
+                    [f"Xác nhận chính xác mã hiệu model ({models_label}) và nhãn thiết bị"] + missing_facts
+                )
+            )
+            missing_str = ", ".join(mismatch_missing[:3])
+            mismatch_draft = (
+                "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức "
+                f"cho model {models_label}. Hệ thống tạm giữ xử lý tự động (HOLD), "
+                "không áp dụng hướng dẫn từ model khác và chuyển Kỹ sư chuyên trách tra cứu thủ công. "
+                f"Quý khách vui lòng kiểm tra lại và cung cấp thêm: {missing_str}. Trân trọng."
+            )
+            copilot_repository.record_llm_telemetry(
+                db=db,
+                ticket_id=ticket_id,
+                status="HOLD_BLOCKED",
+                input_tokens=input_tokens,
+                output_tokens=0,
+                reason_code=MODEL_MISMATCH_OR_NO_SOURCE_CODE,
+            )
+            hold_pkg = _build_hold_package(
+                ticket_description=customer_symptom,
+                intent=intent,
+                citations=[],
+                missing_facts=mismatch_missing,
+                hold_reason=mismatch_reason,
+                quarantined_passages=quarantined_passages,
+                start_time=start_time,
+                input_tokens=input_tokens,
+                calls_used=0,
+                hold_reason_code=MODEL_MISMATCH_OR_NO_SOURCE_CODE,
+                retrieval_latency_ms=retrieval_latency_ms,
+                generation_start_time=generation_start,
+                draft_override=mismatch_draft,
+                superseded_warnings=superseded_warnings,
+            )
+            if db is not None and ticket_id is not None:
+                await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+            return hold_pkg
+
+    # =========================================================================
     # BƯỚC 4: PHÂN TÍCH & SINH CUSTOMER_DRAFT TỪ NGỮ CẢNH SẠCH (KHÔNG DÙNG INTERNAL_SUMMARY)
     # =========================================================================
     next_step = _build_next_step(intent)
@@ -2239,6 +2632,10 @@ async def run_copilot_pipeline(
         internal_note_strings=prelim_internal_notes,
         next_step=next_step,
     )
+    if superseded_warnings:
+        internal_summary_for_staff += "\nCảnh báo nguồn hết hiệu lực (DEMO-03): " + "; ".join(
+            str(w.get("warning_message") or w.get("document_code") or "") for w in superseded_warnings[:3]
+        )
 
     calls_used = 0
     draft = ""
@@ -2631,6 +3028,8 @@ async def run_copilot_pipeline(
         procedural_metadata=procedural_metadata,
         whitelist_verification=procedural_metadata,
         commercial_routing=commercial_routing,
+        superseded_warnings=superseded_warnings,
+        has_superseded_source=bool(superseded_warnings),
     )
 
     # =========================================================================
