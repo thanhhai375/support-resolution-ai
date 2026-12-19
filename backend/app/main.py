@@ -255,6 +255,10 @@ def register_backend_components():
     from app.api.v1.admin import router as admin_router
     app.include_router(admin_router)
 
+    # CRM-115: RFP Dashboard Summary API (Queue, REV 05, Batch Freshness & Metering)
+    from app.api.v1.dashboard import router as dashboard_router
+    app.include_router(dashboard_router)
+
     bearer = HTTPBearer(auto_error=False)
 
     @app.delete("/api/auth/revoke", status_code=204, tags=["auth"])
