@@ -1,19 +1,20 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import { isCopilotDemo } from '../services/copilotService'
 import { getDashboardSummary, type DashboardSummaryResult } from '../services/dashboardSummaryService'
 
-type SummaryState = DashboardSummaryResult | { status: 'loading' | 'error' }
+type SummaryState = DashboardSummaryResult | { status: 'loading' }
 
 const SummaryContext = createContext<{
   state: SummaryState
-  retry: () => void
-}>({ state: { status: 'unavailable' }, retry: () => undefined })
+  refresh: () => void
+}>({ state: { status: 'unavailable' }, refresh: () => undefined })
 
 export function DashboardSummaryProvider({ children }: { children: ReactNode }) {
   const { token } = useAuth()
   const apiToken = isCopilotDemo(token) ? null : token
   const [attempt, setAttempt] = useState(0)
+  const refresh = useCallback(() => setAttempt(current => current + 1), [])
   const [loaded, setLoaded] = useState<{ token: string; attempt: number; result: SummaryState } | null>(null)
 
   useEffect(() => {
@@ -37,7 +38,7 @@ export function DashboardSummaryProvider({ children }: { children: ReactNode }) 
     ? loaded?.token === apiToken && loaded.attempt === attempt ? loaded.result : { status: 'loading' }
     : { status: 'empty' }
 
-  return <SummaryContext.Provider value={{ state, retry: () => setAttempt(current => current + 1) }}>
+  return <SummaryContext.Provider value={{ state, refresh }}>
     {children}
   </SummaryContext.Provider>
 }
@@ -53,6 +54,16 @@ const summaryMessages = {
 }
 
 export function useDashboardSummary() {
-  const { state, retry } = useContext(SummaryContext)
-  return { status: state.status, batchLabel: summaryMessages[state.status], retry }
+  const { state, refresh } = useContext(SummaryContext)
+  const data = state.status === 'success' ? state.data : null
+  const health = data?.operations_health
+  const latestBatchAt = health?.latest_batch_at
+  const batchStatus = state.status !== 'success' ? state.status
+    : !latestBatchAt ? 'empty'
+    : health?.batch_freshness_ok ? 'fresh' : 'stale'
+  const batchLabel = latestBatchAt
+    ? new Date(latestBatchAt).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })
+    : summaryMessages[state.status === 'success' ? 'empty' : state.status]
+
+  return { status: state.status, data, batchStatus, batchLabel, refresh, retry: refresh } as const
 }

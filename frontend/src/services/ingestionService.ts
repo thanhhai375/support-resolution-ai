@@ -21,6 +21,16 @@ export interface UploadReport {
   message: string
 }
 
+export interface IngestionIssue {
+  field?: string
+  message?: string
+  msg?: string
+  type?: string
+  code?: string | number
+  error_code?: string | number
+  loc?: (string | number)[]
+}
+
 export interface QuarantineEntry {
   batch_id: string
   source_file: IngestionFile
@@ -28,7 +38,7 @@ export interface QuarantineEntry {
   source_key?: string | null
   quarantine_reason: string
   quarantined_at: string
-  errors: { msg?: string }[]
+  errors?: (IngestionIssue | string)[] | null
   tombstone_reason?: string | null
   authorized_by?: string | null
 }
@@ -56,17 +66,66 @@ export interface TombstoneResult {
 
 const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 
+export class IngestionError extends Error {
+  constructor(
+    readonly status: number | null,
+    readonly issues: IngestionIssue[] = [],
+    readonly code?: string | number,
+  ) {
+    super(status === null ? 'Network error' : `HTTP ${status}`)
+  }
+}
+
+function issueCode(value: unknown) {
+  return typeof value === 'string' || typeof value === 'number' ? value : undefined
+}
+
+function parseIssues(detail: unknown): IngestionIssue[] {
+  const issues: IngestionIssue[] = []
+  for (const item of Array.isArray(detail) ? detail : [detail]) {
+    if (typeof item === 'string' && item) issues.push({ message: item })
+    else if (item && typeof item === 'object') {
+      const message = item.msg ?? item.message ?? item.detail
+      issues.push({
+        message: typeof message === 'string' ? message : undefined,
+        field: typeof item.field === 'string' ? item.field : undefined,
+        loc: Array.isArray(item.loc) ? item.loc : undefined,
+        type: typeof item.type === 'string' ? item.type : undefined,
+        code: issueCode(item.code ?? item.error_code),
+      })
+    }
+  }
+  return issues
+}
+
 async function request<T>(token: string, path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers)
   headers.set('Authorization', `Bearer ${token}`)
-  const response = await fetch(`${base}/api/v1/ingestion${path}`, { ...options, headers })
-  if (!response.ok) {
-    const payload = await response.json().catch(() => null)
-    const detail = payload?.detail
-    const message = Array.isArray(detail) ? detail.map(item => item?.msg).filter(Boolean).join(' · ') : detail
-    throw new Error(typeof message === 'string' && message ? message : `Lỗi Ingestion (HTTP ${response.status}).`)
+  let response: Response
+  try {
+    response = await fetch(`${base}/api/v1/ingestion${path}`, { ...options, headers })
+  } catch (error) {
+    if (options.signal?.aborted) throw error
+    throw new IngestionError(null)
   }
-  return response.json() as Promise<T>
+  const body = await response.text()
+  let payload: unknown
+  try {
+    payload = JSON.parse(body)
+  } catch {
+    if (response.ok) throw new IngestionError(response.status, [], 'INVALID_RESPONSE')
+    payload = body.trim().startsWith('<') ? null : body.trim()
+  }
+  if (!response.ok) {
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+      const data = payload as Record<string, unknown>
+      const code = issueCode(data.code ?? data.error_code)
+      const detail = data.detail ?? data.message ?? data.error
+      throw new IngestionError(response.status, parseIssues(detail), code)
+    }
+    throw new IngestionError(response.status, parseIssues(payload))
+  }
+  return payload as T
 }
 
 export const ingestionService = {

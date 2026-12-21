@@ -1,4 +1,4 @@
-import { useTranslate } from '../preferences/settings'
+import { useSettings, useTranslate } from '../preferences/settings'
 import { BookOpen, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
@@ -10,6 +10,18 @@ import '../knowledge.css'
 export type DatedKnowledgeExcerpt = KnowledgeExcerpt & {
   extractedAt?: string
   sourceUpdatedAt?: string
+}
+
+export function DocumentVersionLabel() {
+  return useSettings().language === 'en' ? 'Document version' : 'Phiên bản tài liệu'
+}
+
+export function DocumentVersion({ value }: { value?: string | number | null }) {
+  const t = useTranslate()
+  // Keep a single original prefix and preserve identifiers such as REV-02 and FW v2.14.
+  const version = String(value ?? '').trim()
+    .replace(/^(?:(?:rev(?:ision)?|version)\.?\s+)+(?=(?:rev(?:ision)?|version)\.?\s+)/i, '')
+  return version || t('Chưa xác định')
 }
 
 const sourceDate = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' })
@@ -115,7 +127,7 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
                 <div><dt>{t("Mã hiệu")}</dt><dd>{excerpt.documentCode ?? t('Chưa có thông tin')}</dd></div>
                 <div><dt>{t("Số trang")}</dt><dd>{t("Trang")} {excerpt.page}</dd></div>
                 <div><dt>{t("Chương mục")}</dt><dd>{excerpt.section ?? t('Chưa có thông tin')}</dd></div>
-                {excerpt.revision && <div><dt>{t("Phiên bản")}</dt><dd>{excerpt.revision}</dd></div>}
+                <div><dt><DocumentVersionLabel /></dt><dd><DocumentVersion value={excerpt.revision} /></dd></div>
               </dl>
             </aside>
             <section ref={passage} tabIndex={focusExcerpt ? -1 : undefined} data-initial-focus={focusExcerpt || undefined} className="kb-source-page" aria-label={t("Đoạn trích nguồn")}>

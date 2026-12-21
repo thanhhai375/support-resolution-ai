@@ -1,4 +1,4 @@
-import { useTranslate } from '../preferences/settings'
+import { useSettings, useTranslate } from '../preferences/settings'
 import { ArrowRight, ArrowUpRight, BookOpen, Check, CircleCheck, CircleHelp, ClipboardList, Copy, Download, FileText, Info, LoaderCircle, Lock, PauseCircle, Pencil, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { createDemoToken, DEMO_EMAIL, DEMO_PASSWORD } from '../auth/demo'
@@ -7,7 +7,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { Ticket } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
 import { approvalBlockReason, copilotSafetyDenial, findDraftPlaceholders, outcomeLabels, getCopilotOutcome, updateCopilotOutcome, exportCopilotPdf, getCopilot, getWhitelistDraft, isCopilotDemo, printDemoCopilotPdf, reviewCopilot, type CopilotDraft, type OutcomeStatus } from '../services/copilotService'
-import SourceViewer from './SourceViewer'
+import SourceViewer, { DocumentVersion, DocumentVersionLabel } from './SourceViewer'
 import WorkspaceState from './WorkspaceState'
 import { isOutdatedSource, type KnowledgeExcerpt } from '../data/knowledge'
 import './ReviewApprovalPanel.css'
@@ -31,6 +31,12 @@ function SafetyBanner({ message }: { message: string }) {
   </div>
 }
 
+function ModelVersion({ value }: { value?: string }) {
+  const english = useSettings().language === 'en'
+  const t = useTranslate()
+  return <div><dt>{english ? 'AI model version' : 'Phiên bản mô hình AI'}</dt><dd>{value?.trim() || t('Chưa xác định')}</dd></div>
+}
+
 function TechnicalMetadata({ data }: { data: CopilotDraft }) {
   const t = useTranslate()
   const displayLatency = (value?: number) => value === undefined ? t('Backend chưa cung cấp') : `${value.toLocaleString('vi-VN')} ms`
@@ -43,13 +49,13 @@ function TechnicalMetadata({ data }: { data: CopilotDraft }) {
       <div><dt>{t("Phiên bản nguồn đã khóa")}</dt><dd>{Object.keys(data.source_versions ?? {}).length
         ? <ul>{Object.entries(data.source_versions ?? {}).map(([key, version]) => {
           const citation = data.citations.find(item => item.id === key || item.documentCode === key)
-          return <li key={key}>{citation ? citation.documentCode ?? citation.document : key}: {version}</li>
+          return <li key={key}>{citation ? citation.documentCode ?? citation.document : key}: {version || t('Chưa xác định')}</li>
         })}</ul>
-        : t('Backend chưa cung cấp')}</dd></div>
-      {data.status !== 'HOLD' && data.model_version && <div><dt>{t("Phiên bản mô hình")}</dt><dd>{data.model_version}</dd></div>}
+        : t('Chưa xác định')}</dd></div>
+      {data.status !== 'HOLD' && <ModelVersion value={data.model_version} />}
     </dl>
-    {data.citations.some(item => item.revision) && <div><strong>{t("Phiên bản tài liệu trích dẫn")}</strong>
-      <ul>{data.citations.filter(item => item.revision).map((item, index) => <li key={`${item.id}-${index}`}>{item.document}: {item.revision}</li>)}</ul>
+    {data.citations.length > 0 && <div><strong><DocumentVersionLabel /></strong>
+      <ul>{data.citations.map((item, index) => <li key={`${item.id}-${index}`}>{item.document}: <DocumentVersion value={item.revision} /></li>)}</ul>
     </div>}
   </section>
 }
@@ -78,7 +84,7 @@ function HoldDetails({ data }: { data: CopilotDraft }) {
           : <HoldEmpty>{t("Backend chưa cung cấp lý do tạm giữ.")}</HoldEmpty>}
         <dl className="copilot-detail-meta">
           <div><dt>{t("Mã lý do")}</dt><dd>{data.hold_reason_code ? <code>{data.hold_reason_code}</code> : <HoldEmpty>{t("Backend chưa cung cấp")}</HoldEmpty>}</dd></div>
-          {data.model_version && <div><dt>{t("Phiên bản mô hình")}</dt><dd>{data.model_version}</dd></div>}
+          <ModelVersion value={data.model_version} />
         </dl>
       </section>
     </div>

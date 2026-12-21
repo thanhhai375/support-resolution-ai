@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { BookOpen, ChevronLeft, ChevronRight, Cpu, FileText, FolderOpen, Info, RotateCcw, Search, Settings } from 'lucide-react'
 import { knowledgeExcerpts, normalizeSearch } from '../data/knowledge'
-import SourceViewer, { SourceFreshness, type DatedKnowledgeExcerpt } from '../components/SourceViewer'
+import SourceViewer, { DocumentVersion, DocumentVersionLabel, SourceFreshness, type DatedKnowledgeExcerpt } from '../components/SourceViewer'
 import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import WorkspaceState from '../components/WorkspaceState'
 import { animateEntrance } from '../components/motionEntrance'
@@ -21,6 +21,9 @@ const productCatalog = {
 type ProductFilter = typeof productFilters[number]
 type Passage = DatedKnowledgeExcerpt & { approved?: boolean }
 type SourceMetadata = {
+  revision?: number | string | null
+  version?: number | string | null
+  doc_version?: number | string | null
   passage_key?: string | null
   effective_status?: string | null
   extracted_at?: string | null
@@ -29,6 +32,15 @@ type SourceMetadata = {
   updated_at?: string | null
 }
 type PassageCounts = Partial<Record<ProductFilter, number>>
+
+function documentRevision(citation: SourceMetadata, metadata?: SourceMetadata) {
+  // The catalog supplies v1.0 by default, even for CSV passages with only metadata.revision.
+  const explicit = [citation.revision, metadata?.revision, metadata?.version, metadata?.doc_version]
+    .find(value => value != null && String(value).trim() !== '')
+  if (explicit != null) return String(explicit)
+  if (metadata && citation.version === 'v1.0') return undefined
+  return citation.version?.toString()
+}
 
 const demoCounts: PassageCounts = {
   all: knowledgeExcerpts.length,
@@ -47,7 +59,7 @@ async function fetchPassages(search: URLSearchParams, token: string, signal: Abo
   const data = await response.json() as {
     total: number
     items: { id: string; product_code: string | null; passage_content: string; is_approved?: boolean; metadata?: SourceMetadata; citation: {
-      document_title: string; document_code?: string; page_number: number; section?: string; version?: string;
+      document_title: string; document_code?: string; page_number: number; section?: string;
       status?: string; deep_link?: string; stable_ref?: string; supersession_ref?: string
     } & SourceMetadata }[]
   }
@@ -119,7 +131,7 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
       const items: Passage[] = data.items.map(({ id, citation, product_code, passage_content, is_approved, metadata }) => ({
         id, title: citation.section ?? citation.document_title, section: citation.section,
         document: citation.document_title, documentCode: citation.document_code, page: citation.page_number,
-        revision: citation.version, content: passage_content, deepLink: citation.deep_link,
+        revision: documentRevision(citation, metadata), content: passage_content, deepLink: citation.deep_link,
         status: metadata?.effective_status ?? citation.status,
         extractedAt: citation.extracted_at ?? citation.extraction_time ?? metadata?.extracted_at ?? metadata?.extraction_time ?? undefined,
         sourceUpdatedAt: citation.source_updated_at ?? citation.updated_at ?? metadata?.source_updated_at ?? metadata?.updated_at ?? undefined,
@@ -283,7 +295,7 @@ function PassageCard({ item, demo, onOpen }: { item: Passage; demo: boolean; onO
         <SourceFreshness excerpt={item} />
       </div>
       <footer className="kb-passage-actions">
-          <p className="subtitle">{t("Trang")} {item.page} {t("· Phiên bản")} {item.revision || '—'}</p>
+        <p className="subtitle">{t("Trang")} {item.page} · <DocumentVersionLabel /> · <DocumentVersion value={item.revision} /></p>
         <button type="button" className="secondary-button" aria-label={t(`Xem nguồn ${demo ? item.id : item.documentCode || item.title}`)} onClick={onOpen}>
           <BookOpen size={16} aria-hidden="true" /> {t("Xem nguồn")}
         </button>
