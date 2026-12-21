@@ -1,10 +1,11 @@
-import { useTranslate } from '../preferences/settings'
+import { useSettings, useTranslate } from '../preferences/settings'
 import { useEffect, useState, type FormEvent } from 'react'
 import { Database, FileSpreadsheet, Upload } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import WorkspacePageHeader from '../components/WorkspacePageHeader'
+import { useDashboardSummary } from '../context/DashboardSummaryProvider'
 import {
-  ingestionFiles, ingestionService, type ImportType, type IngestionFile,
+  ingestionFiles, ingestionService, IngestionError, type IngestionIssue, type ImportType, type IngestionFile,
   type QuarantineEntry, type TombstoneRequest, type TombstoneResult, type UploadReport,
 } from '../services/ingestionService'
 
@@ -26,8 +27,115 @@ function SourceOptions() {
   return <>{ingestionFiles.map(file => <option key={file} value={file}>{file}</option>)}</>
 }
 
-function errorMessage(error: unknown) {
-  return error instanceof Error ? error.message : 'Không thể kết nối với Ingestion.'
+type PageError = string | IngestionError
+
+function errorMessage(error: unknown): PageError {
+  return error instanceof IngestionError ? error : new IngestionError(null)
+}
+
+const httpMessages: Record<number, [string, string]> = {
+  400: ['Yêu cầu không hợp lệ.', 'Invalid request.'],
+  401: ['Vui lòng đăng nhập lại.', 'Please sign in again.'],
+  403: ['Bạn không có quyền thực hiện thao tác này.', 'Permission denied.'],
+  404: ['Không tìm thấy tài nguyên yêu cầu.', 'Requested resource not found.'],
+  409: ['Dữ liệu bị xung đột.', 'Data conflict.'],
+  413: ['Tệp vượt quá dung lượng cho phép.', 'File too large.'],
+  415: ['Định dạng tệp không được hỗ trợ.', 'Unsupported file format.'],
+  422: ['Dữ liệu chưa đúng yêu cầu.', 'Validation failed.'],
+  429: ['Quá nhiều yêu cầu. Vui lòng thử lại sau.', 'Too many requests. Please try again later.'],
+  500: ['Máy chủ gặp lỗi khi xử lý dữ liệu.', 'Internal server error.'],
+  502: ['Phản hồi từ máy chủ không hợp lệ.', 'Bad gateway.'],
+  503: ['Dịch vụ tạm thời không khả dụng.', 'Service unavailable.'],
+  504: ['Máy chủ phản hồi quá chậm.', 'Gateway timeout.'],
+}
+
+const validationMessages: Record<string, string> = {
+  missing: 'Thiếu trường bắt buộc.',
+  'value_error.missing': 'Thiếu trường bắt buộc.',
+  string_type: 'Giá trị phải là chuỗi ký tự.',
+  int_type: 'Giá trị phải là số nguyên.',
+  int_parsing: 'Không thể chuyển giá trị thành số nguyên.',
+  float_parsing: 'Không thể chuyển giá trị thành số.',
+  bool_parsing: 'Giá trị phải là đúng hoặc sai (true/false).',
+  datetime_from_date_parsing: 'Ngày giờ không hợp lệ.',
+  date_from_datetime_parsing: 'Ngày không hợp lệ.',
+  extra_forbidden: 'Trường này không được phép xuất hiện.',
+  json_invalid: 'Dữ liệu JSON không hợp lệ.',
+}
+
+function vietnameseDetail(message: string, type?: string) {
+  const text = message.replace(/^Value error, /i, '')
+  if (/^(Could not validate credentials|Not authenticated)$/i.test(text)) return 'Không thể xác thực phiên đăng nhập.'
+  if (text === 'Forbidden: insufficient permissions') return 'Tài khoản không đủ quyền.'
+  if (text === 'Authoritative authorization service unavailable; failing closed') return 'Không thể kiểm tra quyền truy cập nên yêu cầu đã bị từ chối.'
+  if (text === 'Internal Server Error') return 'Lỗi nội bộ máy chủ.'
+  if (text === 'Not Found') return 'Không tìm thấy tài nguyên.'
+  if (/^(schema violation|schema validation failed|invalid schema)$/i.test(text)) return 'Dữ liệu không đúng cấu trúc yêu cầu.'
+  if (/^Field required$/i.test(text)) return validationMessages.missing
+  if (/^Unrecogni[sz]ed file name /i.test(text)) {
+    return text.replace(/^Unrecogni[sz]ed file name /i, 'Tên tệp không được hỗ trợ ').replace('Expected one of:', 'Tên tệp hợp lệ gồm')
+  }
+  if (/^(invalid|malformed|unsupported) csv( format| file)?\.?$/i.test(text)) return 'Định dạng CSV không hợp lệ. Hãy kiểm tra tiêu đề cột và nội dung tệp.'
+  if (/^Exact duplicate row within same batch/.test(text)) return 'Dòng trùng hoàn toàn trong cùng lô (DAT 02).'
+  if (text.startsWith('approved link must have confirmed_by')) return 'Liên kết đã duyệt cần người xác nhận (confirmed_by, DAT 03).'
+  if (text.startsWith('auto_inference links')) return 'Liên kết auto_inference cần được xác nhận thủ công trước khi duyệt (DAT 03).'
+  if (text.startsWith('superseded passage')) return 'Đoạn đã được thay thế phải có supersession_link (DAT 04).'
+
+  const rules: [RegExp, string][] = [
+    [/^(?:invalid|malformed|unsupported) csv(?: format| file)?: (.+)$/i, 'Định dạng CSV không hợp lệ · $1'],
+    [/^Missing (?:required )?columns?: (.+)$/i, 'Thiếu cột bắt buộc · $1'],
+    [/^Schema validation failed: (.+)$/i, 'Dữ liệu không đúng cấu trúc yêu cầu · $1'],
+    [/^DAT 02: incoming record_version=(\d+) is older than accepted version=(\d+)\..*$/, 'DAT 02 · Không ghi đè vì record_version=$1 cũ hơn phiên bản đã nhận ($2).'],
+    [/^(\w+) must be one of (.+)$/, '$1 phải thuộc tập giá trị $2'],
+    [/^event_author_role (.+) not in approved roles (.+)$/, 'event_author_role $1 không thuộc các vai trò được phép $2'],
+    [/^(\w+) contains unknown roles: (.+)$/, '$1 chứa vai trò không xác định $2'],
+    [/^is_approved=true requires (\w+) \(DAT 04\)$/, 'Khi is_approved=true phải có $1 (DAT 04).'],
+    [/^String should have at most (\d+) characters?$/, 'Độ dài tối đa là $1 ký tự.'],
+    [/^String should have at least (\d+) characters?$/, 'Độ dài tối thiểu là $1 ký tự.'],
+    [/^Input should be greater than or equal to (.+)$/, 'Giá trị phải lớn hơn hoặc bằng $1.'],
+    [/^Input should be less than or equal to (.+)$/, 'Giá trị phải nhỏ hơn hoặc bằng $1.'],
+    [/^Input should be ('.+)$/, 'Giá trị hợp lệ gồm $1.'],
+  ]
+  for (const [pattern, replacement] of rules) {
+    if (pattern.test(text)) return text.replace(pattern, replacement).replace(', got ', ', đã nhận ').replace("' or '", "' hoặc '")
+  }
+  return type && Object.prototype.hasOwnProperty.call(validationMessages, type) ? validationMessages[type] : undefined
+}
+
+function IssueDetail({ issue, english }: { issue: IngestionIssue | string; english: boolean }) {
+  const item = typeof issue === 'string' ? { message: issue } : issue
+  const message = item.msg ?? item.message ?? ''
+  const field = item.field || item.loc?.join('.')
+  const code = [item.code ?? item.error_code, item.type, /^[A-Z][A-Z0-9_]+$/.test(message) ? message : null]
+    .filter(value => value != null).join(' · ')
+  const translated = english ? message : vietnameseDetail(message, item.type)
+  return <>
+    {field && <code>{field} </code>}
+    {translated || (english ? 'Unable to process the data.' : 'Không thể xử lý dữ liệu.')}
+    {code && <code> [{code}]</code>}
+    {!translated && message && code !== message && <details><summary>Chi tiết kỹ thuật</summary>{message}</details>}
+  </>
+}
+
+function ErrorNotice({ error }: { error: PageError }) {
+  const t = useTranslate()
+  const english = useSettings().language === 'en'
+  if (typeof error === 'string') return <p role="alert">{t(error)}</p>
+  const { status, issues, code } = error
+  if (status === null) return <p role="alert">{english ? 'Cannot connect to the server. Check your connection.' : 'Không thể kết nối với máy chủ. Vui lòng kiểm tra kết nối mạng.'}</p>
+  const label = httpMessages[status]?.[english ? 1 : 0] ??
+    (english ? 'The request could not be completed.' : 'Không thể hoàn tất yêu cầu.')
+  return <div role="alert">
+    {label} (HTTP {status}{code != null && ` · ${code}`})
+    {issues.map((issue, index) => <div key={index}><IssueDetail issue={issue} english={english} /></div>)}
+  </div>
+}
+
+function uploadMessage(report: UploadReport, english: boolean) {
+  const { accepted, inserted_rows, quarantined } = report
+  return english
+    ? `Import complete. ${accepted} accepted (${inserted_rows} written to the database), ${quarantined} quarantined.`
+    : `Nạp dữ liệu hoàn tất. ${accepted} dòng hợp lệ (${inserted_rows} dòng đã ghi vào CSDL), ${quarantined} dòng bị cách ly.`
 }
 
 export default function DataIngestion() {
@@ -37,17 +145,19 @@ export default function DataIngestion() {
 
 function IngestionWorkspace({ token }: { token: string }) {
   const t = useTranslate()
+  const english = useSettings().language === 'en'
+  const { refresh: refreshDashboardSummary } = useDashboardSummary()
   const [source, setSource] = useState<IngestionFile>(defaultSource)
   const [reason, setReason] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [rows, setRows] = useState<QuarantineEntry[]>([])
   const [total, setTotal] = useState<number>()
   const [loading, setLoading] = useState(true)
-  const [listError, setListError] = useState('')
+  const [listError, setListError] = useState<PageError>('')
   const [pending, setPending] = useState<'upload' | 'tombstone' | null>(null)
-  const [uploadError, setUploadError] = useState('')
+  const [uploadError, setUploadError] = useState<PageError>('')
   const [selectedFileName, setSelectedFileName] = useState('')
-  const [tombstoneError, setTombstoneError] = useState('')
+  const [tombstoneError, setTombstoneError] = useState<PageError>('')
   const [report, setReport] = useState<UploadReport>()
   const [tombstone, setTombstone] = useState<TombstoneResult>()
 
@@ -95,6 +205,7 @@ function IngestionWorkspace({ token }: { token: string }) {
       const result = await ingestionService.upload(token, file, data.get('import_type') as ImportType, String(data.get('batch_id')).trim())
       setReport(result)
       refreshLog(result.source_file, '')
+      if (result.db_available) refreshDashboardSummary()
       form.reset()
       setSelectedFileName('')
     } catch (error) {
@@ -185,7 +296,7 @@ function IngestionWorkspace({ token }: { token: string }) {
           </label>
           <div><button className="primary-button" disabled={pending !== null}>{pending === 'upload' ? t('Đang nạp…') : t('Nạp CSV')}</button></div>
         </form>
-        {uploadError && <p role="alert">{t(uploadError)}</p>}
+        {uploadError && <ErrorNotice error={uploadError} />}
       </section>
 
       {report && (
@@ -196,7 +307,7 @@ function IngestionWorkspace({ token }: { token: string }) {
           </header>
             <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="report-heading">
               <table className="enterprise-table" aria-labelledby="report-heading">
-                <thead><tr><th>{t("Tổng số dòng")}</th><th>{t("Hợp lệ")}</th><th>{t("Đã ghi DB")}</th><th>{t("Cách ly")}</th><th>{t("Cách ly đã ghi DB")}</th><th>{t("Đối soát")}</th></tr></thead>
+                <thead><tr><th>{t("Tổng số dòng")}</th><th>{t("Hợp lệ")}</th><th>{english ? t("Đã ghi DB") : "Đã ghi vào CSDL"}</th><th>{t("Cách ly")}</th><th>{english ? t("Cách ly đã ghi DB") : "Dòng cách ly đã ghi vào CSDL"}</th><th>{t("Đối soát")}</th></tr></thead>
                 <tbody><tr>
                   <td>{report.total_rows}</td><td>{report.accepted}</td><td>{report.inserted_rows}</td>
                   <td>{report.quarantined}</td><td>{report.quarantined_rows}</td>
@@ -206,14 +317,21 @@ function IngestionWorkspace({ token }: { token: string }) {
             </div>
           <div className="workspace-card-heading">
             {!report.db_available && <p role="alert">{t("Cơ sở dữ liệu không khả dụng khi nạp.")}</p>}
-            <p className="subtitle">{report.message}</p>
+            <p className="subtitle">{uploadMessage(report, english)}</p>
           </div>
+          {!report.reconciliation_ok && <p role="alert">{english ? 'Reconciliation failed (DAT 02).' : 'Đối soát không đạt (DAT 02).'}</p>}
+          {report.message?.includes('DB write errors:') && (
+            <details>
+              <summary>{english ? 'Database write errors' : 'Lỗi ghi vào CSDL'}</summary>
+              {report.message.split('DB write errors:').slice(1).join('DB write errors:')}
+            </details>
+          )}
         </section>
       )}
 
       <section className="panel workspace-data-card enterprise-table-card" aria-labelledby="quarantine-heading">
         <header className="workspace-card-heading">
-          <h2 id="quarantine-heading">{t("Nhật ký Quarantine và Tombstone")}</h2>
+          <h2 id="quarantine-heading">{english ? 'Quarantine and tombstone log' : 'Nhật ký cách ly và đánh dấu xóa'}</h2>
           <button type="button" className="secondary-button" onClick={() => setRefresh(value => value + 1)}>{t("Làm mới nhật ký")}</button>
         </header>
         <div className="enterprise-form-grid workspace-filter-grid ingestion-filters">
@@ -229,7 +347,7 @@ function IngestionWorkspace({ token }: { token: string }) {
             </select>
           </label>
         </div>
-        {loading ? <p className="workspace-card-heading" role="status">{t("Đang tải nhật ký…")}</p> : listError ? <p className="workspace-card-heading" role="alert">{t(listError)}</p> : (
+        {loading ? <p className="workspace-card-heading" role="status">{t("Đang tải nhật ký…")}</p> : listError ? <div className="workspace-card-heading"><ErrorNotice error={listError} /></div> : (
           <>
             <p className="workspace-card-heading" role="status">{t("Hiển thị")} {rows.length} {t("bản ghi · Tổng theo tệp")} {total}</p>
             {rows.length > 0 && (
@@ -240,8 +358,11 @@ function IngestionWorkspace({ token }: { token: string }) {
                       <tr key={`${row.batch_id}-${row.row_index}-${index}`}>
                         <td><time dateTime={row.quarantined_at}>{dateTime.format(new Date(row.quarantined_at))}</time></td>
                         <td>{row.batch_id}</td><td>{row.quarantine_reason === 'TOMBSTONE' ? '—' : row.row_index ?? '—'}</td>
-                        <td>{row.source_key || '—'}</td><td>{row.quarantine_reason}</td>
-                        <td>{row.tombstone_reason || row.errors?.map(error => error.msg).filter(Boolean).join(' · ') || '—'}
+                        <td>{row.source_key || '—'}</td><td>{t(Object.prototype.hasOwnProperty.call(reasons, row.quarantine_reason)
+                          ? reasons[row.quarantine_reason as keyof typeof reasons] : reasons.UNKNOWN)} ({row.quarantine_reason})</td>
+                        <td>{row.tombstone_reason || (row.errors?.length
+                          ? row.errors.map((issue, index) => <div key={index}><IssueDetail issue={issue} english={english} /></div>)
+                          : '—')}
                           {row.authorized_by && <div>{t("Phê duyệt bởi")} {row.authorized_by}</div>}</td>
                       </tr>
                     ))}</tbody>
@@ -260,12 +381,14 @@ function IngestionWorkspace({ token }: { token: string }) {
           <label className="field-label">{t("Người phê duyệt")}<input name="authorized_by" required disabled={pending !== null} /></label>
           <label className="field-label">{t("Mã lô gốc")}<input name="batch_id" required disabled={pending !== null} /></label>
           <label className="field-label ticket-field-full">{t("Lý do xóa")}<textarea name="reason" required disabled={pending !== null} /></label>
-          <div><button className="primary-button" disabled={pending !== null}>{pending === 'tombstone' ? t('Đang ghi nhận…') : 'Ghi Tombstone'}</button></div>
+          <div><button className="primary-button" disabled={pending !== null}>{pending === 'tombstone' ? t('Đang ghi nhận…') : english ? 'Record tombstone' : 'Ghi nhận đánh dấu xóa'}</button></div>
         </form>
-        {tombstoneError && <p role="alert">{t(tombstoneError)}</p>}
+        {tombstoneError && <ErrorNotice error={tombstoneError} />}
         {tombstone && <p role="status">
-          {t("Đã ghi Tombstone cho")} <strong>{tombstone.source_key}</strong> {t("trong lô")} {tombstone.batch_id}.
-          {' '}{tombstone.db_persisted ? t(`Số bản ghi đã vô hiệu hóa trong DB: ${tombstone.deactivated_rows}.`) : t('Tombstone được ghi vào nhật ký dự phòng.')}
+          {english ? 'Tombstone recorded for' : 'Đã ghi nhận đánh dấu xóa cho'} <strong>{tombstone.source_key}</strong> {t("trong lô")} {tombstone.batch_id}.
+          {' '}{tombstone.db_persisted
+            ? `${english ? 'Records deactivated in the database' : 'Số bản ghi đã vô hiệu hóa trong CSDL'}: ${tombstone.deactivated_rows}.`
+            : english ? 'Tombstone written to fallback log.' : 'Đã lưu dấu xóa vào nhật ký dự phòng.'}
         </p>}
       </section>
     </div>
