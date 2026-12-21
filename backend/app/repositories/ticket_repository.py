@@ -874,7 +874,8 @@ async def _fetch_latest_batch_metrics(session: AsyncSession) -> dict[str, Any]:
                 "SELECT source_file, finished_at, started_at, created_at, "
                 "accepted_rows, quarantined_rows, inserted_rows "
                 "FROM run_ingestion_batches "
-                "ORDER BY COALESCE(finished_at, started_at, created_at) DESC "
+                "WHERE LOWER(COALESCE(import_type, '')) != 'tombstone' "
+                "ORDER BY COALESCE(finished_at, started_at, created_at) DESC, created_at DESC "
                 "LIMIT 1"
             )
         )
@@ -892,7 +893,8 @@ async def _fetch_latest_batch_metrics(session: AsyncSession) -> dict[str, Any]:
                 "SELECT accepted_rows, inserted_rows "
                 "FROM run_ingestion_batches "
                 "WHERE LOWER(source_file) LIKE '%cases_and_events%' "
-                "ORDER BY COALESCE(finished_at, started_at, created_at) DESC "
+                "  AND LOWER(COALESCE(import_type, '')) != 'tombstone' "
+                "ORDER BY COALESCE(finished_at, started_at, created_at) DESC, created_at DESC "
                 "LIMIT 1"
             )
         )
@@ -936,7 +938,10 @@ async def _fetch_monthly_usage_meter(
             int(row.call_count or 0),
             int(row.total_calls or 0),
         ),
-        "total_cost_vnd": float(row.total_cost_vnd or 0.0),
+        "total_cost_vnd": max(
+            float(row.total_cost_vnd or 0.0),
+            float(getattr(row, "estimated_cost_vnd", 0.0) or 0.0),
+        ),
         "monthly_package_cap": int(row.monthly_package_cap) if row.monthly_package_cap else None,
         "monthly_call_cap": int(row.monthly_call_cap) if row.monthly_call_cap else None,
         "monthly_cost_cap_vnd": (

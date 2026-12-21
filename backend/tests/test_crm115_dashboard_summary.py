@@ -462,10 +462,23 @@ def test_crm115_real_db_aggregation_priority_queue_9_states_and_rbac_redaction(
                     )
                 )
 
+            # CRM-119 / CRM-136: DB SystemControl is the source of truth for AI Kill-Switch
+            existing_ctrl = await session.get(SystemControl, "ai_generation_enabled")
+            if existing_ctrl is None:
+                session.add(
+                    SystemControl(
+                        control_key="ai_generation_enabled",
+                        is_enabled=False,
+                        reason="CRM-115 dashboard summary test kill-switch off",
+                        updated_by="admin115@songnhat.vn",
+                    )
+                )
+            else:
+                existing_ctrl.is_enabled = False
+
             await session.commit()
 
     asyncio.run(_seed_rich_data())
-    monkeypatch.setenv("AI_GENERATION_ENABLED", "false")
 
     staff_headers = dashboard_env["login_headers"]("staff115@songnhat.vn", "Staff115@123")
     eng_headers = dashboard_env["login_headers"]("eng115@songnhat.vn", "Eng115@123")
@@ -630,4 +643,104 @@ def test_crm115_kill_switch_reads_crm119_helper_and_system_controls_table(
     assert res_helper.status_code == 200
     assert res_helper.json()["operations_health"]["ai_generation_enabled"] is False
     assert called_with_db == [True]
+
+
+def test_crm115_dashboard_summary_reflects_latest_csv_batch_immediately_and_ignores_tombstones(
+    dashboard_env,
+):
+    """CRM-136 #4: After CSV batch ingestion, Dashboard Summary immediately reflects latest batch
+    timestamp & accepted/quarantined counts with `Cache-Control: no-store`, and ignores tombstone rows.
+    """
+    client: TestClient = dashboard_env["client"]
+    session_factory = dashboard_env["session_factory"]
+    admin_headers = dashboard_env["login_headers"]("admin115@songnhat.vn", "Admin115@123")
+    now = datetime.now(timezone.utc)
+    stale_ts = (now - timedelta(days=10)).isoformat()
+    fresh_ts = (now - timedelta(minutes=1)).isoformat()
+    tombstone_ts = now.isoformat()
+
+    async def _create_and_seed_stale_batch() -> None:
+        async with session_factory() as session:
+            await session.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS run_ingestion_batches ("
+                    "  id TEXT PRIMARY KEY,"
+                    "  batch_id TEXT NOT NULL,"
+                    "  source_file TEXT NOT NULL,"
+                    "  import_type TEXT NOT NULL,"
+                    "  started_at TEXT NOT NULL,"
+                    "  finished_at TEXT,"
+                    "  total_rows INTEGER NOT NULL DEFAULT 0,"
+                    "  accepted_rows INTEGER NOT NULL DEFAULT 0,"
+                    "  quarantined_rows INTEGER NOT NULL DEFAULT 0,"
+                    "  inserted_rows INTEGER NOT NULL DEFAULT 0,"
+                    "  created_at TEXT NOT NULL"
+                    ")"
+                )
+            )
+            await session.execute(
+                text(
+                    "INSERT INTO run_ingestion_batches "
+                    "(id, batch_id, source_file, import_type, started_at, finished_at, total_rows, accepted_rows, quarantined_rows, inserted_rows, created_at) "
+                    "VALUES ('stale-1', 'BATCH-OLD', 'cases_and_events.csv', 'increment', :ts, :ts, 5, 4, 1, 4, :ts)"
+                ),
+                {"ts": stale_ts},
+            )
+            await session.commit()
+
+    asyncio.run(_create_and_seed_stale_batch())
+
+    res_before = client.get("/api/v1/dashboard/summary", headers=admin_headers)
+    assert res_before.status_code == 200
+    assert res_before.headers.get("cache-control") == "no-store"
+    ops_before = res_before.json()["operations_health"]
+    assert ops_before["batch_freshness_ok"] is False
+    assert ops_before["last_batch_accepted"] == 4
+    assert ops_before["last_batch_quarantined"] == 1
+
+    # Simulate a brand-new CSV batch upload committed to run_ingestion_batches
+    async def _insert_fresh_csv_batch() -> None:
+        async with session_factory() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO run_ingestion_batches "
+                    "(id, batch_id, source_file, import_type, started_at, finished_at, total_rows, accepted_rows, quarantined_rows, inserted_rows, created_at) "
+                    "VALUES ('fresh-1', 'BATCH-NEW-CSV', 'cases_and_events.csv', 'increment', :ts, :ts, 11, 9, 2, 9, :ts)"
+                ),
+                {"ts": fresh_ts},
+            )
+            await session.commit()
+
+    asyncio.run(_insert_fresh_csv_batch())
+
+    res_after = client.get("/api/v1/dashboard/summary", headers=admin_headers)
+    assert res_after.status_code == 200
+    body_after = res_after.json()
+    assert body_after["operations_health"]["batch_freshness_ok"] is True
+    assert body_after["operations_health"]["last_batch_accepted"] == 9
+    assert body_after["operations_health"]["last_batch_quarantined"] == 2
+    assert body_after["kpis"]["new_in_latest_batch"] == 9
+    assert body_after["operations_health"]["latest_batch_at"] != ops_before["latest_batch_at"]
+
+    # Recording a tombstone later must not clobber the latest CSV batch metrics
+    async def _insert_tombstone_row() -> None:
+        async with session_factory() as session:
+            await session.execute(
+                text(
+                    "INSERT INTO run_ingestion_batches "
+                    "(id, batch_id, source_file, import_type, started_at, finished_at, total_rows, accepted_rows, quarantined_rows, inserted_rows, created_at) "
+                    "VALUES ('tomb-1', 'BATCH-TOMB', 'cases_and_events.csv', 'tombstone', :ts, :ts, 1, 0, 1, 0, :ts)"
+                ),
+                {"ts": tombstone_ts},
+            )
+            await session.commit()
+
+    asyncio.run(_insert_tombstone_row())
+
+    res_after_tombstone = client.get("/api/v1/dashboard/summary", headers=admin_headers)
+    assert res_after_tombstone.status_code == 200
+    body_tomb = res_after_tombstone.json()
+    assert body_tomb["operations_health"]["last_batch_accepted"] == 9
+    assert body_tomb["operations_health"]["last_batch_quarantined"] == 2
+    assert body_tomb["kpis"]["new_in_latest_batch"] == 9
 

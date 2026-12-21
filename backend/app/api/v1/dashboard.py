@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
@@ -35,12 +35,14 @@ def _can_view_governance_details(current_user: dict[str, Any]) -> bool:
     summary="Tổng hợp dữ liệu Dashboard chuẩn RFP (CRM-115)",
 )
 async def get_dashboard_summary(
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """Return real PostgreSQL aggregations across 4 blocks: `kpis`, `priority_queue`,
     `outcome_lifecycle` (9 REV 05 states), and `operations_health`.
     """
+    response.headers["Cache-Control"] = "no-store"
     return await ticket_repository.get_dashboard_summary(
         db,
         include_governance_details=_can_view_governance_details(current_user),
