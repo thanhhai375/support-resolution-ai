@@ -205,6 +205,10 @@ CREATE TABLE IF NOT EXISTS tickets (
     assigned_to VARCHAR(150),
     intended_recipient VARCHAR(255),
 
+    -- Ngữ cảnh nội bộ & quyết định thương mại/bảo hành đã phê duyệt (CRM-117 / Migration 011 / DAT 07 / SUP 06)
+    internal_notes TEXT,
+    approved_commercial_decision JSONB,
+
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
@@ -252,6 +256,11 @@ CREATE TABLE IF NOT EXISTS tickets (
 ALTER TABLE tickets
     ADD COLUMN IF NOT EXISTS intended_recipient VARCHAR(255);
 
+-- CRM-117 / Migration 011 / DAT 07 & SUP 06
+ALTER TABLE tickets
+    ADD COLUMN IF NOT EXISTS internal_notes TEXT,
+    ADD COLUMN IF NOT EXISTS approved_commercial_decision JSONB;
+
 
 -- ============================================================
 -- 5b. TABLE: ticket_notes
@@ -263,6 +272,9 @@ CREATE TABLE IF NOT EXISTS ticket_notes (
     ticket_id  UUID         NOT NULL,
     author     VARCHAR(255) NOT NULL,
     content    TEXT         NOT NULL,
+    -- Cờ hiển thị / được phép tiết lộ cho người nhận (CRM-117 / Migration 011 / DAT 07)
+    visibility VARCHAR(30)  NOT NULL DEFAULT 'internal',
+    is_recipient_disclosable BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT fk_ticket_notes_ticket
@@ -273,6 +285,11 @@ CREATE TABLE IF NOT EXISTS ticket_notes (
 
 CREATE INDEX IF NOT EXISTS ix_ticket_notes_ticket_id
     ON ticket_notes(ticket_id);
+
+-- CRM-117 / Migration 011 / DAT 07
+ALTER TABLE ticket_notes
+    ADD COLUMN IF NOT EXISTS visibility VARCHAR(30) NOT NULL DEFAULT 'internal',
+    ADD COLUMN IF NOT EXISTS is_recipient_disclosable BOOLEAN NOT NULL DEFAULT FALSE;
 
 
 -- ============================================================
@@ -309,14 +326,15 @@ CREATE TABLE IF NOT EXISTS copilot_packages (
     reviewed_at TIMESTAMPTZ,
     review_note TEXT,
 
-    -- Telemetry, Grounding & Token Budget Hold (CRM-61 / Migration 004, CRM-96 / Migration 008, CRM-116 / Migration 010)
+    -- Telemetry, Grounding & Token Budget Hold (CRM-61 / Migration 004, CRM-96 / Migration 008, CRM-116 / Migration 010,
+    -- CRM-117 / Migration 011 latency split, CRM-118 / Migration 012 estimated_cost_vnd DEFAULT 0)
     model_version VARCHAR(100),
     prompt_version VARCHAR(100),
     token_usage JSONB DEFAULT '{}'::JSONB,
     latency_ms DOUBLE PRECISION,
     retrieval_latency_ms INT,
     generation_latency_ms INT,
-    estimated_cost_vnd NUMERIC(12,2),
+    estimated_cost_vnd NUMERIC(12,2) DEFAULT 0,
     package_status VARCHAR(30) DEFAULT 'COMPLETED',
     hold_reason TEXT,
     hold_reason_code VARCHAR(100),
@@ -383,7 +401,9 @@ ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS token_usage JSONB DEFAULT 
 ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS latency_ms DOUBLE PRECISION;
 ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS retrieval_latency_ms INT;
 ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS generation_latency_ms INT;
-ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS estimated_cost_vnd NUMERIC(12,2);
+ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS estimated_cost_vnd NUMERIC(12,2) DEFAULT 0;
+-- CRM-118 / Migration 012: DB đã có cột từ Migration 010 (không default) vẫn hội tụ về DEFAULT 0 (idempotent)
+ALTER TABLE copilot_packages ALTER COLUMN estimated_cost_vnd SET DEFAULT 0;
 ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS package_status VARCHAR(30) DEFAULT 'COMPLETED';
 ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS hold_reason TEXT;
 ALTER TABLE copilot_packages ADD COLUMN IF NOT EXISTS hold_reason_code VARCHAR(100);
@@ -922,7 +942,7 @@ COMMENT ON TABLE revoked_entities IS
 
 -- ============================================================
 -- 14c. TABLES: ai_usage_meters & ai_package_usage_meters
---      (CRM-106 / Migration 009 & CRM-116 / Migration 010 / OPS 06)
+--      (CRM-106 / Migration 009, CRM-116 / Migration 010 & CRM-118 / Migration 012 / OPS 06)
 -- Bộ đếm ngân sách call, package, token và chi phí bền vững theo tháng
 -- ============================================================
 
@@ -944,6 +964,7 @@ CREATE TABLE IF NOT EXISTS ai_usage_meters (
     output_tokens         INTEGER        NOT NULL DEFAULT 0,
     input_tokens_total    BIGINT         NOT NULL DEFAULT 0,
     output_tokens_total   BIGINT         NOT NULL DEFAULT 0,
+    estimated_cost_vnd    NUMERIC(14,2)  NOT NULL DEFAULT 0,
     total_cost_vnd        NUMERIC(14,2)  NOT NULL DEFAULT 0,
     monthly_package_cap   INT            NOT NULL DEFAULT 800,
     monthly_call_cap      INT            NOT NULL DEFAULT 1600,
@@ -982,6 +1003,7 @@ ALTER TABLE ai_usage_meters
     ADD COLUMN IF NOT EXISTS output_tokens        INTEGER        NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS input_tokens_total   BIGINT         NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS output_tokens_total  BIGINT         NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS estimated_cost_vnd   NUMERIC(14,2)  NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS total_cost_vnd       NUMERIC(14,2)  NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS monthly_package_cap  INT            NOT NULL DEFAULT 800,
     ADD COLUMN IF NOT EXISTS monthly_call_cap     INT            NOT NULL DEFAULT 1600,
@@ -1005,6 +1027,14 @@ WHERE
     OR (hold_packages = 0 AND hold_calls > 0)
     OR (input_tokens_total = 0 AND input_tokens > 0)
     OR (output_tokens_total = 0 AND output_tokens > 0);
+
+-- CRM-118 / Migration 012: đồng bộ hai chiều estimated_cost_vnd <-> total_cost_vnd cho dữ liệu cũ (idempotent)
+UPDATE ai_usage_meters
+SET
+    estimated_cost_vnd = GREATEST(COALESCE(estimated_cost_vnd, 0), COALESCE(total_cost_vnd, 0)),
+    total_cost_vnd     = GREATEST(COALESCE(estimated_cost_vnd, 0), COALESCE(total_cost_vnd, 0))
+WHERE
+    COALESCE(estimated_cost_vnd, 0) <> COALESCE(total_cost_vnd, 0);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_ai_usage_meters_year_month
     ON ai_usage_meters(year_month);
@@ -1055,6 +1085,12 @@ BEGIN
         ELSIF COALESCE(NEW.output_tokens, 0) = 0 AND COALESCE(NEW.output_tokens_total, 0) > 0 THEN
             NEW.output_tokens := LEAST(NEW.output_tokens_total, 2147483647)::INTEGER;
         END IF;
+
+        IF COALESCE(NEW.estimated_cost_vnd, 0) = 0 AND COALESCE(NEW.total_cost_vnd, 0) > 0 THEN
+            NEW.estimated_cost_vnd := NEW.total_cost_vnd;
+        ELSIF COALESCE(NEW.total_cost_vnd, 0) = 0 AND COALESCE(NEW.estimated_cost_vnd, 0) > 0 THEN
+            NEW.total_cost_vnd := NEW.estimated_cost_vnd;
+        END IF;
     ELSE
         IF NEW.year_month IS DISTINCT FROM OLD.year_month AND NEW.month_key IS NOT DISTINCT FROM OLD.month_key THEN
             NEW.month_key := NEW.year_month;
@@ -1097,6 +1133,12 @@ BEGIN
         ELSIF NEW.output_tokens_total IS DISTINCT FROM OLD.output_tokens_total AND NEW.output_tokens IS NOT DISTINCT FROM OLD.output_tokens THEN
             NEW.output_tokens := LEAST(NEW.output_tokens_total, 2147483647)::INTEGER;
         END IF;
+
+        IF NEW.estimated_cost_vnd IS DISTINCT FROM OLD.estimated_cost_vnd AND NEW.total_cost_vnd IS NOT DISTINCT FROM OLD.total_cost_vnd THEN
+            NEW.total_cost_vnd := NEW.estimated_cost_vnd;
+        ELSIF NEW.total_cost_vnd IS DISTINCT FROM OLD.total_cost_vnd AND NEW.estimated_cost_vnd IS NOT DISTINCT FROM OLD.estimated_cost_vnd THEN
+            NEW.estimated_cost_vnd := NEW.total_cost_vnd;
+        END IF;
     END IF;
 
     RETURN NEW;
@@ -1121,6 +1163,7 @@ CREATE TABLE IF NOT EXISTS ai_package_usage_meters (
     hold_calls         INTEGER      NOT NULL DEFAULT 0,
     input_tokens       INTEGER      NOT NULL DEFAULT 0,
     output_tokens      INTEGER      NOT NULL DEFAULT 0,
+    estimated_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0,
     last_status        VARCHAR(40),
     last_reason_code   VARCHAR(100),
     created_at         TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1150,6 +1193,7 @@ ALTER TABLE ai_package_usage_meters
     ADD COLUMN IF NOT EXISTS hold_calls INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS input_tokens INTEGER NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS output_tokens INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS estimated_cost_vnd NUMERIC(14,2) NOT NULL DEFAULT 0,
     ADD COLUMN IF NOT EXISTS last_status VARCHAR(40),
     ADD COLUMN IF NOT EXISTS last_reason_code VARCHAR(100),
     ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1198,6 +1242,30 @@ SELECT * FROM products ORDER BY code;
 SELECT * FROM categories ORDER BY code;
 
 SELECT * FROM system_controls ORDER BY control_key;
+
+-- Migration 011 / 012: xác nhận các cột đồng bộ đã tồn tại (kỳ vọng 11 hàng)
+SELECT
+    table_name,
+    column_name,
+    data_type,
+    is_nullable,
+    column_default
+FROM information_schema.columns
+WHERE table_schema = 'public'
+AND (table_name, column_name) IN (
+    ('copilot_packages', 'retrieval_latency_ms'),
+    ('copilot_packages', 'generation_latency_ms'),
+    ('copilot_packages', 'estimated_cost_vnd'),
+    ('tickets', 'internal_notes'),
+    ('tickets', 'approved_commercial_decision'),
+    ('ticket_notes', 'visibility'),
+    ('ticket_notes', 'is_recipient_disclosable'),
+    ('ai_usage_meters', 'estimated_cost_vnd'),
+    ('ai_usage_meters', 'total_cost_vnd'),
+    ('ai_usage_meters', 'monthly_cost_cap_vnd'),
+    ('ai_package_usage_meters', 'estimated_cost_vnd')
+)
+ORDER BY table_name, column_name;
 
 SELECT
     table_name

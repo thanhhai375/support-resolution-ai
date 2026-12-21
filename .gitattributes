@@ -1,2 +1,5 @@
 # Enforce LF line endings for shell scripts across Windows and Linux
 *.sh text eol=lf
+
+# Enforce LF line endings for SQL schema/migrations/seed so psql/Docker and LF-checking tests behave identically on Windows and Linux (CRM-137)
+*.sql text eol=lf

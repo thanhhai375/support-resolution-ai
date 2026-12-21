@@ -1,0 +1,1 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="13.385" timestamp="2026-12-18T08:18:49.512328+07:00" hostname="DESKTOP-MIANBFT"><testcase classname="tests.test_crm129_citation_resync" name="test_reapprove_resyncs_locked_source_versions" time="13.191" /></testsuite></testsuites>

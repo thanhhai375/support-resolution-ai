@@ -1,3 +1,4 @@
+import { useTranslate } from '../preferences/settings'
 import { ticketPriorityLabels, ticketStatusLabels, type TicketPriority, type TicketStatus } from '../types/ticket'
 
 const statusTone: Record<TicketStatus, string> = {
@@ -11,9 +12,11 @@ const statusTone: Record<TicketStatus, string> = {
 }
 
 export function TicketStatusBadge({ status }: { status: TicketStatus }) {
-  return <span className="ticket-badge ticket-status-badge" data-tone={statusTone[status]}>{ticketStatusLabels[status]}</span>
+  const t = useTranslate()
+  return <span className="ticket-badge ticket-status-badge" data-tone={statusTone[status]}>{t(ticketStatusLabels[status])}</span>
 }
 
 export function TicketPriorityBadge({ priority }: { priority: TicketPriority }) {
-  return <span className="ticket-badge" data-tone={priority.toLowerCase()}>{ticketPriorityLabels[priority]}</span>
+  const t = useTranslate()
+  return <span className="ticket-badge" data-tone={priority.toLowerCase()}>{t(ticketPriorityLabels[priority])}</span>
 }

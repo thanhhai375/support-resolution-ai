@@ -332,3 +332,325 @@ Lưu ý: script mặc định dò container `songnhat-db` hoặc Compose contain
 - [ ] Người vận hành biết chạy OPS 04 backup/restore và tìm deletion ledger.
 - [ ] Alerting, owner/on-call và lịch restore drill được cấu hình, kiểm tra hoặc ghi rõ trạng thái chưa thực hiện.
 - [ ] Exit Export OPS 08 được kiểm chứng theo [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md).
+
+## 11. CRM-125 Production overlay validation — 2026-12-17
+
+CRM-125 added a separate `docker-compose.prod.yml` overlay and `.env.production.example`. The actual `.env.production` used for rendering is kept outside the repository at `%USERPROFILE%\songnhat-production\.env.production`. Never commit or disclose its secret values.
+
+### 11.1. Compose configuration validation
+
+The merged Compose configuration was rendered successfully using the external production environment file. This was a configuration-only validation. No Production deployment, container recreation, migration or database mutation was performed.
+
+| Item | Validated result |
+|---|---|
+| Compose project | `songnhat-copilot-production` |
+| PostgreSQL image | `postgres:17` |
+| DB-init image | `postgres:17` |
+| Operaton image | `operaton/operaton@sha256:5e6fcf15868877232b93a6313cc39c59f499f47c10b774d62c721e6acbe38b32` |
+| DB, db-init, Operaton, Backend ports | No published host ports |
+| Frontend port | `127.0.0.1:8080` to container port `80` |
+
+The rendered configuration preserved these named volume identities:
+
+- `songnhat-copilot-production_pgdata`
+- `songnhat-copilot-production_camunda_data`
+- `songnhat-copilot-production_backend_data`
+
+The PostgreSQL image is specified by the mutable `postgres:17` tag. Before a reproducible Production release, approve and record immutable image references for all service images.
+
+### 11.2. Production readiness findings
+
+The inspected `.env.production` contained all required variable names, but the secret-quality checks flagged the PostgreSQL password and seed-admin password as known development defaults and below the tested minimum length. The JWT secret passed only the basic length/default heuristic; this is not a complete secret-management assessment.
+
+Before Production deployment:
+
+1. Generate unique high-entropy PostgreSQL and bootstrap-admin credentials and store them in the approved secret manager.
+2. Rotate the PostgreSQL role password in PostgreSQL and update the application environment as one coordinated change. Changing only `.env.production` will break database authentication.
+3. Update the seed-admin credential using the supported account-management/bootstrap procedure. Changing an environment variable does not necessarily update an existing user's stored password.
+4. Configure `CORS_ORIGINS` with the approved HTTPS frontend origin.
+5. Deploy and verify an approved TLS reverse proxy or ingress, certificate management and external access controls.
+6. Approve immutable image references and record release image digests.
+7. Complete Production database, Backend, Operaton and Frontend smoke tests, backup/restore rehearsal, monitoring and alerting checks.
+
+The production overlay binds the Frontend to loopback. It does not, by itself, provide external HTTPS access.
+
+### 11.3. CRM-125 readiness status
+
+| Area | Status |
+|---|---|
+| Production Compose rendering | PASS |
+| Port exposure in rendered overlay | PASS |
+| Named volume identity preservation in rendered overlay | PASS |
+| PostgreSQL secret readiness | NOT VERIFIED — development default detected |
+| Seed-admin secret readiness | NOT VERIFIED — development default detected |
+| JWT secret management and rotation | NOT VERIFIED |
+| HTTPS CORS origin | NOT CONFIGURED in inspected environment |
+| TLS reverse proxy / external HTTPS | NOT VERIFIED |
+| Actual Production deployment | NOT PERFORMED |
+| Production smoke tests and acceptance | NOT VERIFIED |
+| Timed RTO/RPO exercise | NOT VERIFIED |
+
+Successful `docker compose config` rendering is not evidence that Production has been deployed or accepted. Do not use `docker compose down -v` during routine operations or this verification.
+
+## 12. CRM-125 OPS-08 Exit Export verification — 2026-12-18
+
+### 12.1. Verification scope
+
+OPS-08 Exit Export was verified against an isolated DEMO database named `songnhat_ops08_verify`.
+
+The verification did not use the existing `songnhat_copilot` application database. The isolated DEMO database was retained after the test. The temporary verification Backend container was stopped successfully after testing.
+
+This is DEMO evidence only. It does not establish Production acceptance, full-system recovery, or completion of a real customer-data handover.
+
+### 12.2. Export and neutral verification results
+
+The authenticated admin endpoint `GET /api/v1/admin/exit-export?format=zip` returned a ZIP export successfully.
+
+| Dataset | Exported entries |
+|---|---:|
+| cases | 19 |
+| knowledge_references | 38 |
+| mappings | 19 |
+| versions | 1 |
+| audit_logs | 78 |
+
+The 78 exported audit entries consist of 59 persisted audit records and 19 serialized Copilot package telemetry entries. They must not be interpreted as 78 rows in the database `audit_logs` table.
+
+The neutral verifier in `scripts/verify_exit_export.py` completed with PASS and exit code 0. Independent SQLite checks also passed:
+
+- `PRAGMA integrity_check`: `ok`.
+- `PRAGMA foreign_key_check`: no violations.
+- Imported dataset tables: `audit_logs`, `cases`, `knowledge_references`, `mappings`, `versions`.
+
+### 12.3. Evidence location
+
+Evidence is stored outside the Git repository:
+
+`%USERPROFILE%\songnhat-production\evidence\CRM-125`
+
+| Artifact | SHA-256 |
+|---|---|
+| `CRM125-DEMO-exit-export-20261218_053021.zip` | `0219DF67424D3B997401E6E0AA35B02E7D3EAA39BBD68DB895A0C1A58406FEBF` |
+| `CRM125-DEMO-neutral-20261218_053343.sqlite3` | `E765B5E7E8333AB46B32D3F5F7C34EFD5898CC2DFACED507D6FD69F9574F5C2E` |
+| `CRM125-DEMO-verification-20261218_053343.json` | `EBFB7BE7A626076D6D6283C04CBE567DF031483ADF6167081EAA272DA0C7267D` |
+
+### 12.4. Operational limitations and next steps
+
+The OPS-08 ZIP is a logical export of the five listed datasets. It is not a complete infrastructure backup or a full-system exit package.
+
+Before accepting a Production exit/handover, separately verify the required database backup, attachments and files, user and access data, revocation state, configuration and secrets handover, and Operaton runtime/process data according to the approved scope.
+
+Production verification, full restore rehearsal, and timed RTO/RPO measurements remain separate acceptance activities. Do not mark them PASS based on this DEMO test.
+
+## OPS-04 isolated restore rehearsal result — 2026-12-18
+
+The following is a recorded technical rehearsal result, not a replacement for a Production change plan or a Production DR exercise.
+
+### Rehearsal scope
+
+- Source snapshot: `songnhat_copilot` (approved CRM-124 DEMO/sample dataset at backup time).
+- Backup: `backups/songnhat_copilot_20261218_001955.dump`.
+- SHA-256: `6826df0e81a7615ae69fcf72d7a42668f0a16bc943ea3f11d506b7f2f41a53d6`.
+- Companion ledger CSV: `backups/songnhat_copilot_20261218_001955.ledger.csv` (0 rows at snapshot time).
+- Restore target: `songnhat_ops04_test` only.
+- Synthetic replay input: `backups/ops04-synthetic-test-ledger.csv`.
+- The application database `songnhat_copilot` and OPS-08 verification database `songnhat_ops08_verify` were not restore targets.
+
+### Observed outcome
+
+1. Check the backup SHA-256 and inspect the archive with `pg_restore --list`.
+2. Restore using `scripts/restore_db.ps1`, explicitly setting `-PostgresDb songnhat_ops04_test` and supplying the synthetic ledger with `-LedgerFile`.
+3. Confirm the restore script reports success and the expected replay summary: `SYNCED=1`, `REPLAYED=1`, `AFFECTED_TARGETS=1`.
+4. Verify the synthetic passage is withdrawn (`is_approved=false`, approval fields NULL, metadata `revoked=true` and `status=withdrawn`), the ledger is `COMPLETED`, and one corresponding `revoked_entities` row exists.
+5. Verify all five restored FK constraints are validated and the five checked table relationships have zero orphan rows.
+6. Replay the same CSV a second time without running `pg_restore`; verify ledger count = 1, completed ledger count = 1, target revoked entity count = 1, and withdrawn passage count = 1.
+
+**Recorded result:** PASS for this isolated restore and synthetic `KNOWLEDGE_PASSAGE / WITHDRAW` replay case. The restore script reported 2 seconds; this is not an end-to-end RTO measurement. The database flag `revoked_entities.cache_cleaned=true` was observed, but external cache invalidation was not independently tested.
+
+### Safety requirements
+
+- Never use the Production database as a restore/replay test target.
+- Before any restore, verify the exact target database name and obtain the required approval/change window.
+- Keep backup archives, ledger CSVs, SQLite evidence and data-bearing exports out of Git.
+- Do not use `docker compose down -v` as a cleanup step; it can remove persistent volumes.
+- Keep the isolated test database available until evidence retention is approved. Remove it only through a separately approved cleanup action.
+- This rehearsal does not establish Production readiness, full-system recovery, formal RTO/RPO compliance, or correctness of every deletion-ledger action type.
+
+For the full evidence record and limitations, see [CRM-99 verification report](./CRM-99-verification-report.md), Section 12.
+
+## 13. DEL-04 final operational review — CRM-125
+
+### 13.1. PostgreSQL image and volume compatibility
+
+The root `docker-compose.yml` uses `${POSTGRES_IMAGE:-postgres:17}` for both `db` and `db-init`. The Production overlay `docker-compose.prod.yml` requires `POSTGRES_IMAGE` for both services, and `.env.production.example` sets `POSTGRES_IMAGE=postgres:17`. Set one approved value in the environment file; do not allow `db` and `db-init` to use different PostgreSQL major versions.
+
+Before any PostgreSQL image change, inspect the existing data volume using the currently compatible container/image:
+
+```powershell
+docker compose exec -T db sh -c 'printf "PGDATA major: "; cat "$PGDATA/PG_VERSION"; psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SHOW server_version;"'
+```
+
+The authoritative on-disk major version is the `PG_VERSION` file; `SHOW server_version` confirms the running server version.
+
+**Never attach a PG16-initialized `pgdata` volume directly to a PG17 server, or the reverse.** A major-version transition requires an approved `pg_upgrade` or logical dump/restore into a newly initialized target volume. Validate backup checksum, schema, row counts, foreign keys and application smoke tests before cutover. Keep the old volume and backup until explicit retention approval. Do not use `docker compose down -v` as a version-mismatch workaround.
+
+### 13.2. One-command stack startup and acceptance checks
+
+From repository root, with `.env.production` populated from the approved secret manager:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+This is the single startup command for the five services. `db-init` is a one-shot job and is expected to finish with exit code `0`; it is not expected to remain `healthy`. The other four long-running services (`db`, `camunda`, `backend`, `frontend`) must report `healthy`.
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml ps
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml logs --tail=150 db db-init camunda backend frontend
+
+$ids = docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml ps -q
+docker inspect --format '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} {{.State.ExitCode}}' $ids
+```
+
+Acceptance: `db`, `camunda`, `backend`, and `frontend` are `running/healthy`; `db-init` is `exited` with exit code `0`. Record the actual command output and timestamp in the deployment evidence. A documented command is not evidence that a fresh runtime check has passed.
+
+### 13.3. SEC-08 AI Generation Kill-Switch procedure
+
+The emergency control is `ai_generation_enabled`. Its API is available under `/api/v1/admin`:
+
+- `GET /api/v1/admin/ai-kill-switch`: MANAGER/ADMIN/KNOWLEDGE_STEWARD may inspect status.
+- `PATCH /api/v1/admin/ai-kill-switch`: ADMIN only may change state.
+- Disabling AI requires a non-empty reason (maximum 2,000 characters); every change creates an `AI_KILL_SWITCH_TOGGLE` audit record.
+- If the control row is missing, the status endpoint reports `enabled=false` (fail-closed).
+
+PowerShell examples below assume `$headers` contains a valid ADMIN bearer token obtained securely; never paste or log the token.
+
+**Emergency disable (ADMIN):**
+
+```powershell
+$body = @{
+    enabled = $false
+    reason = "SEC-08 emergency disable: <incident/change reference>"
+} | ConvertTo-Json
+
+$disabled = Invoke-RestMethod -Method Patch `
+    -Uri "http://localhost:8000/api/v1/admin/ai-kill-switch" `
+    -Headers $headers -ContentType "application/json" -Body $body
+
+if ($disabled.enabled -ne $false) { throw "Kill-Switch disable was not confirmed" }
+```
+
+**Verify status (MANAGER or ADMIN):**
+
+```powershell
+$status = Invoke-RestMethod -Method Get `
+    -Uri "http://localhost:8000/api/v1/admin/ai-kill-switch" `
+    -Headers $headers
+$status | Select-Object control_key, enabled, reason, updated_by, updated_at
+if ($status.enabled -ne $false) { throw "AI generation is still enabled" }
+```
+
+**Controlled re-enable (ADMIN, after incident owner approval):**
+
+```powershell
+$body = @{
+    enabled = $true
+    reason = "SEC-08 re-enable approved: <incident/change reference>"
+} | ConvertTo-Json
+
+$enabled = Invoke-RestMethod -Method Patch `
+    -Uri "http://localhost:8000/api/v1/admin/ai-kill-switch" `
+    -Headers $headers -ContentType "application/json" -Body $body
+
+if ($enabled.enabled -ne $true) { throw "Kill-Switch re-enable was not confirmed" }
+```
+
+After either transition, verify the returned state, re-read with GET, inspect the corresponding audit record, record actor/time/reason/change reference, and perform an approved smoke test. Do not re-enable automatically when the incident clears; require explicit incident-owner approval. Keep the control enabled only when AI generation is approved for service.
+
+#### SEC-08 automated test evidence — 2026-12-18
+
+Targeted regression tests:
+
+```powershell
+python -m pytest -q tests/test_crm119_ai_kill_switch.py
+```
+Result: **5 passed, 2 warnings in 7.21s**.
+
+Coverage includes enabled-state behavior, disabled-state reason handling, fail-closed behavior when the control row is missing, database connection failure, and API HOLD response without invoking the AI pipeline.
+
+These are automated isolated tests; they do not constitute an operational disable/verify/re-enable drill against a running environment. Production Kill-Switch state was not changed. The authorized non-production drill and corresponding audit evidence remain outstanding.
+
+---
+### 13.4. Final DEL-04 handover checklist
+
+- [ ] Approved release/tag, Compose files and immutable image digests recorded.
+- [ ] `POSTGRES_IMAGE` is the same approved major version for `db` and `db-init`; existing volume `PG_VERSION` checked before any major upgrade.
+- [ ] One-command Compose startup executed; four long-running services healthy and `db-init` exited `0` (attach timestamped runtime evidence).
+- [ ] Backend, Operaton and Frontend smoke tests completed.
+- [ ] SEC-08 Kill-Switch GET status checked; authorized disable/verify/re-enable drill completed in a non-production test window, with audit evidence and approval recorded. Do not toggle Production solely to satisfy a checklist.
+- [x] OPS-08 Production Exit Export verified on 2026-12-18: all five datasets non-empty; neutral verifier PASS (exit 0); SQLite integrity_check and foreign_key_check PASS. Evidence and checksum are recorded in [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md). This confirms the exported datasets only, not full-system handover.
+- [x] OPS-04 backup checksum, isolated restore and synthetic ledger replay evidence recorded for isolated test data; RTO/RPO claims remain limited to measured exercises.
+- [ ] `.env`, `.env.production`, credentials, JWT/API keys and tokens are not tracked or staged; `git check-ignore` confirms local env files are ignored.
+- [ ] Local backup dumps, `.ledger.csv`, export ZIPs, neutral SQLite files, verifier JSON and synthetic customer/sample data are not tracked or staged.
+- [ ] Review `git status --short`, `git diff --cached --name-only` and staged diff before every commit; reject any secret or data-bearing artifact.
+- [ ] Off-host backup, monitoring/alerting, owner/on-call and recipient/provider handover evidence are attached or explicitly marked outstanding.
+
+**Review status:** Documentation and procedures are recorded. Runtime health, an executed SEC-08 drill, Production secret readiness, external backup custody and formal Exit Acceptance must only be marked complete when their separate evidence exists.
+
+### Latest isolated restore execution — 2026-12-18
+
+A separate execution of `scripts/restore_db.ps1` used container `crm125-ops04-restore-test`, database `songnhat_copilot`, and PostgreSQL role `postgres`. It did not target Production.
+
+- Backup checksum and `pg_restore --list`: PASS.
+- Restore script: PASS, exit code 0; reported duration 2 seconds.
+- Restored state: 18 tables, 38 knowledge passages, 19 tickets.
+- Synthetic ledger replay: `SYNCED=1; REPLAYED=1; AFFECTED_TARGETS=1`.
+- Target passage `050b813f-b10e-59d3-a454-4b366c5c7541` (`SD700-UM-V3`) was withdrawn; its ledger status was `COMPLETED`.
+- All five restored FK constraints had `convalidated=true`.
+
+This latest execution did not include a separate orphan-row scan or a second replay. The 2-second script duration is not an end-to-end Production RTO measurement. No Production database was restored or modified.
+
+## 14. CRM-125 fresh startup and SEC-08 isolated drill — 2026-12-18
+
+### 14.1. Fresh one-command startup verification
+
+A separate Compose project crm125-smoke was started with an isolated environment file and Compose override. It used dedicated volumes, network, and published ports; it did not reuse Production volumes.
+
+Command executed:
+
+    docker compose -p crm125-smoke --env-file .\.env.crm125-smoke -f .\docker-compose.yml -f .\docker-compose.crm125-smoke.yml up -d --build
+
+Result: PASS.
+
+| Service | Result |
+|---|---|
+| backend | Up, healthy |
+| frontend | Up, healthy |
+| db | Up, healthy |
+| camunda | Up, healthy |
+| db-init | Exited (0), expected one-shot initialization |
+
+Published isolated ports: backend 18000, frontend 18080, Camunda 18088. The isolated database used its dedicated named volume. The override did not mount the host backups directory into the test database container.
+
+This verifies a fresh one-command startup in the isolated environment. It does not establish a fresh Production restart test.
+
+### 14.2. SEC-08 isolated Kill-Switch drill
+
+The drill was performed against the isolated backend at http://localhost:18000, not Production.
+
+- Admin authentication: PASS. The access token remained in the local PowerShell session.
+- Initial Kill-Switch state: enabled.
+- Disable operation: PASS; API returned enabled=false.
+- AI analysis request while disabled: HTTP 503, confirming the endpoint was blocked.
+- Re-enable operation: PASS; API returned enabled=true.
+- Final state check: enabled.
+
+The response body for the blocked request was not captured. A separate audit-log export was not inspected as part of this drill. No Production Kill-Switch state was changed.
+
+### 14.3. Safety boundaries and evidence limitations
+
+- No Production containers were restarted or recreated for this isolated startup test.
+- No Production Kill-Switch toggle was performed.
+- Test environment credentials and secrets remain local and must not be committed.
+- The isolated startup result must not be represented as a Production startup rehearsal.
+- The SEC-08 result confirms HTTP 503 blocking, but does not independently verify the response error code or audit-log record.

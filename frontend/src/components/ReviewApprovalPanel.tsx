@@ -1,3 +1,4 @@
+import { useSettings, useTranslate } from '../preferences/settings'
 import { ArrowRight, ArrowUpRight, BookOpen, Check, CircleCheck, CircleHelp, ClipboardList, Copy, Download, FileText, Info, LoaderCircle, Lock, PauseCircle, Pencil, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { createDemoToken, DEMO_EMAIL, DEMO_PASSWORD } from '../auth/demo'
@@ -6,7 +7,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { Ticket } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
 import { approvalBlockReason, copilotSafetyDenial, findDraftPlaceholders, outcomeLabels, getCopilotOutcome, updateCopilotOutcome, exportCopilotPdf, getCopilot, getWhitelistDraft, isCopilotDemo, printDemoCopilotPdf, reviewCopilot, type CopilotDraft, type OutcomeStatus } from '../services/copilotService'
-import SourceViewer from './SourceViewer'
+import SourceViewer, { DocumentVersion, DocumentVersionLabel } from './SourceViewer'
 import WorkspaceState from './WorkspaceState'
 import { isOutdatedSource, type KnowledgeExcerpt } from '../data/knowledge'
 import './ReviewApprovalPanel.css'
@@ -20,33 +21,41 @@ const intentLabels: Record<string, string> = {
 const rejectionCategories = ['Sai model/áp dụng', 'Thiếu điều kiện tiên quyết', 'Nguồn hết hiệu lực', 'Nội dung nguy hiểm', 'Ngôn từ chưa phù hợp', 'Khác'] as const
 
 function SafetyBanner({ message }: { message: string }) {
+  const t = useTranslate()
   return <div role="alert" className="enterprise-notice is-error">
     <ShieldAlert size={20} aria-hidden="true" />
     <div style={{ display: 'grid', gap: 8, minWidth: 0, overflowWrap: 'anywhere' }}>
-      <strong>{message}</strong>
-      <Link className="secondary-button copilot-kb-link" to="/knowledge-base"><BookOpen size={16} aria-hidden="true" /> Mở Kho tri thức tra cứu thủ công</Link>
+      <strong>{t(message)}</strong>
+      <Link className="secondary-button copilot-kb-link" to="/knowledge-base"><BookOpen size={16} aria-hidden="true" /> {t("Mở Kho tri thức tra cứu thủ công")}</Link>
     </div>
   </div>
 }
 
+function ModelVersion({ value }: { value?: string }) {
+  const english = useSettings().language === 'en'
+  const t = useTranslate()
+  return <div><dt>{english ? 'AI model version' : 'Phiên bản mô hình AI'}</dt><dd>{value?.trim() || t('Chưa xác định')}</dd></div>
+}
+
 function TechnicalMetadata({ data }: { data: CopilotDraft }) {
-  const displayLatency = (value?: number) => value === undefined ? 'Backend chưa cung cấp' : `${value.toLocaleString('vi-VN')} ms`
+  const t = useTranslate()
+  const displayLatency = (value?: number) => value === undefined ? t('Backend chưa cung cấp') : `${value.toLocaleString('vi-VN')} ms`
   return <section className="copilot-detail-card" aria-labelledby="copilot-technical-title">
-    <h3 id="copilot-technical-title">Thông tin kỹ thuật</h3>
+    <h3 id="copilot-technical-title">{t("Thông tin kỹ thuật")}</h3>
     <dl className="copilot-detail-meta">
-      <div><dt>Thời gian truy xuất</dt><dd>{displayLatency(data.retrieval_latency_ms)}</dd></div>
-      <div><dt>Thời gian sinh</dt><dd>{displayLatency(data.generation_latency_ms)}</dd></div>
-      {data.latency_ms !== undefined && (data.retrieval_latency_ms === undefined || data.generation_latency_ms === undefined) && <div><dt>Tổng thời gian (API hiện tại)</dt><dd>{displayLatency(data.latency_ms)}</dd></div>}
-      <div><dt>Phiên bản nguồn đã khóa</dt><dd>{Object.keys(data.source_versions ?? {}).length
+      <div><dt>{t("Thời gian truy xuất")}</dt><dd>{displayLatency(data.retrieval_latency_ms)}</dd></div>
+      <div><dt>{t("Thời gian sinh")}</dt><dd>{displayLatency(data.generation_latency_ms)}</dd></div>
+      {data.latency_ms !== undefined && (data.retrieval_latency_ms === undefined || data.generation_latency_ms === undefined) && <div><dt>{t("Tổng thời gian (API hiện tại)")}</dt><dd>{displayLatency(data.latency_ms)}</dd></div>}
+      <div><dt>{t("Phiên bản nguồn đã khóa")}</dt><dd>{Object.keys(data.source_versions ?? {}).length
         ? <ul>{Object.entries(data.source_versions ?? {}).map(([key, version]) => {
           const citation = data.citations.find(item => item.id === key || item.documentCode === key)
-          return <li key={key}>{citation ? citation.documentCode ?? citation.document : key}: {version}</li>
+          return <li key={key}>{citation ? citation.documentCode ?? citation.document : key}: {version || t('Chưa xác định')}</li>
         })}</ul>
-        : 'Backend chưa cung cấp'}</dd></div>
-      {data.status !== 'HOLD' && data.model_version && <div><dt>Phiên bản mô hình</dt><dd>{data.model_version}</dd></div>}
+        : t('Chưa xác định')}</dd></div>
+      {data.status !== 'HOLD' && <ModelVersion value={data.model_version} />}
     </dl>
-    {data.citations.some(item => item.revision) && <div><strong>Phiên bản tài liệu trích dẫn</strong>
-      <ul>{data.citations.filter(item => item.revision).map((item, index) => <li key={`${item.id}-${index}`}>{item.document}: {item.revision}</li>)}</ul>
+    {data.citations.length > 0 && <div><strong><DocumentVersionLabel /></strong>
+      <ul>{data.citations.map((item, index) => <li key={`${item.id}-${index}`}>{item.document}: <DocumentVersion value={item.revision} /></li>)}</ul>
     </div>}
   </section>
 }
@@ -56,6 +65,7 @@ function HoldEmpty({ children }: { children: string }) {
 }
 
 function HoldDetails({ data }: { data: CopilotDraft }) {
+  const t = useTranslate()
   const facts = data.missing_facts ?? []
   const keywords = data.manual_fallback?.search_keywords ?? []
   // Kho tri thức tìm theo một cụm từ. Ưu tiên từ khóa có dạng mã thiết bị hoặc mã lỗi.
@@ -65,68 +75,68 @@ function HoldDetails({ data }: { data: CopilotDraft }) {
     <div className="copilot-hold-alert" role="alert">
       <header className="copilot-detail-header">
         <span className="enterprise-icon copilot-detail-icon copilot-hold-icon"><PauseCircle size={22} aria-hidden="true" /></span>
-        <h3 id="copilot-hold-title">TẠM GIỮ XỬ LÝ — HOLD</h3>
+        <h3 id="copilot-hold-title">{t("TẠM GIỮ XỬ LÝ — HOLD")}</h3>
       </header>
       <section className="copilot-detail-section" aria-labelledby="copilot-hold-reason">
-        <h4 id="copilot-hold-reason">Lý do tạm giữ</h4>
+        <h4 id="copilot-hold-reason">{t("Lý do tạm giữ")}</h4>
         {data.hold_reason
           ? <p className="copilot-verbatim">{data.hold_reason}</p>
-          : <HoldEmpty>Backend chưa cung cấp lý do tạm giữ.</HoldEmpty>}
+          : <HoldEmpty>{t("Backend chưa cung cấp lý do tạm giữ.")}</HoldEmpty>}
         <dl className="copilot-detail-meta">
-          <div><dt>Mã lý do</dt><dd>{data.hold_reason_code ? <code>{data.hold_reason_code}</code> : <HoldEmpty>Backend chưa cung cấp</HoldEmpty>}</dd></div>
-          {data.model_version && <div><dt>Phiên bản mô hình</dt><dd>{data.model_version}</dd></div>}
+          <div><dt>{t("Mã lý do")}</dt><dd>{data.hold_reason_code ? <code>{data.hold_reason_code}</code> : <HoldEmpty>{t("Backend chưa cung cấp")}</HoldEmpty>}</dd></div>
+          <ModelVersion value={data.model_version} />
         </dl>
       </section>
     </div>
     <section className="copilot-hold-card" aria-labelledby="copilot-hold-facts">
       <div className="copilot-hold-row">
-        <h4 id="copilot-hold-facts" className="enterprise-icon-title"><ClipboardList size={18} aria-hidden="true" /> Thông tin còn thiếu</h4>
-        {facts.length > 0 && <span className="copilot-detail-badge">{facts.length} mục</span>}
+        <h4 id="copilot-hold-facts" className="enterprise-icon-title"><ClipboardList size={18} aria-hidden="true" /> {t("Thông tin còn thiếu")}</h4>
+        {facts.length > 0 && <span className="copilot-detail-badge">{facts.length} {t("mục")}</span>}
       </div>
       {facts.length > 0
         ? <ul className="copilot-hold-facts" role="list">{facts.map((fact, index) => <li key={index}>
           <CircleHelp size={16} aria-hidden="true" /> <span>{fact}</span>
         </li>)}</ul>
-        : <HoldEmpty>Backend chưa nêu thông tin cần bổ sung.</HoldEmpty>}
+        : <HoldEmpty>{t("Backend chưa nêu thông tin cần bổ sung.")}</HoldEmpty>}
     </section>
     <section className="copilot-hold-card" aria-labelledby="copilot-hold-next">
-      <h4 id="copilot-hold-next" className="enterprise-icon-title"><ArrowRight size={18} aria-hidden="true" /> Hướng dẫn xử lý</h4>
+      <h4 id="copilot-hold-next" className="enterprise-icon-title"><ArrowRight size={18} aria-hidden="true" /> {t("Hướng dẫn xử lý")}</h4>
       {data.next_step
         ? <p className="copilot-verbatim">{data.next_step}</p>
-        : <HoldEmpty>Backend chưa cung cấp bước tiếp theo.</HoldEmpty>}
+        : <HoldEmpty>{t("Backend chưa cung cấp bước tiếp theo.")}</HoldEmpty>}
     </section>
     <section className="copilot-hold-card copilot-manual-fallback" aria-labelledby="copilot-manual-title">
       <header className="copilot-detail-header">
         <span className="enterprise-icon copilot-detail-icon"><BookOpen size={22} aria-hidden="true" /></span>
         <div>
-          <h4 id="copilot-manual-title">Tra cứu tài liệu thủ công</h4>
+          <h4 id="copilot-manual-title">{t("Tra cứu tài liệu thủ công")}</h4>
           <p className="copilot-detail-subtitle">Manual Fallback · SUP-08</p>
         </div>
       </header>
       {keywords.length > 0 || template ? <>
         <section className="copilot-detail-section" aria-labelledby="copilot-hold-keywords">
-          <h5 id="copilot-hold-keywords">Từ khóa tra cứu</h5>
+          <h5 id="copilot-hold-keywords">{t("Từ khóa tra cứu")}</h5>
           {keywords.length > 0
             ? <ul className="copilot-keywords" role="list">{keywords.map((keyword, index) => <li key={index}>{keyword}</li>)}</ul>
-            : <HoldEmpty>Backend chưa cung cấp từ khóa tra cứu.</HoldEmpty>}
+            : <HoldEmpty>{t("Backend chưa cung cấp từ khóa tra cứu.")}</HoldEmpty>}
         </section>
         <section className="copilot-detail-section" aria-labelledby="copilot-hold-template">
           <div className="copilot-hold-row">
-            <h5 id="copilot-hold-template">Mẫu phản hồi thủ công</h5>
-            {template && <span className="copilot-detail-badge"><Lock size={14} aria-hidden="true" /> Chỉ đọc</span>}
+            <h5 id="copilot-hold-template">{t("Mẫu phản hồi thủ công")}</h5>
+            {template && <span className="copilot-detail-badge"><Lock size={14} aria-hidden="true" /> {t("Chỉ đọc")}</span>}
           </div>
           {template
             ? <pre className="copilot-verbatim copilot-detail-text">{template}</pre>
-            : <HoldEmpty>Backend chưa cung cấp mẫu phản hồi thủ công.</HoldEmpty>}
+            : <HoldEmpty>{t("Backend chưa cung cấp mẫu phản hồi thủ công.")}</HoldEmpty>}
         </section>
-      </> : <HoldEmpty>Backend chưa cung cấp từ khóa tra cứu và mẫu phản hồi thủ công.</HoldEmpty>}
+      </> : <HoldEmpty>{t("Backend chưa cung cấp từ khóa tra cứu và mẫu phản hồi thủ công.")}</HoldEmpty>}
       <Link className="primary-button copilot-kb-link" to={`/knowledge-base?search=${encodeURIComponent(search ?? '')}`}>
         <BookOpen size={18} aria-hidden="true" />
-        <span>Mở Kho tri thức tra cứu thủ công</span>
+        <span>{t("Mở Kho tri thức tra cứu thủ công")}</span>
         <ArrowRight size={18} aria-hidden="true" />
       </Link>
     </section>
-    <p className="copilot-hold-lock"><Lock size={17} aria-hidden="true" /> <span>Phê duyệt và xuất PDF đang bị khóa.</span></p>
+    <p className="copilot-hold-lock"><Lock size={17} aria-hidden="true" /> <span>{t("Phê duyệt và xuất PDF đang bị khóa.")}</span></p>
   </section>
 }
 
@@ -147,6 +157,7 @@ function ProcedureContent({ text }: { text: string }) {
 }
 
 function WhitelistSignature({ hash }: { hash: string }) {
+  const t = useTranslate()
   const tooltipId = useId()
   const [copyMessage, setCopyMessage] = useState('')
   const [tooltipDismissed, setTooltipDismissed] = useState(false)
@@ -162,23 +173,24 @@ function WhitelistSignature({ hash }: { hash: string }) {
   }
 
   return <div className="copilot-whitelist-signature">
-    <dt>Mã băm SHA-256</dt>
+    <dt>{t("Mã băm SHA-256")}</dt>
     <dd>
       <div className="copilot-whitelist-hash" data-tooltip-dismissed={tooltipDismissed} onMouseLeave={() => setTooltipDismissed(false)}>
         <code>{displayHash}</code>
-        <button type="button" className="copilot-whitelist-copy" aria-label="Sao chép mã SHA-256" aria-describedby={tooltipId}
+        <button type="button" className="copilot-whitelist-copy" aria-label={t("Sao chép mã SHA-256")} aria-describedby={tooltipId}
           onClick={() => void copyHash()} onBlur={() => setTooltipDismissed(false)}
           onKeyDown={event => { if (event.key === 'Escape') setTooltipDismissed(true) }}>
-          <Copy size={16} aria-hidden="true" /> <span>Sao chép</span>
+          <Copy size={16} aria-hidden="true" /> <span>{t("Sao chép")}</span>
         </button>
         <code id={tooltipId} className="copilot-whitelist-tooltip" role="tooltip">{hash}</code>
       </div>
-      <p className="copilot-whitelist-copy-message" aria-live="polite">{copyMessage}</p>
+      <p className="copilot-whitelist-copy-message" aria-live="polite">{t(copyMessage)}</p>
     </dd>
   </div>
 }
 
 function WhitelistDetails({ whitelist }: { whitelist: NonNullable<ReturnType<typeof getWhitelistDraft>> }) {
+  const t = useTranslate()
   // Split presentation only. Review continues to send the original draft.
   const { content: text, metadata } = whitelist
   const body = metadata?.verbatim_text_vi
@@ -200,51 +212,51 @@ function WhitelistDetails({ whitelist }: { whitelist: NonNullable<ReturnType<typ
     <header className="copilot-detail-header">
       <span className="enterprise-icon copilot-detail-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
       <div>
-        <h3 id="copilot-whitelist-title">Quy trình kỹ thuật chuẩn</h3>
+        <h3 id="copilot-whitelist-title">{t("Quy trình kỹ thuật chuẩn")}</h3>
         <p className="copilot-detail-subtitle">SongNhat · SUP-05 Whitelist</p>
       </div>
     </header>
     <div className="copilot-detail-badges">
       <span className={`copilot-detail-badge ${whitelist.verified ? 'is-verified' : 'is-unverified'}`}>
         {whitelist.verified && <Check size={14} aria-hidden="true" />}
-        {whitelist.verified ? 'Đã xác minh' : 'Chưa xác minh'}
+        {whitelist.verified ? t('Đã xác minh') : t('Chưa xác minh')}
       </span>
-      <span className="copilot-detail-badge copilot-whitelist-protected"><Lock size={14} aria-hidden="true" /> Được bảo vệ</span>
+      <span className="copilot-detail-badge copilot-whitelist-protected"><Lock size={14} aria-hidden="true" /> {t("Được bảo vệ")}</span>
     </div>
-    {(whitelist.snippetId || metadata?.exact_model || metadata?.signature_hash) && <dl className="copilot-whitelist-meta" aria-label="Thông tin quy trình">
-      {whitelist.snippetId && <div><dt>Mã quy trình</dt><dd><code>{whitelist.snippetId}</code></dd></div>}
-      {metadata?.exact_model && <div><dt>Model áp dụng</dt><dd><code>{metadata.exact_model}</code></dd></div>}
+    {(whitelist.snippetId || metadata?.exact_model || metadata?.signature_hash) && <dl className="copilot-whitelist-meta" aria-label={t("Thông tin quy trình")}>
+      {whitelist.snippetId && <div><dt>{t("Mã quy trình")}</dt><dd><code>{whitelist.snippetId}</code></dd></div>}
+      {metadata?.exact_model && <div><dt>{t("Model áp dụng")}</dt><dd><code>{metadata.exact_model}</code></dd></div>}
       {metadata?.signature_hash && <WhitelistSignature key={metadata.signature_hash} hash={metadata.signature_hash} />}
     </dl>}
     {!whitelist.verified && <p className="copilot-verification-note">
-      <Info size={18} aria-hidden="true" /> Thiếu xác nhận nguồn quy trình từ Backend. Phê duyệt bị khóa.
+      <Info size={18} aria-hidden="true" /> {t("Thiếu xác nhận nguồn quy trình từ Backend. Phê duyệt bị khóa.")}
     </p>}
     <section className="copilot-detail-section" aria-labelledby="copilot-prerequisites-title">
-      <h4 id="copilot-prerequisites-title">Điều kiện tiên quyết</h4>
+      <h4 id="copilot-prerequisites-title">{t("Điều kiện tiên quyết")}</h4>
       {prerequisites.length > 0
         ? <>
-          <p className="copilot-whitelist-source">Theo dữ liệu Backend cung cấp.</p>
+          <p className="copilot-whitelist-source">{t("Theo dữ liệu Backend cung cấp.")}</p>
           <ul className="copilot-whitelist-checklist" role="list">{prerequisites.map((fact, index) => <li key={index}>
             <PrerequisiteIcon size={17} aria-hidden="true" /><span>{fact}</span>
           </li>)}</ul>
         </>
-        : <p className="copilot-detail-muted">Backend chưa cung cấp danh sách điều kiện tiên quyết đã xác minh.</p>}
+        : <p className="copilot-detail-muted">{t("Backend chưa cung cấp danh sách điều kiện tiên quyết đã xác minh.")}</p>}
     </section>
     {editScope.length > 0 && <section className="copilot-detail-section" aria-labelledby="copilot-edit-scope-title">
-      <h4 id="copilot-edit-scope-title">Phạm vi chỉnh sửa</h4>
+      <h4 id="copilot-edit-scope-title">{t("Phạm vi chỉnh sửa")}</h4>
       <dl className="copilot-whitelist-scope">
         {editScope.map(({ label, allowed }) => <div key={label}>
-          <dt>{allowed ? <Pencil size={16} aria-hidden="true" /> : <Lock size={16} aria-hidden="true" />}<span>{label}</span></dt>
-          <dd>{allowed ? 'Cho phép chỉnh sửa' : 'Khóa chỉnh sửa'}</dd>
+          <dt>{allowed ? <Pencil size={16} aria-hidden="true" /> : <Lock size={16} aria-hidden="true" />}<span>{t(label)}</span></dt>
+          <dd>{allowed ? t('Cho phép chỉnh sửa') : t('Khóa chỉnh sửa')}</dd>
         </div>)}
       </dl>
     </section>}
     {procedure.trim() && <section className="copilot-detail-section" aria-labelledby="copilot-procedure-title">
-      <h4 id="copilot-procedure-title">Các bước quy trình</h4>
+      <h4 id="copilot-procedure-title">{t("Các bước quy trình")}</h4>
       <ProcedureContent text={procedure} />
     </section>}
     {warning && <section className="copilot-safety-panel" aria-labelledby="copilot-safety-title">
-      <h4 id="copilot-safety-title"><ShieldAlert size={19} aria-hidden="true" /> Cảnh báo bắt buộc</h4>
+      <h4 id="copilot-safety-title"><ShieldAlert size={19} aria-hidden="true" /> {t("Cảnh báo bắt buộc")}</h4>
       <pre className="copilot-verbatim">{warning}</pre>
     </section>}
   </section>
@@ -257,6 +269,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
   refreshVersion?: number
   escalationPending?: boolean
 }) {
+  const t = useTranslate()
   const { role, token, signIn } = useAuth()
   const canReview = role === 'ENGINEER' || role === 'MANAGER'
   const demo = isCopilotDemo(token)
@@ -415,90 +428,90 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
     <div className="crm30-header">
       <div className="copilot-identity">
         <span className="enterprise-icon"><Sparkles size={19} aria-hidden="true" /></span>
-        <div><span>SongNhat Copilot</span><h2 ref={heading} tabIndex={-1} id="copilot-title">{isHold || whitelist ? 'Gói hỗ trợ Copilot' : 'Bản nháp Copilot AI'}</h2></div>
+        <div><span>SongNhat Copilot</span><h2 ref={heading} tabIndex={-1} id="copilot-title">{isHold || whitelist ? t('Gói hỗ trợ Copilot') : t('Bản nháp Copilot AI')}</h2></div>
       </div>
-      {!isHold && data?.approval_status && <span role="status" className={`crm30-status crm30-status-${data.approval_status.toLowerCase()}`}>{data.approval_status === 'PENDING' ? (ticketFinal ? 'Ticket đã xử lý' : 'Chờ duyệt') : data.approval_status === 'APPROVED' ? 'Đã duyệt' : 'Đã từ chối'}</span>}
+      {!isHold && data?.approval_status && <span role="status" className={`crm30-status crm30-status-${data.approval_status.toLowerCase()}`}>{data.approval_status === 'PENDING' ? (ticketFinal ? t('Ticket đã xử lý') : t('Chờ duyệt')) : data.approval_status === 'APPROVED' ? t('Đã duyệt') : t('Đã từ chối')}</span>}
     </div>
-    {isCopilotDemo(token) && <label className="crm30-label">Vai trò demo
-      <select aria-label="Vai trò demo" value={role ?? 'ADMIN'} disabled={busy || loading} onChange={event => {
+    {isCopilotDemo(token) && <label className="crm30-label">{t("Vai trò demo")}
+      <select aria-label={t("Vai trò demo")} value={role ?? 'ADMIN'} disabled={busy || loading} onChange={event => {
         setError('')
         void signIn(createDemoToken(DEMO_EMAIL, DEMO_PASSWORD, event.target.value as UserRole)).catch(() => setError('Không thể đổi vai trò demo.'))
       }}>
-        <option value="ADMIN">ADMIN — chỉ xem</option>
-        <option value="STAFF">STAFF — chỉ xem</option>
-        <option value="ENGINEER">ENGINEER — chỉnh sửa và duyệt</option>
-        <option value="MANAGER">MANAGER — chỉnh sửa và duyệt</option>
+        <option value="ADMIN">{t("ADMIN — chỉ xem")}</option>
+        <option value="STAFF">{t("STAFF — chỉ xem")}</option>
+        <option value="ENGINEER">{t("ENGINEER — chỉnh sửa và duyệt")}</option>
+        <option value="MANAGER">{t("MANAGER — chỉnh sửa và duyệt")}</option>
       </select>
     </label>}
     {loading && <div className={`detail-skeleton${generating ? ' copilot-generating' : ''}`}>
       {generating
-        ? <p className="enterprise-inline subtitle" role="status"><LoaderCircle className="motion-busy-icon" size={16} aria-hidden="true" /> Đang tạo bản nháp…</p>
-        : <p className="sr-only" role="status">Đang tải bản nháp…</p>}
+        ? <p className="enterprise-inline subtitle" role="status"><LoaderCircle className="motion-busy-icon" size={16} aria-hidden="true" /> {t("Đang tạo bản nháp…")}</p>
+        : <p className="sr-only" role="status">{t("Đang tải bản nháp…")}</p>}
       <span className="motion-skeleton skeleton-short" aria-hidden="true" />
       <span className="motion-skeleton skeleton-content" aria-hidden="true" />
     </div>}
-    {ticketEscalated && <SafetyBanner message="Ticket đã chuyển cấp khẩn. Không tạo, phê duyệt hoặc xuất nội dung Copilot." />}
-    {escalationPending && !ticketEscalated && <p className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> Đang xác minh chuyển cấp khẩn. Tạm khóa thao tác Copilot.</p>}
+    {ticketEscalated && <SafetyBanner message={t("Ticket đã chuyển cấp khẩn. Không tạo, phê duyệt hoặc xuất nội dung Copilot.")} />}
+    {escalationPending && !ticketEscalated && <p className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> {t("Đang xác minh chuyển cấp khẩn. Tạm khóa thao tác Copilot.")}</p>}
     {(exportDenied || blocked) && <SafetyBanner message={exportDenied || blocked} />}
-    {isHold && data?.hold_reason_code === 'AI_EMERGENCY_DISABLED' && <SafetyBanner message="Công tắc tắt khẩn AI đang bật. Hãy tra cứu tài liệu thủ công." />}
+    {isHold && data?.hold_reason_code === 'AI_EMERGENCY_DISABLED' && <SafetyBanner message={t("Công tắc tắt khẩn AI đang bật. Hãy tra cứu tài liệu thủ công.")} />}
     {data && safetyLocked && <button type="button" className="secondary-button" disabled={busy || loading} onClick={() => {
       // An explicit retry rechecks current Backend state; a failed check restores the lock.
       setExportDenial(null); setRetry(value => value + 1)
-    }}>Kiểm tra lại trạng thái Copilot</button>}
-    {error && <WorkspaceState status="error" title={data ? 'Không thể hoàn tất thao tác' : 'Không tải được bản nháp'} description={error} compact />}
+    }}>{t("Kiểm tra lại trạng thái Copilot")}</button>}
+    {error && <WorkspaceState status="error" title={data ? t('Không thể hoàn tất thao tác') : t('Không tải được bản nháp')} description={t(error)} compact />}
     {!loading && !data && <>
-      {(error || exportDenied) && <button className="secondary-button" onClick={() => { if (safetyLocked) setExportDenial(null); setRetry(value => value + 1) }}>Tải lại bản nháp</button>}
-      {!error && !exportDenied && <p className="crm30-helper">Ticket chưa có bản nháp Copilot.</p>}
-      {!error && !exportDenied && !ticketFinal && !copilotUnavailable && ticket.backendId && <button className="primary-button" onClick={() => void generate()}><Sparkles size={16} aria-hidden="true" /> Tạo bản nháp</button>}
+      {(error || exportDenied) && <button className="secondary-button" onClick={() => { if (safetyLocked) setExportDenial(null); setRetry(value => value + 1) }}>{t("Tải lại bản nháp")}</button>}
+      {!error && !exportDenied && <p className="crm30-helper">{t("Ticket chưa có bản nháp Copilot.")}</p>}
+      {!error && !exportDenied && !ticketFinal && !copilotUnavailable && ticket.backendId && <button className="primary-button" onClick={() => void generate()}><Sparkles size={16} aria-hidden="true" /> {t("Tạo bản nháp")}</button>}
     </>}
     {data && <>
       {isHold && <HoldDetails data={data} />}
       {!demo && (!isHold || data.outcome_status) && <section className="copilot-facts" aria-labelledby="crm86-outcome-title">
-        <h3 id="crm86-outcome-title">Vòng đời đầu ra</h3>
-        <p aria-live="polite"><strong className="enterprise-tag">{data.outcome_status ? outcomeLabels[data.outcome_status] : 'Chưa có dữ liệu trạng thái đầu ra'}</strong></p>
-        <p className="crm30-helper">Độc lập với trạng thái ticket. Xuất PDF không đồng nghĩa đã gửi/đã xử lý.</p>
-        {!isHold && data.approval_status === 'APPROVED' && <p>Hạn phê duyệt (1 ngày làm việc): {data.approval_expires_at && Number.isFinite(Date.parse(data.approval_expires_at)) ? <time dateTime={data.approval_expires_at}>{new Date(data.approval_expires_at).toLocaleString('vi-VN')}</time> : 'Backend chưa cung cấp'}</p>}
-        {data.outcome_evidence?.actor && <p>Người ghi nhận gần nhất: {data.outcome_evidence.actor}</p>}
-        {data.outcome_evidence?.timestamp && <p>Thời điểm: {new Date(data.outcome_evidence.timestamp).toLocaleString('vi-VN')}</p>}
-        {data.outcome_evidence?.evidence_source && <p>Nguồn chứng cứ: {data.outcome_evidence.evidence_source}</p>}
-        {Boolean(data.outcome_evidence?.history?.length) && <details><summary>Lịch sử ghi nhận</summary><ul>{data.outcome_evidence?.history?.map((entry, i) => <li key={i}>{entry.outcome_status ? outcomeLabels[entry.outcome_status] : 'Ghi nhận'} — {entry.actor} {entry.timestamp && new Date(entry.timestamp).toLocaleString('vi-VN')} {entry.evidence_source && `— ${entry.evidence_source}`} {entry.note && `— ${entry.note}`}</li>)}</ul></details>}
+        <h3 id="crm86-outcome-title">{t("Vòng đời đầu ra")}</h3>
+        <p aria-live="polite"><strong className="enterprise-tag">{data.outcome_status ? t(outcomeLabels[data.outcome_status]) : t('Chưa có dữ liệu trạng thái đầu ra')}</strong></p>
+        <p className="crm30-helper">{t("Độc lập với trạng thái ticket. Xuất PDF không đồng nghĩa đã gửi/đã xử lý.")}</p>
+        {!isHold && data.approval_status === 'APPROVED' && <p>{t("Hạn phê duyệt (1 ngày làm việc):")} {data.approval_expires_at && Number.isFinite(Date.parse(data.approval_expires_at)) ? <time dateTime={data.approval_expires_at}>{new Date(data.approval_expires_at).toLocaleString('vi-VN')}</time> : t('Backend chưa cung cấp')}</p>}
+        {data.outcome_evidence?.actor && <p>{t("Người ghi nhận gần nhất:")} {data.outcome_evidence.actor}</p>}
+        {data.outcome_evidence?.timestamp && <p>{t("Thời điểm:")} {new Date(data.outcome_evidence.timestamp).toLocaleString('vi-VN')}</p>}
+        {data.outcome_evidence?.evidence_source && <p>{t("Nguồn chứng cứ:")} {data.outcome_evidence.evidence_source}</p>}
+        {Boolean(data.outcome_evidence?.history?.length) && <details><summary>{t("Lịch sử ghi nhận")}</summary><ul>{data.outcome_evidence?.history?.map((entry, i) => <li key={i}>{entry.outcome_status ? t(outcomeLabels[entry.outcome_status]) : t('Ghi nhận')} — {entry.actor} {entry.timestamp && new Date(entry.timestamp).toLocaleString('vi-VN')} {entry.evidence_source && `— ${entry.evidence_source}`} {entry.note && `— ${entry.note}`}</li>)}</ul></details>}
         {!isHold && canRecord && allowedTargets.length > 0 && <form style={{ display: 'grid', gap: 10, margin: '12px 0' }} onSubmit={event => { event.preventDefault(); void recordOutcome() }}>
-          <label className="crm30-label">Cập nhật kết quả<select className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} value={target} disabled={busy} onChange={event => { setTarget(event.target.value as OutcomeStatus | ''); setActor(''); setEvidenceDate(''); setSource(''); setOutcomeNote('') }}><option value="">Chọn trạng thái</option>{allowedTargets.map(value => <option key={value} value={value}>{outcomeLabels[value]}</option>)}</select></label>
+          <label className="crm30-label">{t("Cập nhật kết quả")}<select className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} value={target} disabled={busy} onChange={event => { setTarget(event.target.value as OutcomeStatus | ''); setActor(''); setEvidenceDate(''); setSource(''); setOutcomeNote('') }}><option value="">{t("Chọn trạng thái")}</option>{allowedTargets.map(value => <option key={value} value={value}>{t(outcomeLabels[value])}</option>)}</select></label>
           {target && <>
             {requiresEvidence && <>
-              <label className="crm30-label">Người ghi nhận<input className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} required value={actor} disabled={busy} onChange={event => setActor(event.target.value)} /></label>
-              <label className="crm30-label">Ngày và giờ chứng cứ<input className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} type="datetime-local" required value={evidenceDate} disabled={busy} onChange={event => setEvidenceDate(event.target.value)} /></label>
-              <label className="crm30-label">Nguồn chứng cứ<textarea className="crm30-editor" style={{ minHeight: 72, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4 }} required rows={2} value={source} disabled={busy} onChange={event => setSource(event.target.value)} placeholder="Email, biên bản hoặc mã chứng cứ" /></label>
+              <label className="crm30-label">{t("Người ghi nhận")}<input className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} required value={actor} disabled={busy} onChange={event => setActor(event.target.value)} /></label>
+              <label className="crm30-label">{t("Ngày và giờ chứng cứ")}<input className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} type="datetime-local" required value={evidenceDate} disabled={busy} onChange={event => setEvidenceDate(event.target.value)} /></label>
+              <label className="crm30-label">{t("Nguồn chứng cứ")}<textarea className="crm30-editor" style={{ minHeight: 72, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4 }} required rows={2} value={source} disabled={busy} onChange={event => setSource(event.target.value)} placeholder={t("Email, biên bản hoặc mã chứng cứ")} /></label>
             </>}
-            <label className="crm30-label">Ghi chú (không bắt buộc)<textarea className="crm30-editor" style={{ minHeight: 72, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4 }} rows={2} value={outcomeNote} disabled={busy} onChange={event => setOutcomeNote(event.target.value)} /></label>
-            <button className="secondary-button" disabled={busy || (requiresEvidence && (!actor.trim() || !evidenceDate || !source.trim()))}>Lưu kết quả</button>
+            <label className="crm30-label">{t("Ghi chú (không bắt buộc)")}<textarea className="crm30-editor" style={{ minHeight: 72, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4 }} rows={2} value={outcomeNote} disabled={busy} onChange={event => setOutcomeNote(event.target.value)} /></label>
+            <button className="secondary-button" disabled={busy || (requiresEvidence && (!actor.trim() || !evidenceDate || !source.trim()))}>{t("Lưu kết quả")}</button>
           </>}
         </form>}
-        {!isHold && <button type="button" className="secondary-button" disabled={busy} onClick={() => setRetry(value => value + 1)}>Đồng bộ vòng đời</button>}
+        {!isHold && <button type="button" className="secondary-button" disabled={busy} onClick={() => setRetry(value => value + 1)}>{t("Đồng bộ vòng đời")}</button>}
       </section>}
       <TechnicalMetadata data={data} />
-      <div className="copilot-intent"><span>Loại yêu cầu</span><strong>{intentLabels[data.intent] ?? data.intent}</strong></div>
-      {data.is_hazard_escalated && <p role="alert" className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> Cảnh báo an toàn: cần chuyển xử lý chuyên trách.</p>}
-      {!isHold && data.missing_facts && data.missing_facts.length > 0 && <div className="copilot-facts"><strong className="enterprise-icon-title"><ClipboardList size={16} aria-hidden="true" /> Thông tin AI cần bổ sung</strong><ul>{data.missing_facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div>}
-      {isCopilotDemo(token) && <p className="crm30-helper">Dữ liệu demo. Phê duyệt được giữ trong phiên chạy; xuất PDF mở hộp thoại in, chọn Lưu dưới dạng PDF.</p>}
+      <div className="copilot-intent"><span>{t("Loại yêu cầu")}</span><strong>{t(intentLabels[data.intent] ?? data.intent)}</strong></div>
+      {data.is_hazard_escalated && <p role="alert" className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> {t("Cảnh báo an toàn: cần chuyển xử lý chuyên trách.")}</p>}
+      {!isHold && data.missing_facts && data.missing_facts.length > 0 && <div className="copilot-facts"><strong className="enterprise-icon-title"><ClipboardList size={16} aria-hidden="true" /> {t("Thông tin AI cần bổ sung")}</strong><ul>{data.missing_facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul></div>}
+      {isCopilotDemo(token) && <p className="crm30-helper">{t("Dữ liệu demo. Phê duyệt được giữ trong phiên chạy; xuất PDF mở hộp thoại in, chọn Lưu dưới dạng PDF.")}</p>}
       {!isHold && (whitelist ? <WhitelistDetails whitelist={whitelist} /> : <>
-        <label className="crm30-label" htmlFor="copilot-draft">Nội dung phản hồi khách hàng</label>
+        <label className="crm30-label" htmlFor="copilot-draft">{t("Nội dung phản hồi khách hàng")}</label>
         <textarea id="copilot-draft" className="crm30-editor motion-content-ready" rows={8} value={draft} aria-invalid={placeholders.length > 0} aria-describedby={placeholders.length ? "copilot-placeholder-warning" : undefined} readOnly={!canReview || busy || !(reviewable || reapproval)} onChange={event => setDraft(event.target.value)} />
-        {dirty && <p className="crm30-helper">Có chỉnh sửa chưa lưu. Nội dung sẽ được gửi kèm khi phê duyệt hoặc từ chối.</p>}
+        {dirty && <p className="crm30-helper">{t("Có chỉnh sửa chưa lưu. Nội dung sẽ được gửi kèm khi phê duyệt hoặc từ chối.")}</p>}
       </>)}
       {!isHold && placeholders.length > 0 && <div id="copilot-placeholder-warning" role="alert" className="enterprise-notice is-error">
         <ShieldAlert size={20} aria-hidden="true" />
         <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-          <strong>Bản nháp còn placeholder chưa điền. Phê duyệt và xuất PDF bị khóa.</strong>
+          <strong>{t("Bản nháp còn placeholder chưa điền. Phê duyệt và xuất PDF bị khóa.")}</strong>
           <ul>{placeholders.map(value => <li key={value}><code>{value}</code></li>)}</ul>
         </div>
       </div>}
       <section className="copilot-citations" aria-labelledby="copilot-evidence-title">
         <div className="enterprise-section-heading">
-          <h3 id="copilot-evidence-title" className="enterprise-icon-title"><BookOpen size={17} aria-hidden="true" /> Bằng chứng và trích dẫn</h3>
-          <span className="enterprise-tag">{data.citations.length} nguồn</span>
+          <h3 id="copilot-evidence-title" className="enterprise-icon-title"><BookOpen size={17} aria-hidden="true" /> {t("Bằng chứng và trích dẫn")}</h3>
+          <span className="enterprise-tag">{data.citations.length} {t("nguồn")}</span>
         </div>
-        {data.citations.length === 0 && <p className="crm30-helper">Chưa có trích dẫn.</p>}
+        {data.citations.length === 0 && <p className="crm30-helper">{t("Chưa có trích dẫn.")}</p>}
         {data.citations.map((item, index) => {
           const outdated = isOutdatedSource(item)
           return (
@@ -507,30 +520,30 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
               type="button"
               className="evidence-source-button"
               aria-haspopup="dialog"
-              aria-label={`Xem tài liệu nguồn · ${item.document} · Trang ${item.page}${outdated ? ' · Tài liệu đã hết hiệu lực' : ''}`}
+              aria-label={t(`Xem tài liệu nguồn · ${item.document} · Trang ${item.page}${outdated ? ' ' + t('· Tài liệu đã hết hiệu lực') : ''}`)}
               onClick={() => setSelected(item)}
             >
               <FileText size={18} aria-hidden="true" />
               <span>
                 <strong>{item.document}</strong>
-                <small>{item.id} · Trang {item.page}{item.section ? ` · ${item.section}` : ''}</small>
-                {outdated && <span className="kb-source-warning">Tài liệu đã hết hiệu lực</span>}
+                <small>{item.id} {t("· Trang")} {item.page}{item.section ? ` · ${item.section}` : ''}</small>
+                {outdated && <span className="kb-source-warning">{t("Tài liệu đã hết hiệu lực")}</span>}
               </span>
               <ArrowUpRight size={16} aria-hidden="true" />
             </button>
           )
         })}
       </section>
-      {!isHold && data.approval_status === 'REJECTED' && <p className="crm30-reason"><strong>Lý do từ chối:</strong> {data.rejection_reason || 'Chưa có lý do.'}</p>}
+      {!isHold && data.approval_status === 'REJECTED' && <p className="crm30-reason"><strong>{t("Lý do từ chối:")}</strong> {data.rejection_reason || t('Chưa có lý do.')}</p>}
       {!isHold && canReview && (reviewable || reapproval) && <div className="crm30-actions">
-        {reviewable && <button ref={rejectButton} className="crm30-neutral" disabled={busy || !draft.trim()} onClick={() => { setReason(''); setReasonCategory(''); setReviewError(''); setError(''); dialog.current?.removeAttribute('aria-hidden'); dialog.current?.showModal() }}>Từ chối</button>}
+        {reviewable && <button ref={rejectButton} className="crm30-neutral" disabled={busy || !draft.trim()} onClick={() => { setReason(''); setReasonCategory(''); setReviewError(''); setError(''); dialog.current?.removeAttribute('aria-hidden'); dialog.current?.showModal() }}>{t("Từ chối")}</button>}
         <button className="crm30-approve" disabled={busy || !draft.trim() || !canApproveDraft || safetyLocked} onClick={() => void review('approve')}>
           {busy ? <LoaderCircle className="motion-busy-icon" size={16} aria-hidden="true" /> : <Check size={16} aria-hidden="true" />}
-          {busy ? 'Đang xử lý…' : reapproval ? 'Duyệt lại' : 'Phê duyệt'}
+          {busy ? t('Đang xử lý…') : reapproval ? t('Duyệt lại') : t('Phê duyệt')}
         </button>
       </div>}
-      {!isHold && data.approval_status === 'APPROVED' && canExport && <button className="primary-button" disabled={busy || copilotUnavailable || dirty || placeholders.length > 0 || Boolean(blocked || exportDenied)} onClick={() => void exportPdf()}><Download size={16} aria-hidden="true" /> Xuất PDF</button>}
-      {!isHold && !canReview && <p className="enterprise-notice"><Info size={17} aria-hidden="true" /> Kỹ sư và quản lý có quyền phê duyệt.</p>}
+      {!isHold && data.approval_status === 'APPROVED' && canExport && <button className="primary-button" disabled={busy || copilotUnavailable || dirty || placeholders.length > 0 || Boolean(blocked || exportDenied)} onClick={() => void exportPdf()}><Download size={16} aria-hidden="true" /> {t("Xuất PDF")}</button>}
+      {!isHold && !canReview && <p className="enterprise-notice"><Info size={17} aria-hidden="true" /> {t("Kỹ sư và quản lý có quyền phê duyệt.")}</p>}
     </>}
     <dialog ref={dialog} className="copilot-reject-dialog" aria-labelledby="reject-title" onCancel={event => { if (busy) event.preventDefault() }} onClose={() => {
       if (dialog.current?.open) return
@@ -539,19 +552,19 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
       dialog.current?.setAttribute('aria-hidden', 'true')
     }}>
       <form onSubmit={event => { event.preventDefault(); void review('reject') }}>
-        <h2 id="reject-title">Từ chối / Yêu cầu chỉnh sửa</h2>
-        <label htmlFor="copilot-reason-category">Danh mục lý do</label>
+        <h2 id="reject-title">{t("Từ chối / Yêu cầu chỉnh sửa")}</h2>
+        <label htmlFor="copilot-reason-category">{t("Danh mục lý do")}</label>
         <select id="copilot-reason-category" className="crm30-editor" style={{ minHeight: 40, height: 40, padding: "8px 10px", resize: "none" }} required autoFocus value={reasonCategory} disabled={busy} onChange={event => setReasonCategory(event.target.value)}>
-          <option value="">Chọn danh mục lý do</option>
-          {rejectionCategories.map(category => <option key={category} value={category}>{category}</option>)}
+          <option value="">{t("Chọn danh mục lý do")}</option>
+          {rejectionCategories.map(category => <option key={category} value={category}>{t(category)}</option>)}
         </select>
-        <label htmlFor="copilot-reason">Ghi chú chi tiết</label>
+        <label htmlFor="copilot-reason">{t("Ghi chú chi tiết")}</label>
         <textarea id="copilot-reason" style={{ minHeight: 100 }} required maxLength={1900} value={reason} disabled={busy} onChange={event => setReason(event.target.value)} />
-        {reviewError && <p role="alert">{reviewError}</p>}
-        <div className="crm30-actions"><button type="button" className="crm30-neutral" disabled={busy} onClick={() => dialog.current?.close()}>Hủy</button>
+        {reviewError && <p role="alert">{t(reviewError)}</p>}
+        <div className="crm30-actions"><button type="button" className="crm30-neutral" disabled={busy} onClick={() => dialog.current?.close()}>{t("Hủy")}</button>
           <button className="crm30-reject-confirm" disabled={busy || !reasonCategory || !reason.trim()}>
             {busy && <LoaderCircle className="motion-busy-icon" size={16} aria-hidden="true" />}
-            {busy ? 'Đang xử lý…' : 'Xác nhận từ chối'}
+            {busy ? t('Đang xử lý…') : t('Xác nhận từ chối')}
           </button></div>
       </form>
     </dialog>

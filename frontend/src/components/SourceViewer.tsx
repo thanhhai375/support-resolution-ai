@@ -1,3 +1,4 @@
+import { useSettings, useTranslate } from '../preferences/settings'
 import { BookOpen, X } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
@@ -11,14 +12,27 @@ export type DatedKnowledgeExcerpt = KnowledgeExcerpt & {
   sourceUpdatedAt?: string
 }
 
+export function DocumentVersionLabel() {
+  return useSettings().language === 'en' ? 'Document version' : 'Phiên bản tài liệu'
+}
+
+export function DocumentVersion({ value }: { value?: string | number | null }) {
+  const t = useTranslate()
+  // Keep a single original prefix and preserve identifiers such as REV-02 and FW v2.14.
+  const version = String(value ?? '').trim()
+    .replace(/^(?:(?:rev(?:ision)?|version)\.?\s+)+(?=(?:rev(?:ision)?|version)\.?\s+)/i, '')
+  return version || t('Chưa xác định')
+}
+
 const sourceDate = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' })
 
 function SourceDate({ label, value }: { label: string; value?: string }) {
+  const t = useTranslate()
   const timestamp = value ? Date.parse(value) : NaN
   return (
     <div>
-      <dt>{label}</dt>
-      <dd>{Number.isNaN(timestamp) ? 'Chưa có ngày nguồn' : <time dateTime={value}>{sourceDate.format(timestamp)}</time>}</dd>
+      <dt>{t(label)}</dt>
+      <dd>{Number.isNaN(timestamp) ? t('Chưa có ngày nguồn') : <time dateTime={value}>{sourceDate.format(timestamp)}</time>}</dd>
     </div>
   )
 }
@@ -36,17 +50,18 @@ function SupersessionLink({ reference, onFollow }: { reference: string; onFollow
 }
 
 export function SourceFreshness({ excerpt, onFollow }: { excerpt: DatedKnowledgeExcerpt; onFollow?: () => void }) {
+  const t = useTranslate()
   const status = excerpt.status?.trim().toLowerCase()
   const label = status === 'current' ? 'Current' : status === 'superseded' ? 'Superseded'
     : status === 'withdrawn' ? 'Withdrawn' : 'Chưa rõ hiệu lực'
   const tone = status === 'current' ? 'is-success' : status === 'superseded' || status === 'withdrawn' ? 'kb-outdated' : ''
   return (
     <dl className="kb-source-meta">
-      <div><dt>Hiệu lực nguồn</dt><dd><span className={`enterprise-tag ${tone}`}>{label}</span></dd></div>
-      <SourceDate label="Ngày trích xuất" value={excerpt.extractedAt} />
-      <SourceDate label="Ngày cập nhật nguồn" value={excerpt.sourceUpdatedAt} />
+      <div><dt>{t("Hiệu lực nguồn")}</dt><dd><span className={`enterprise-tag ${tone}`}>{t(label)}</span></dd></div>
+      <SourceDate label={t("Ngày trích xuất")} value={excerpt.extractedAt} />
+      <SourceDate label={t("Ngày cập nhật nguồn")} value={excerpt.sourceUpdatedAt} />
       {excerpt.supersessionRef?.trim() && (
-        <div><dt>Tài liệu thay thế</dt><dd><SupersessionLink reference={excerpt.supersessionRef} onFollow={onFollow} /></dd></div>
+        <div><dt>{t("Tài liệu thay thế")}</dt><dd><SupersessionLink reference={excerpt.supersessionRef} onFollow={onFollow} /></dd></div>
       )}
     </dl>
   )
@@ -70,6 +85,7 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
   illustrative?: boolean
   focusExcerpt?: boolean
 }) {
+  const t = useTranslate()
   const passage = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -87,43 +103,43 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
           <header className="enterprise-dialog-heading">
             <span className="enterprise-icon"><BookOpen size={21} aria-hidden="true" /></span>
             <div>
-              <small>Tài liệu nguồn · {excerpt.id}</small>
+              <small>{t("Tài liệu nguồn ·")} {excerpt.id}</small>
               <h2 id="source-title">{excerpt.document}</h2>
             </div>
-            <button type="button" className="enterprise-icon-button" data-initial-focus={!focusExcerpt || undefined} aria-label="Đóng trình xem nguồn" onClick={onClose}>
+            <button type="button" className="enterprise-icon-button" data-initial-focus={!focusExcerpt || undefined} aria-label={t("Đóng trình xem nguồn")} onClick={onClose}>
               <X size={18} aria-hidden="true" />
             </button>
           </header>
-          {illustrative && <p className="kb-demo">Dữ liệu minh họa — không phải tài liệu kỹ thuật đã phê duyệt thực tế.</p>}
+          {illustrative && <p className="kb-demo">{t("Dữ liệu minh họa — không phải tài liệu kỹ thuật đã phê duyệt thực tế.")}</p>}
           {isOutdatedSource(excerpt) && (
             <p className="kb-source-warning">
-              <strong>Tài liệu đã hết hiệu lực</strong>
+              <strong>{t("Tài liệu đã hết hiệu lực")}</strong>
             </p>
           )}
           <div className="workspace-source-layout">
-            <aside className="workspace-source-meta" aria-label="Thông tin tài liệu nguồn">
+            <aside className="workspace-source-meta" aria-label={t("Thông tin tài liệu nguồn")}>
               <div className="kb-tags">
                 <span>{excerpt.productLine}</span>
-                {illustrative && <span>Đã phê duyệt · mẫu</span>}
+                {illustrative && <span>{t("Đã phê duyệt · mẫu")}</span>}
               </div>
               <SourceFreshness excerpt={excerpt} onFollow={onClose} />
               <dl className="kb-source-meta">
-                <div><dt>Mã hiệu</dt><dd>{excerpt.documentCode ?? 'Chưa có thông tin'}</dd></div>
-                <div><dt>Số trang</dt><dd>Trang {excerpt.page}</dd></div>
-                <div><dt>Chương mục</dt><dd>{excerpt.section ?? 'Chưa có thông tin'}</dd></div>
-                {excerpt.revision && <div><dt>Phiên bản</dt><dd>{excerpt.revision}</dd></div>}
+                <div><dt>{t("Mã hiệu")}</dt><dd>{excerpt.documentCode ?? t('Chưa có thông tin')}</dd></div>
+                <div><dt>{t("Số trang")}</dt><dd>{t("Trang")} {excerpt.page}</dd></div>
+                <div><dt>{t("Chương mục")}</dt><dd>{excerpt.section ?? t('Chưa có thông tin')}</dd></div>
+                <div><dt><DocumentVersionLabel /></dt><dd><DocumentVersion value={excerpt.revision} /></dd></div>
               </dl>
             </aside>
-            <section ref={passage} tabIndex={focusExcerpt ? -1 : undefined} data-initial-focus={focusExcerpt || undefined} className="kb-source-page" aria-label="Đoạn trích nguồn">
-              <small>ĐOẠN TRÍCH · TRANG {excerpt.page}</small>
+            <section ref={passage} tabIndex={focusExcerpt ? -1 : undefined} data-initial-focus={focusExcerpt || undefined} className="kb-source-page" aria-label={t("Đoạn trích nguồn")}>
+              <small>{t("ĐOẠN TRÍCH · TRANG")} {excerpt.page}</small>
               <blockquote>{focusExcerpt ? <mark>{excerpt.content}</mark> : excerpt.content}</blockquote>
             </section>
           </div>
           <footer>
             {originalUrl
-              ? <a className="primary-button kb-original-link" href={originalUrl} target="_blank" rel="noopener noreferrer">Mở tài liệu gốc</a>
-              : <span className="subtitle">{excerpt.stableRef ? `Tham chiếu tra cứu: ${excerpt.stableRef}` : 'Chưa có liên kết tài liệu gốc.'}</span>}
-            <button type="button" className="secondary-button" onClick={onClose}>Đóng</button>
+              ? <a className="primary-button kb-original-link" href={originalUrl} target="_blank" rel="noopener noreferrer">{t("Mở tài liệu gốc")}</a>
+              : <span className="subtitle">{excerpt.stableRef ? t(`Tham chiếu tra cứu: ${excerpt.stableRef}`) : t('Chưa có liên kết tài liệu gốc.')}</span>}
+            <button type="button" className="secondary-button" onClick={onClose}>{t("Đóng")}</button>
           </footer>
         </div>
       )}

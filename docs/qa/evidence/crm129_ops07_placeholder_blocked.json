@@ -1,0 +1,6 @@
+{
+  "approve_status": 409,
+  "approve_detail": "OPS 07 / SUP 07: Không thể phê duyệt vì bản nháp còn placeholder chưa điền: {{customer_name}}, <placeholder>, [TÊN KHÁCH HÀNG], TODO. Vui lòng điền đầy đủ thông tin trước khi tiếp tục.",
+  "export_status": 409,
+  "export_detail": "OPS 07 / SUP 07: Không thể xuất PDF gửi khách vì bản nháp còn placeholder chưa điền: {{customer_name}}, <placeholder>, [TÊN KHÁCH HÀNG], TODO. Vui lòng điền đầy đủ thông tin trước khi tiếp tục."
+}

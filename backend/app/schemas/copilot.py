@@ -89,6 +89,11 @@ class CitationItem(BaseModel):
         description="Dải serial áp dụng",
         examples=["SN1000-SN5000"],
     )
+    applicable_firmware: Optional[str] = Field(
+        default=None,
+        description="Phiên bản hoặc dải firmware áp dụng của đoạn tài liệu (DAT 06)",
+        examples=["v2.4+"],
+    )
 
     @model_validator(mode="after")
     def populate_citation_defaults(self) -> "CitationItem":
@@ -257,6 +262,11 @@ class CopilotPackageResponse(BaseModel):
         ge=0.0,
         description="Tổng thời gian xử lý gói hỗ trợ tính bằng mili-giây",
     )
+    estimated_cost_vnd: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Chi phí VND ước tính cho gói/lượt thực thi Copilot (OPS 06 / Annex E)",
+    )
     telemetry: dict[str, Any] = Field(
         default_factory=dict,
         description="Đối tượng telemetry tổng hợp chuẩn OPS 02 (retrieval_latency_ms, generation_latency_ms, latency_ms, token_usage, model_version, prompt_version)",
@@ -264,6 +274,10 @@ class CopilotPackageResponse(BaseModel):
     quarantined_passages: List[dict[str, Any]] = Field(
         default_factory=list,
         description="Danh sách các passage bị cách ly kèm lý do (vượt giới hạn ký tự hoặc token budget)",
+    )
+    conflicting_references: List[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Danh sách các nguồn tài liệu/revision xung đột để Kỹ sư đối chiếu trực tiếp (DAT 06 / Annex B)",
     )
     procedural_metadata: Optional[dict[str, Any]] = Field(
         default=None,

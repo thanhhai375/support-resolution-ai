@@ -1,0 +1,138 @@
+.crm-shell .sidebar-account {
+  grid-template-columns: minmax(0, 1fr) 40px;
+  column-gap: 8px;
+  flex-shrink: 0;
+}
+.sidebar-account .sidebar-staff, #account-options { grid-column: 1 / -1; }
+.crm-shell .sidebar-account .account-toggle { padding: 0; }
+.crm-shell .sidebar:has(.account-toggle[aria-expanded=true]) .navigation { min-height: 48px; overflow-y: auto; flex-shrink: 1; }
+.crm-shell .sidebar-heading { flex-shrink: 0; }
+#account-options fieldset { margin: 0; padding: 0; border: 0; }
+#account-options fieldset + fieldset { margin-top: 10px; }
+#account-options legend { margin-bottom: 4px; font-size: 13px; font-weight: 650; }
+#account-options button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 50%;
+  gap: 5px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--ui-ink);
+  background: white;
+  cursor: pointer;
+  font-size: 13px;
+}
+#account-options button[aria-pressed=true], .crm-shell .account-toggle[aria-expanded=true] {
+  background: #1f419b;
+  color: white;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-account:has(.account-toggle[aria-expanded=true]) { animation: account-rise 220ms ease-out; }
+  @keyframes account-rise { from { transform: translateY(135px); } }
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --songnhat-canvas: #0f172a;
+  --songnhat-light-sky: #203957;
+  --songnhat-accent-soft: #233951;
+  --songnhat-navy: #e8f1ff;
+  --songnhat-ink: #e8f1ff;
+  --songnhat-muted: #b3c5dd;
+  --songnhat-line: #3b506a;
+  --songnhat-accent: #9acaff;
+  --songnhat-accent-hover: #c0ddff;
+  --surface: #1c2b40;
+  --field: #122036;
+  background: var(--songnhat-canvas);
+  color: var(--songnhat-ink);
+}
+html[data-theme="dark"] :is(body, .crm-shell, .main-content, .page-content) {
+  background: var(--songnhat-canvas);
+  color: var(--songnhat-ink);
+}
+html[data-theme="dark"] :is(.topbar, .panel, .stat-card, .enterprise-table-card, .enterprise-dialog,
+  .kb-dialog, .dashboard-overview, .user-stats-grid > *, .global-search-results, .auth-card,
+  .enterprise-dialog-heading, .enterprise-dialog-content, .enterprise-dialog-actions,
+  .workspace-state, .ticket-feed, .table-toolbar, .pagination, .table-scroll,
+  .copilot-detail-card, .copilot-detail-section, .copilot-hold-card, .crm30-review,
+  .kb-results, .kb-toolbar, .toast-notice, table, td, .ticket-conversation, .ticket-detail-heading) {
+  background-color: var(--surface) !important;
+  border-color: var(--songnhat-line) !important;
+  color: var(--songnhat-ink);
+}
+html[data-theme="dark"] :is(.sidebar, .topbar, .dashboard-overview, .auth-card) {
+  background-image: none;
+  background-color: var(--surface);
+}
+html[data-theme="dark"] :is(h1,h2,h3,h4,legend,dt,dd,label,.nav-item,.workspace-wordmark,
+  .sidebar-staff strong,.ticket-title,.auth-heading,.stat-value,.enterprise-icon-title) {
+  color: var(--songnhat-ink) !important;
+}
+html[data-theme="dark"] :is(.subtitle, small, .page-footer, .stat-label, .stat-helper, .auth-internal-divider,
+  .crm30-helper, .workspace-wordmark small, .staff-avatar + div small, .ticket-breadcrumb) {
+  color: var(--songnhat-muted) !important;
+}
+html[data-theme="dark"] :is(input:not([type=checkbox],[type=radio],[type=range]), select, textarea, option,
+  .auth-input-wrap, .top-search, th, .secondary-button, .enterprise-icon-button, .header-link, .sidebar-close,
+  .mobile-menu-button, .logout-button, .global-search-result, .pagination button, .enterprise-icon,
+  .staff-avatar, .copilot-verbatim, .copilot-hold-empty, .copilot-detail-section pre, .crm30-editor,
+  #account-options button) {
+  background: var(--field) !important;
+  color: var(--songnhat-ink) !important;
+  border-color: var(--songnhat-line) !important;
+}
+html[data-theme="dark"] :is(input,textarea)::placeholder { color: #a7bad1 !important; }
+html[data-theme="dark"] :is(.nav-item:hover, .secondary-button:hover, .logout-button:hover,
+  .global-search-result:hover, tbody tr:hover td, #account-options button:hover) {
+  background: #2b4563 !important;
+}
+html[data-theme="dark"] :is(.primary-button, .nav-item.active, .account-toggle[aria-expanded=true],
+  #account-options button[aria-pressed=true]) {
+  background: #265bb0 !important;
+  color: #fff !important;
+}
+html[data-theme="dark"] :is(.ticket-id, .auth-text-button, .auth-password-toggle, .ticket-link,
+  .ticket-breadcrumb a, .enterprise-page a:not(.primary-button)) { color: #9acaff; }
+html[data-theme="dark"] :is(.workspace-logo, .songnhat-flush-logo) { background: #e8f1ff; border-radius: 6px; }
+html[data-theme="dark"] .auth-hero-veil { background: rgb(8 20 39 / 80%); }
+html[data-theme="dark"] :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+html[data-theme="dark"] .workspace-page-header {
+  background: linear-gradient(115deg, #203852, #192b43) !important;
+  border-color: var(--songnhat-line);
+}
+html[data-theme="dark"] :is(.workspace-search, .message-content, .message-content p, .conversation-history,
+  .user-dialog-identity, .ticket-controls, .ticket-record-header, .ticket-suggestion, .kb-dialog blockquote) {
+  background: var(--field) !important;
+  border-color: var(--songnhat-line) !important;
+  color: var(--songnhat-ink) !important;
+}
+html[data-theme="dark"] :is(.auth-brand-copy p, .auth-wordmark span, .auth-project-footer,
+  .auth-project-footer span, .user-table-panel td strong, .ticket-message-heading strong, .enterprise-save-state) {
+  color: var(--songnhat-ink) !important;
+  text-shadow: none;
+}
+html[data-theme="dark"] :is(.evidence-source-button, .copilot-detail-meta, .copilot-hold-facts li,
+  .copilot-reject-dialog, .crm30-reject-box, .copilot-intent, .copilot-detail-section) {
+  background: var(--field) !important;
+  color: var(--songnhat-ink) !important;
+  border-color: var(--songnhat-line) !important;
+}
+html[data-theme="dark"] :is(.safety-alert-panel, .copilot-safety-panel, .copilot-hold-alert, .copilot-hold-lock) {
+  background: #48292e !important;
+  color: #ffdddd !important;
+  border-color: #bc6269 !important;
+}
+html[data-theme="dark"] :is(.safety-alert-panel, .copilot-safety-panel, .copilot-hold-alert) :is(p, strong, h4, h3, h2) {
+  color: #ffdddd !important;
+}
+html[data-theme="dark"] :is(.skip-link, .user-status-badge.inactive, .enterprise-breadcrumb-id) {
+  color: #e8f1ff !important;
+  background: #314965 !important;
+}
+html[data-theme="dark"] :is(.auth-wordmark strong, .table-footer > span) {
+  color: #e8f1ff !important;
+  text-shadow: none;
+}
