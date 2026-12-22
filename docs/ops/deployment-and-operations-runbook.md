@@ -494,6 +494,182 @@ The authoritative on-disk major version is the `PG_VERSION` file; `SHOW server_v
 
 **Never attach a PG16-initialized `pgdata` volume directly to a PG17 server, or the reverse.** A major-version transition requires an approved `pg_upgrade` or logical dump/restore into a newly initialized target volume. Validate backup checksum, schema, row counts, foreign keys and application smoke tests before cutover. Keep the old volume and backup until explicit retention approval. Do not use `docker compose down -v` as a version-mismatch workaround.
 
+
+### 13.1.1. PostgreSQL 16 to 17 migration procedure
+
+This procedure describes a major-version migration from PostgreSQL 16 to PostgreSQL 17 using logical dump and restore.
+
+**Important compatibility rule:** Never attach a PostgreSQL 16 data volume directly to a PostgreSQL 17 server. The data directory formats are not interchangeable. Use logical dump/restore or an approved and tested `pg_upgrade` procedure.
+
+Official reference: https://www.postgresql.org/docs/17/upgrading.html
+
+#### Preconditions
+
+- Obtain DBA approval, maintenance window and rollback approval.
+- Confirm the source volume `PG_VERSION` and running server version.
+- Keep `db` and `db-init` on the same PostgreSQL major version.
+- Ensure enough disk space for the backup and new volume.
+- Stop all application processes that write to the database.
+- Preserve the original PG16 volume and backup. Never use `docker compose down -v` for migration.
+
+#### Step 1 — Identify the source version
+
+Run using the currently compatible PostgreSQL image:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml exec -T db sh -c 'printf "PGDATA major: "; cat "$PGDATA/PG_VERSION"; psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SHOW server_version;"'
+```
+
+Record the source version, database name, Compose project and actual volume name.
+
+#### Step 2 — Stop application writes
+
+During the approved maintenance window:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml stop backend frontend
+```
+
+Also stop external workers, ingestion processes and scheduled jobs that write to PostgreSQL.
+
+#### Step 3 — Create and verify a logical backup
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /tmp/songnhat_pg16_to_pg17.dump'
+
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml exec -T db pg_restore --list /tmp/songnhat_pg16_to_pg17.dump
+
+New-Item -ItemType Directory -Force .\backups | Out-Null
+
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml cp db:/tmp/songnhat_pg16_to_pg17.dump .\backups\songnhat_pg16_to_pg17.dump
+
+Get-FileHash .\backups\songnhat_pg16_to_pg17.dump -Algorithm SHA256
+```
+
+Record the backup checksum, size and timestamp. Store an additional copy in the approved off-host backup location.
+
+`pg_dump` backs up one database, not cluster-wide roles or tablespaces. Review and recreate required custom roles and tablespaces on the target. Review application grants and ownership separately.
+
+A successful `pg_restore --list` confirms archive readability, not successful restoration.
+
+#### Step 4 — Configure a new PG17 volume
+
+Set `POSTGRES_IMAGE=postgres:17` in the protected `.env.production`. Both `db` and `db-init` must use PostgreSQL 17.
+
+Create `docker-compose.pg17-migration.yml`:
+
+```yaml
+services:
+  db:
+    image: postgres:17
+  db-init:
+    image: postgres:17
+
+volumes:
+  pgdata:
+    name: songnhat-copilot-production_pgdata_pg17
+```
+
+The volume name is an example. Confirm the actual source volume identity and choose a unique target volume name. Never reuse the PG16 volume.
+
+Validate the merged configuration:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.pg17-migration.yml config --quiet
+```
+
+
+#### Step 5 — Start the new target and restore
+
+Start only the new PostgreSQL 17 database:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.pg17-migration.yml up -d db
+
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.pg17-migration.yml ps db
+```
+
+Wait until the target database reports healthy. The new volume is initialized by the PostgreSQL 17 image. The image initialization also creates the configured `POSTGRES_DB` database.
+
+Before restoring, drop this empty bootstrap database and recreate it from `template0`. This ensures a pristine target database without site-local objects inherited from `template1`:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.pg17-migration.yml exec -T db sh -c 'dropdb --if-exists --maintenance-db=postgres -U "$POSTGRES_USER" "$POSTGRES_DB" && createdb --maintenance-db=postgres --template=template0 -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"'
+```
+
+Copy and restore the verified backup:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.pg17-migration.yml cp .\backups\songnhat_pg16_to_pg17.dump db:/tmp/songnhat_pg16_to_pg17.dump
+
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.pg17-migration.yml exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-privileges --exit-on-error /tmp/songnhat_pg16_to_pg17.dump'
+```
+
+Do not start Backend if restore exits non-zero. Preserve the original PG16 volume and investigate restore errors before proceeding.
+
+#### Step 6 — Apply schema and validate
+
+The repository `db-init` service executes `docs/database/schema.sql`, which uses re-runnable `CREATE TABLE IF NOT EXISTS` and `ON CONFLICT` statements.
+
+Run it against the restored target and require exit code 0:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.pg17-migration.yml run --rm db-init
+```
+
+Verify the data directory and server versions:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.pg17-migration.yml exec -T db sh -c 'test "$(cat "$PGDATA/PG_VERSION")" = "17" && psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SHOW server_version;"'
+```
+
+Compare source and target row counts for at least:
+
+- `tickets`
+- `knowledge_passages`
+- `products`
+- `categories`
+- `copilot_packages`
+- `audit_logs`
+
+Check extensions, indexes, foreign keys, application roles, ownership and grants.
+
+Check for unvalidated foreign keys:
+
+```powershell
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml -f docker-compose.pg17-migration.yml exec -T db psql -X -v ON_ERROR_STOP=1 -U songnhat -d songnhat_copilot -c "SELECT conrelid::regclass, conname FROM pg_constraint WHERE contype = 'f' AND NOT convalidated;"
+```
+
+The query must return no rows. Record validation output and source/target counts.
+
+#### Step 7 — Application acceptance and cutover
+
+Only after database validation passes:
+
+- Start the full stack using the migration override.
+- Confirm `db`, `camunda`, `backend` and `frontend` are healthy.
+- Confirm `db-init` exits with code 0.
+- Run authentication, ticket, knowledge, PDF export and audit logging smoke tests.
+- Verify Backend connects to the PG17 target.
+- Record image, volume, backup checksum, row counts, test results, timestamp and approver.
+
+Continue including `docker-compose.pg17-migration.yml` in subsequent Compose commands while it supplies the new volume mapping. Alternatively, incorporate the new volume mapping into the approved permanent Production Compose configuration and validate it before removing the override.
+
+#### Rollback
+
+Before application writes are enabled on PG17:
+
+1. Stop the PG17 stack without deleting volumes.
+2. Restore the original PG16 image setting.
+3. Remove the PG17 migration override.
+4. Start the original Compose configuration against the original PG16 volume.
+5. Verify server version and application connectivity.
+
+After new writes have been accepted on PG17, the original PG16 volume is stale. Do not simply switch back to it and treat it as current. A post-cutover rollback requires an approved reverse-migration or data-recovery plan.
+
+Retain the original PG16 volume, logical backup, checksum and migration evidence until acceptance and retention approval. Never use `docker compose down -v` as cleanup.
+
+
 ### 13.2. One-command stack startup and acceptance checks
 
 From repository root, with `.env.production` populated from the approved secret manager:
