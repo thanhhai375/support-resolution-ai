@@ -325,10 +325,15 @@ def _upsert_batch_header(
             reconciliation_ok = EXCLUDED.reconciliation_ok,
             updated_at        = CURRENT_TIMESTAMP
     """
+    finished_iso = (
+        report.finished_at.isoformat()
+        if report.finished_at
+        else datetime.now(timezone.utc).isoformat()
+    )
     cur.execute(sql, (
         report.batch_id, report.source_file, report.import_type,
         report.started_at.isoformat(),
-        report.finished_at.isoformat() if report.finished_at else None,
+        finished_iso,
         report.total_rows,
         report.accepted,
         quarantined_rows,   # dùng tham số, không dùng report.quarantined để tránh ghi đè sai
@@ -732,6 +737,10 @@ def write_batch_to_db(report: BatchReport) -> WriteResult:
         )
     except Exception as exc:
         logger.error("[CRM-42] write_batch_to_db FAILED batch=%s: %s", report.batch_id, exc)
+        # Transaction rolled back — nothing was persisted to run_ingestion_batches or target tables
+        result.inserted_rows = 0
+        result.quarantined_rows = 0
+        result.db_available = False
         result.errors.append(str(exc))
     finally:
         conn.close()

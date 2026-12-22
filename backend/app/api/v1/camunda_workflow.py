@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -204,8 +204,16 @@ def _normalize_package_response_payload(
     pkg_status = str(out.get("status") or "COMPLETED").strip().upper()
     out["status"] = pkg_status
     if pkg_status == "HOLD":
+        if not str(out.get("hold_reason") or "").strip():
+            out["hold_reason"] = (
+                "Gói hỗ trợ đang tạm giữ xử lý tự động (HOLD) để kỹ sư đối chiếu tài liệu gốc."
+            )
         if not str(out.get("hold_reason_code") or "").strip():
             out["hold_reason_code"] = _infer_hold_reason_code(out.get("hold_reason"))
+        if not str(out.get("next_step") or "").strip():
+            out["next_step"] = (
+                "Tra cứu Kho tri thức thủ công theo từ khóa gợi ý và phản hồi khách hàng sau khi xác minh tài liệu gốc."
+            )
         fallback_hint = ticket_hint or str(out.get("case_summary") or out.get("hold_reason") or clean_draft)
         out["manual_fallback"] = _normalize_manual_fallback(out.get("manual_fallback"), fallback_hint)
 
@@ -1123,8 +1131,13 @@ async def _persist_decision_inner(
             pkg.reviewed_at = ts
             pkg.review_note = None if approved else reason
             if draft:
-                pkg.draft = draft
-                pkg.draft_response = draft
+                clean_draft = strip_internal_citation_tags(draft)
+                pkg.draft = clean_draft
+                pkg.draft_response = clean_draft
+            elif approved:
+                clean_existing = strip_internal_citation_tags(pkg.draft_response or pkg.draft or "")
+                pkg.draft = clean_existing
+                pkg.draft_response = clean_existing
 
             meta_out: dict[str, Any] = {}
             if approved:
@@ -1393,10 +1406,12 @@ async def get_copilot_monthly_budget_v1_alias(
 @approval_router.get("/{ticket_id}/approval")
 async def get_copilot_approval(
     ticket_id: str,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_viewer_role),
 ) -> dict[str, Any]:
     """Return draft, citations, approval_status, and rejection_reason for `ticket_id` (CRM-58)."""
+    response.headers["Cache-Control"] = "no-store"
     return await get_approval_state(ticket_id, db=db)
 
 

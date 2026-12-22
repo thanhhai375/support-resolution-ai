@@ -95,24 +95,44 @@ class KnowledgePassageCreate(BaseModel):
 
 
 def _map_citation(passage: KnowledgePassage) -> dict[str, Any]:
-    """Ánh xạ Citation chuẩn theo RFP Section 3 (DAT 08)."""
+    """Ánh xạ Citation chuẩn theo RFP Section 3 (DAT 08 / CRM-136)."""
     meta = passage.passage_metadata if isinstance(passage.passage_metadata, dict) else {}
-    version = str(meta.get("version") or meta.get("doc_version") or "v1.0")
+    version = str(meta.get("version") or meta.get("doc_version") or "").strip()
+    revision = str(meta.get("revision") or meta.get("revision_label") or "").strip()
+    if version and not revision:
+        revision = version
+    elif revision and not version:
+        version = revision
+    elif not version and not revision:
+        version = "v1.0"
+        revision = "v1.0"
     section_parts = [p for p in [passage.section_number, passage.section_name] if p]
     section_label = " - ".join(section_parts) if section_parts else "General"
+    raw_status = (
+        meta.get("status")
+        or meta.get("effective_status")
+        or meta.get("doc_status")
+        or ("current" if passage.is_approved else "draft")
+    )
+    supersession_ref = (
+        meta.get("supersession_ref")
+        or meta.get("superseded_by")
+        or meta.get("supersession_link")
+    )
 
     return {
         "document_title": passage.document_name,
         "document_code": passage.document_code,
         "version": version,
+        "revision": revision,
         "section": section_label,
         "section_number": passage.section_number,
         "section_name": passage.section_name,
         "page_number": passage.page_number,
-        "status": meta.get("status") or meta.get("doc_status"),
+        "status": str(raw_status).strip().lower() if raw_status is not None else None,
         "deep_link": meta.get("deep_link") or meta.get("source_url"),
         "stable_ref": meta.get("stable_ref"),
-        "supersession_ref": meta.get("supersession_ref") or meta.get("supersession_link"),
+        "supersession_ref": str(supersession_ref).strip() if supersession_ref else None,
     }
 
 
@@ -133,8 +153,11 @@ def _serialize_passage(passage: KnowledgePassage, product: Optional[Product] = N
         # Các trường phẳng hỗ trợ client đọc trực tiếp
         "document_title": citation["document_title"],
         "version": citation["version"],
+        "revision": citation["revision"],
         "section": citation["section"],
         "page_number": citation["page_number"],
+        "status": citation["status"],
+        "supersession_ref": citation["supersession_ref"],
         "metadata": passage.passage_metadata or {},
     }
 

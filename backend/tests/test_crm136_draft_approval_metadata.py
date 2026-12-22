@@ -36,7 +36,7 @@ from app.core.security import hash_password  # noqa: E402
 from app.repositories import revocation_repository, user_repository  # noqa: E402
 from app.services import auth_service  # noqa: E402
 from app.services.copilot_engine import strip_internal_citation_tags  # noqa: E402
-from models import Category, CopilotPackage, KnowledgePassage, Product, Ticket, User, UserRole  # noqa: E402
+from models import Category, CopilotPackage, KnowledgePassage, Product, SystemControl, Ticket, User, UserRole  # noqa: E402
 
 register_backend_components()
 
@@ -530,4 +530,245 @@ def test_fe_ticket_generate_endpoint_strips_passage_id_and_populates_source_vers
     assert seeded["current_passage_id"] in gen_body["source_versions"]
     assert gen_body["citations"][0]["version"]
     assert gen_body["citations"][0]["revision"]
+
+
+def test_fe_generate_endpoint_enforces_http_503_when_kill_switch_disabled(crm136_env):
+    client: TestClient = crm136_env["client"]
+    session_factory = crm136_env["session_factory"]
+    ticket_id = crm136_env["seeded"]["ticket_id"]
+    staff_headers = crm136_env["login_headers"]("staff136@songnhat.vn", "Staff136@123")
+
+    async def _disable_ai() -> None:
+        async with session_factory() as session:
+            ctrl = await session.get(SystemControl, "ai_generation_enabled")
+            if ctrl is None:
+                session.add(
+                    SystemControl(
+                        control_key="ai_generation_enabled",
+                        is_enabled=False,
+                        reason="SEC-08 maintenance lock",
+                        updated_by="admin@songnhat.vn",
+                    )
+                )
+            else:
+                ctrl.is_enabled = False
+                ctrl.reason = "SEC-08 maintenance lock"
+            await session.commit()
+
+    asyncio.run(_disable_ai())
+
+    res = client.post(
+        f"/api/tickets/{ticket_id}/copilot/generate",
+        headers=staff_headers,
+        json={"ticket_description": "Biến tần SD700 báo lỗi E001", "limit": 3},
+    )
+    assert res.status_code == 503, res.text
+    detail = res.json()["detail"]
+    assert detail["code"] == "AI_EMERGENCY_DISABLED"
+    assert detail["status"] == "HOLD"
+    assert "SEC-08 maintenance lock" in detail["reason"]
+    assert detail["manual_fallback"]["path"] == "/api/knowledge"
+
+
+def test_knowledge_passages_api_returns_consistent_revision_status_and_supersession_ref(crm136_env):
+    client: TestClient = crm136_env["client"]
+    seeded = crm136_env["seeded"]
+    staff_headers = crm136_env["login_headers"]("staff136@songnhat.vn", "Staff136@123")
+
+    res_cur = client.get(
+        f"/api/knowledge/passages/{seeded['current_passage_id']}",
+        headers=staff_headers,
+    )
+    assert res_cur.status_code == 200, res_cur.text
+    cur_body = res_cur.json()
+    assert cur_body["version"] == "v3.0"
+    assert cur_body["revision"] == "Rev 4"
+    assert cur_body["status"] == "current"
+    assert cur_body["citation"]["revision"] == "Rev 4"
+    assert cur_body["citation"]["status"] == "current"
+
+    res_sup = client.get(
+        f"/api/knowledge/passages/{seeded['superseded_passage_id']}",
+        headers=staff_headers,
+    )
+    assert res_sup.status_code == 200, res_sup.text
+    sup_body = res_sup.json()
+    assert sup_body["version"] == "v3.0"
+    assert sup_body["revision"] == "Revision 3"
+    assert sup_body["status"] == "superseded"
+    assert sup_body["supersession_ref"] == seeded["replacement_passage_id"]
+    assert sup_body["citation"]["supersession_ref"] == seeded["replacement_passage_id"]
+
+
+def test_approval_no_store_hold_fallbacks_and_approve_strips_passage_id(crm136_env):
+    client: TestClient = crm136_env["client"]
+    session_factory = crm136_env["session_factory"]
+    seeded = crm136_env["seeded"]
+    staff_headers = crm136_env["login_headers"]("staff136@songnhat.vn", "Staff136@123")
+    eng_headers = crm136_env["login_headers"]("eng136@songnhat.vn", "Eng136@123")
+
+    async def _seed_minimal_hold_and_pending() -> tuple[str, str]:
+        async with session_factory() as session:
+            t_hold = Ticket(
+                ticket_number="TK-CRM136-MIN-HOLD",
+                product_id=uuid.UUID(seeded["product_id"]),
+                category_id=uuid.UUID(seeded["cat_tech_id"]),
+                subject="HOLD thiếu hold_reason và next_step",
+                description="Thiếu thông tin kỹ thuật",
+                status="OPEN",
+                priority="MEDIUM",
+                created_by="staff136@songnhat.vn",
+            )
+            t_app = Ticket(
+                ticket_number="TK-CRM136-STRIP-APP",
+                product_id=uuid.UUID(seeded["product_id"]),
+                category_id=uuid.UUID(seeded["cat_doc_id"]),
+                subject="Approve strip passage_id",
+                description="Biến tần SD700 lỗi E001",
+                status="OPEN",
+                priority="MEDIUM",
+                created_by="staff136@songnhat.vn",
+            )
+            session.add_all([t_hold, t_app])
+            await session.flush()
+            session.add(
+                CopilotPackage(
+                    ticket_id=t_hold.id,
+                    intent="TECHNICAL_ESCALATION",
+                    case_summary="HOLD thiếu trường",
+                    citations=[],
+                    next_step=None,
+                    draft="Gói đang tạm giữ.",
+                    draft_response="Gói đang tạm giữ.",
+                    approval_status="Pending",
+                    package_status="HOLD",
+                    hold_reason=None,
+                    hold_reason_code=None,
+                    manual_fallback=None,
+                    outcome_status="draft",
+                )
+            )
+            session.add(
+                CopilotPackage(
+                    ticket_id=t_app.id,
+                    intent="DOCUMENT_REQUEST",
+                    case_summary="Approve strip test",
+                    citations=[
+                        {
+                            "passage_id": seeded["current_passage_id"],
+                            "document_title": "Hướng dẫn cài đặt biến tần SD700",
+                            "document_code": "SD700-UM-V3",
+                            "page_number": 62,
+                            "content_snippet": "Lỗi OC E001.",
+                            "version": "v3.0",
+                            "revision": "Rev 4",
+                            "status": "current",
+                        }
+                    ],
+                    draft="Chào quý khách, vui lòng kiểm tra P3.05.",
+                    draft_response="Chào quý khách, vui lòng kiểm tra P3.05.",
+                    approval_status="Pending",
+                    package_status="COMPLETED",
+                    outcome_status="draft",
+                )
+            )
+            await session.commit()
+            return str(t_hold.id), str(t_app.id)
+
+    hold_tid, app_tid = asyncio.run(_seed_minimal_hold_and_pending())
+
+    for path in (
+        f"/api/v1/copilot/{hold_tid}/approval",
+        f"/api/tickets/{hold_tid}/copilot/approval",
+    ):
+        res_hold = client.get(path, headers=staff_headers)
+        assert res_hold.status_code == 200, res_hold.text
+        assert res_hold.headers.get("cache-control") == "no-store"
+        body = res_hold.json()
+        assert body["hold_reason"]
+        assert body["hold_reason_code"] == "HOLD_POLICY_TRIGGERED"
+        assert body["next_step"]
+        assert body["manual_fallback"]["search_keywords"]
+        assert body["manual_fallback"]["response_template"]
+
+    # Approving via /api/v1/copilot/{id}/approve strips any residual [passage_id:...]
+    res_app = client.patch(
+        f"/api/v1/copilot/{app_tid}/approve",
+        headers=eng_headers,
+        json={
+            "approved_by": "eng136@songnhat.vn",
+            "draft": f"Theo SD700 (trang 62, [passage_id:{seeded['current_passage_id']}]): kiểm tra P3.05.",
+        },
+    )
+    assert res_app.status_code == 200, res_app.text
+    after = client.get(f"/api/v1/copilot/{app_tid}/approval", headers=staff_headers).json()
+    assert "[passage_id:" not in after["draft"].lower()
+    assert "(trang 62):" in after["draft"]
+
+
+def test_db_writer_rollback_sets_db_available_false_and_ingestion_returns_finished_at(
+    crm136_env, monkeypatch: pytest.MonkeyPatch
+):
+    from app.ingestion import db_writer
+    from app.ingestion.validator import BatchReport
+
+    class _FailingCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, *args, **kwargs):
+            raise RuntimeError("simulated SQL rollback")
+
+    class _FailingConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def cursor(self):
+            return _FailingCursor()
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(db_writer, "_get_conn", lambda: _FailingConn())
+    report = BatchReport(
+        batch_id="BATCH-ROLLBACK",
+        source_file="cases_and_events.csv",
+        import_type="increment",
+        started_at=datetime.now(timezone.utc),
+        finished_at=datetime.now(timezone.utc),
+    )
+    wr = db_writer.write_batch_to_db(report)
+    assert wr.db_available is False
+    assert wr.inserted_rows == 0
+    assert wr.quarantined_rows == 0
+    assert any("simulated SQL rollback" in e for e in wr.errors)
+
+    # Verify POST /api/v1/ingestion/upload returns ISO-8601 finished_at & GET /stats has no-store
+    client: TestClient = crm136_env["client"]
+    csv_bytes = (
+        "event_id,case_key,account_key,product_code,serial_number,event_author_role,"
+        "original_text,event_time,is_customer_report,batch_id,record_version,owner,"
+        "access_label,permitted_audience\n"
+    ).encode("utf-8")
+    up_res = client.post(
+        "/api/v1/ingestion/upload",
+        files={"file": ("cases_and_events.csv", csv_bytes, "text/csv")},
+        data={"import_type": "increment", "batch_id": "BATCH-CRM136-TS"},
+    )
+    assert up_res.status_code == 200, up_res.text
+    up_body = up_res.json()
+    assert up_body["finished_at"] is not None
+    datetime.fromisoformat(up_body["finished_at"].replace("Z", "+00:00"))
+    assert up_body["db_available"] is False  # because _get_conn failed & rolled back
+
+    stats_res = client.get("/api/v1/ingestion/stats", params={"source_file": "cases_and_events.csv"})
+    assert stats_res.status_code == 200
+    assert stats_res.headers.get("cache-control") == "no-store"
+
 

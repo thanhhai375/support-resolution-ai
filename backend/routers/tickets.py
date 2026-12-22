@@ -832,11 +832,13 @@ async def approve_ticket_response(
 @router.get("/{ticket_id}/copilot/approval", status_code=200)
 async def get_ticket_copilot_approval_alias(
     ticket_id: str,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
 ):
     from app.api.v1.camunda_workflow import get_approval_state
 
+    response.headers["Cache-Control"] = "no-store"
     return await get_approval_state(str(ticket_id), db=db)
 
 
@@ -1036,6 +1038,46 @@ async def generate_ticket_copilot_package(
         if extra_parts:
             description = f"{description}\n" + "\n".join(extra_parts)
 
+    from app.services.copilot_engine import (
+        get_ai_generation_disabled_reason,
+        is_ai_generation_enabled,
+        strip_internal_citation_tags,
+    )
+
+    # CRM-119 / SEC-08 / CRM-136: Enforce HTTP 503 kill-switch parity with POST /api/copilot/analyze
+    try:
+        ai_enabled = await is_ai_generation_enabled(db)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_KILL_SWITCH_UNAVAILABLE",
+                "status": "HOLD",
+                "reason": "Cannot verify AI emergency control because the database is unavailable.",
+                "message": "Không thể xác minh trạng thái Kill Switch. Hệ thống đã chặn yêu cầu AI để đảm bảo an toàn.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt hoặc chuyển cấp kỹ sư trực.",
+                },
+            },
+        ) from exc
+
+    if not ai_enabled:
+        reason = (await get_ai_generation_disabled_reason(db) or "").strip()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_EMERGENCY_DISABLED",
+                "status": "HOLD",
+                "reason": reason or "AI generation has been disabled by an administrator.",
+                "message": "Không gửi yêu cầu tới AI provider. Vui lòng tra cứu Kho tri thức thủ công hoặc chuyển cấp kỹ sư trực.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt theo model, mã lỗi và Serial thiết bị.",
+                },
+            },
+        )
+
     try:
         package = await run_copilot_pipeline(
             ticket_description=description,
@@ -1046,6 +1088,20 @@ async def generate_ticket_copilot_package(
             internal_notes=payload.internal_notes if payload else None,
             approved_commercial_decision=payload.approved_commercial_decision if payload else None,
         )
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_KILL_SWITCH_UNAVAILABLE",
+                "status": "HOLD",
+                "reason": "Cannot verify AI emergency control.",
+                "message": "Không thể xác minh trạng thái Kill Switch. Yêu cầu AI đã bị chặn.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt hoặc chuyển cấp kỹ sư trực.",
+                },
+            },
+        ) from exc
     except (
         auth_service.PolicyServiceUnavailableError,
         revocation_repository.RevocationStoreUnavailableError,
@@ -1089,7 +1145,6 @@ async def generate_ticket_copilot_package(
                             status_code=status.HTTP_403_FORBIDDEN,
                             detail=f"Knowledge source '{matched_revoked}' has been withdrawn or revoked",
                         )
-    from app.services.copilot_engine import strip_internal_citation_tags
 
     clean_draft = strip_internal_citation_tags(
         package.draft_response or package.customer_draft or package.draft
