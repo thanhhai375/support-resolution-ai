@@ -8,7 +8,13 @@ from app.main import get_db
 from app.api.deps import require_role
 
 from app.schemas.copilot import CopilotAnalyzeRequest, SupportPackageOut
-from app.services.copilot_engine import DEFAULT_MODEL_VERSION, MAX_INPUT_TOKENS, MAX_OUTPUT_TOKENS, run_copilot_pipeline
+from app.services.copilot_engine import (
+    DEFAULT_MODEL_VERSION,
+    MAX_INPUT_TOKENS,
+    MAX_OUTPUT_TOKENS,
+    run_copilot_pipeline,
+    strip_internal_citation_tags,
+)
 
 router = APIRouter(prefix="/api/copilot", tags=["Copilot Engine"])
 
@@ -34,7 +40,7 @@ async def analyze_copilot_request(
     """
     if not payload.ticket_description or not payload.ticket_description.strip():
         raise HTTPException(status_code=422, detail="Field 'ticket_description' is required")
-    return await run_copilot_pipeline(
+    package = await run_copilot_pipeline(
         ticket_description=payload.ticket_description,
         ticket_id=payload.ticket_id,
         db=db,
@@ -43,3 +49,12 @@ async def analyze_copilot_request(
         internal_notes=payload.internal_notes,
         approved_commercial_decision=payload.approved_commercial_decision,
     )
+    clean_draft = strip_internal_citation_tags(
+        package.draft_response or package.customer_draft or package.draft
+    )
+    package.draft = clean_draft
+    package.customer_draft = clean_draft
+    package.draft_response = clean_draft
+    if not (package.is_hazard_escalated and package.draft_reply == ""):
+        package.draft_reply = strip_internal_citation_tags(package.draft_reply or clean_draft)
+    return package
