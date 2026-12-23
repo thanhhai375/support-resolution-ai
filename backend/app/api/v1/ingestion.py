@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 from typing import Annotated, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
 
 from app.ingestion.db_writer import WriteResult, db_apply_tombstone
@@ -37,8 +37,9 @@ class UploadResponse(BaseModel):
     quarantined: int
     inserted_rows: int          # CRM-42: rows thực sự ghi vào DB
     quarantined_rows: int       # CRM-42: rows ghi vào import_quarantine
-    db_available: bool          # CRM-42: False nếu DB không kết nối được
+    db_available: bool          # CRM-42: False nếu DB không kết nối được hoặc rollback
     reconciliation_ok: bool
+    finished_at: Optional[str] = None
     message: str
 
 
@@ -139,6 +140,7 @@ async def upload_csv(
     if write_result.errors:
         msg += f" ⚠ DB write errors: {'; '.join(write_result.errors)}"
 
+    finished_ts = report.finished_at or report.started_at
     return UploadResponse(
         batch_id=report.batch_id,
         source_file=report.source_file,
@@ -150,6 +152,7 @@ async def upload_csv(
         quarantined_rows=write_result.quarantined_rows,
         db_available=write_result.db_available,
         reconciliation_ok=report.reconciliation_ok,
+        finished_at=finished_ts.isoformat() if finished_ts else None,
         message=msg,
     )
 
@@ -159,6 +162,7 @@ async def upload_csv(
     summary="List quarantine entries (DAT 02)",
 )
 def list_quarantine(
+    response: Response,
     source_file: Annotated[str, Query(description="e.g. cases_and_events.csv")],
     batch_id: Optional[str] = Query(default=None),
     reason: Optional[QuarantineReason] = Query(default=None),
@@ -168,6 +172,7 @@ def list_quarantine(
     Retrieve quarantine log entries. All quarantined rows remain permanently
     visible per DAT 02 — unexplained absence is not permitted.
     """
+    response.headers["Cache-Control"] = "no-store"
     store: QuarantineStore = _QUARANTINE_STORE
 
     if source_key:
@@ -184,9 +189,11 @@ def list_quarantine(
     summary="Quarantine statistics by source file",
 )
 def quarantine_stats(
+    response: Response,
     source_file: Annotated[str, Query(description="e.g. cases_and_events.csv")],
 ) -> dict:
     """Aggregate quarantine counts by reason for one source file."""
+    response.headers["Cache-Control"] = "no-store"
     return _QUARANTINE_STORE.statistics(source_file)
 
 

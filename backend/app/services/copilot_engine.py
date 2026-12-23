@@ -75,6 +75,58 @@ _FORBIDDEN_CITATION_STATUSES = {
 
 _CITATION_TAG_PATTERN = re.compile(r"\[(?:passage_id|ref)\s*:\s*([^\]]+)\]", re.IGNORECASE)
 _INLINE_PASSAGE_EQ_PATTERN = re.compile(r"\bpassage_id\s*[=:]\s*([A-Za-z0-9._-]+)", re.IGNORECASE)
+_INTERNAL_CITATION_TOKEN_EXPR = (
+    r"(?:\[(?:passage_id|ref)\s*:\s*[^\]]*\]|\bpassage_id\s*[=:]\s*[A-Za-z0-9._-]+)"
+)
+
+
+def strip_internal_citation_tags(value: Any) -> str:
+    """Remove internal `[passage_id:...]` / `[ref:...]` tags from customer-facing draft text (CRM-136).
+
+    Preserves `[snippet_id:...]` headers for signed whitelisted procedures, human-readable
+    document/page references, and line breaks without redacting customer-editable fields.
+    """
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return ""
+
+    # 1. Remove parenthetical groups containing only internal passage/ref tokens, e.g. "([passage_id:abc])"
+    text = re.sub(
+        rf"[ \t]*(?:[,;]\s*)?\(\s*{_INTERNAL_CITATION_TOKEN_EXPR}(?:\s*[,;]\s*{_INTERNAL_CITATION_TOKEN_EXPR})*\s*\)",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 2. Remove leading token inside parentheses, e.g. "([passage_id:abc], trang 62)" -> "(trang 62)"
+    text = re.sub(
+        rf"(\()\s*{_INTERNAL_CITATION_TOKEN_EXPR}\s*[,;]\s*",
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 3. Remove trailing token after comma/semicolon, e.g. "(trang 62, [passage_id:abc])" -> "(trang 62)"
+    text = re.sub(
+        rf"[ \t]*[,;][ \t]*{_INTERNAL_CITATION_TOKEN_EXPR}",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 4. Remove inline/standalone tokens
+    text = re.sub(rf"[ \t]+{_INTERNAL_CITATION_TOKEN_EXPR}", "", text, flags=re.IGNORECASE)
+    text = re.sub(rf"(?m)^{_INTERNAL_CITATION_TOKEN_EXPR}[ \t]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(_INTERNAL_CITATION_TOKEN_EXPR, "", text, flags=re.IGNORECASE)
+
+    # 5. Clean stray empty parens & spacing artifacts per line while preserving newlines
+    cleaned_lines: List[str] = []
+    for line in text.splitlines():
+        line = re.sub(r"\(\s*[,;]*\s*\)", "", line)
+        line = re.sub(r"[ \t]+([,.;:)])", r"\1", line)
+        line = re.sub(r"\([ \t]+", "(", line)
+        line = re.sub(r"[ \t]{2,}", " ", line)
+        cleaned_lines.append(line.strip())
+    return "\n".join(cleaned_lines).strip()
 
 
 
@@ -1820,12 +1872,20 @@ async def _save_copilot_package_to_db(
         )
         citations_data = [c.model_dump() for c in package.citations]
         intent_str = package.intent.value if hasattr(package.intent, "value") else str(package.intent)
+        clean_draft = strip_internal_citation_tags(
+            package.draft_response or package.customer_draft or package.draft
+        )
+        from app.repositories import ticket_repository as _tr
+
+        initial_source_versions = (
+            dict(package.source_versions)
+            if isinstance(getattr(package, "source_versions", None), dict) and package.source_versions
+            else _tr.extract_source_versions(citations_data)
+        )
 
         if existing and str(existing.approval_status).lower() in {"approved", "rejected"}:
             # CRM-92 / REV 07: Allow regenerating draft if existing APPROVED package was invalidated or expired
-            from app.repositories import ticket_repository
-
-            is_exp, _ = ticket_repository.is_approval_expired(
+            is_exp, _ = _tr.is_approval_expired(
                 getattr(existing, "approval_expires_at", None),
                 getattr(existing, "reviewed_at", None),
             )
@@ -1837,8 +1897,8 @@ async def _save_copilot_package_to_db(
             existing.missing_facts = package.missing_facts
             existing.citations = citations_data
             existing.next_step = package.next_step
-            existing.draft = package.draft
-            existing.draft_response = package.draft
+            existing.draft = clean_draft
+            existing.draft_response = clean_draft
             existing.approval_status = "Pending"
             existing.model_version = package.model_version
             existing.prompt_version = package.prompt_version
@@ -1853,6 +1913,7 @@ async def _save_copilot_package_to_db(
             existing.manual_fallback = package.manual_fallback
             existing.procedural_metadata = package.procedural_metadata
             existing.grounding_score = package.grounding_score
+            existing.source_versions = initial_source_versions
             existing.approval_expires_at = None
             existing.approved_text_hash = None
             existing.invalidation_reason = None
@@ -1865,8 +1926,8 @@ async def _save_copilot_package_to_db(
                 missing_facts=package.missing_facts,
                 citations=citations_data,
                 next_step=package.next_step,
-                draft=package.draft,
-                draft_response=package.draft,
+                draft=clean_draft,
+                draft_response=clean_draft,
                 approval_status="Pending",
                 model_version=package.model_version,
                 prompt_version=package.prompt_version,
@@ -1881,6 +1942,7 @@ async def _save_copilot_package_to_db(
                 manual_fallback=package.manual_fallback,
                 procedural_metadata=package.procedural_metadata,
                 grounding_score=package.grounding_score,
+                source_versions=initial_source_versions,
                 outcome_status="draft",
             )
             db.add(new_pkg)
@@ -2860,6 +2922,7 @@ async def run_copilot_pipeline(
     generation_latency_ms = float(int(round(max(0.0, (time.perf_counter() - generation_start) * 1000.0))))
     latency_ms = round(retrieval_latency_ms + generation_latency_ms, 2)
 
+    clean_customer_draft = strip_internal_citation_tags(verified_draft)
     package = CopilotPackageResponse(
         intent=intent,
         summary=verified_summary,
@@ -2867,9 +2930,9 @@ async def run_copilot_pipeline(
         citations=citations,
         next_step=next_step,
         draft=verified_draft,
-        customer_draft=verified_draft,
-        draft_response=verified_draft,
-        draft_reply=verified_draft,
+        customer_draft=clean_customer_draft,
+        draft_response=clean_customer_draft,
+        draft_reply=clean_customer_draft,
         internal_summary=internal_summary_for_staff,
         is_hazard_escalated=False,
         status="COMPLETED",

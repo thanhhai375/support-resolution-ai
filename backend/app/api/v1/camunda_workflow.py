@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,6 +57,7 @@ from app.services.copilot_engine import (  # noqa: E402
     is_ai_generation_enabled,
     get_ai_generation_disabled_reason,
     run_copilot_pipeline,
+    strip_internal_citation_tags,
 )
 from app.services.procedural_whitelist import (  # noqa: E402
     PROCEDURAL_WHITELIST,
@@ -73,51 +74,221 @@ def reset_approval_cache() -> None:
     _APPROVAL_CACHE.clear()
 
 
+def _build_superseded_warning(superseded_sources: list[dict[str, Any]]) -> Optional[str]:
+    if not superseded_sources:
+        return None
+    parts: list[str] = []
+    for item in superseded_sources:
+        doc_label = (
+            item.get("document_code")
+            or item.get("document_title")
+            or item.get("passage_id")
+            or "Tài liệu"
+        )
+        rev_label = item.get("revision") or item.get("version") or ""
+        ref_label = item.get("supersession_ref")
+        text = f"{doc_label} ({rev_label})" if rev_label else str(doc_label)
+        if ref_label:
+            text += f" -> bản thay thế: {ref_label}"
+        parts.append(text)
+    return (
+        "Cảnh báo tài liệu hết hiệu lực (superseded): "
+        + "; ".join(parts)
+        + ". Vui lòng kiểm tra bản hiện hành trước khi phê duyệt."
+    )
+
+
+def _normalize_manual_fallback(raw_fallback: Any, fallback_hint: str) -> dict[str, Any]:
+    """Guarantee HOLD manual_fallback always includes non-empty search_keywords and response_template."""
+    default_fb = build_manual_fallback(fallback_hint)
+    if not isinstance(raw_fallback, dict):
+        return default_fb
+    merged = dict(raw_fallback)
+    keywords = [
+        str(k).strip()
+        for k in (merged.get("search_keywords") or [])
+        if isinstance(k, str) and str(k).strip()
+    ]
+    merged["search_keywords"] = keywords or default_fb["search_keywords"]
+    template = str(merged.get("response_template") or "").strip()
+    merged["response_template"] = template or default_fb["response_template"]
+    return merged
+
+
+def _coerce_non_negative_float(value: Any, default: float = 0.0) -> float:
+    if value is None:
+        return default
+    try:
+        parsed = float(value)
+        return round(max(0.0, parsed), 2)
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_package_response_payload(
+    record: dict[str, Any],
+    *,
+    ticket_hint: str = "",
+    live_passages_by_id: Optional[dict[str, Any]] = None,
+    extra_superseded_sources: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    """Sanitize `[passage_id:...]` from customer drafts and guarantee complete technical fields (CRM-136)."""
+    out = dict(record)
+    raw_draft = (
+        out.get("draft_response")
+        or out.get("customer_draft")
+        or out.get("draft")
+        or ""
+    )
+    clean_draft = strip_internal_citation_tags(raw_draft)
+    out["draft"] = clean_draft
+    out["customer_draft"] = clean_draft
+    out["draft_response"] = clean_draft
+    if "draft_reply" in out:
+        if out.get("is_hazard_escalated") and out.get("draft_reply") == "":
+            out["draft_reply"] = ""
+        else:
+            out["draft_reply"] = strip_internal_citation_tags(out.get("draft_reply") or clean_draft)
+
+    live_map = live_passages_by_id or {}
+    normalized_citations: list[dict[str, Any]] = []
+    for raw_cit in list(out.get("citations") or []):
+        if not isinstance(raw_cit, dict):
+            continue
+        pid = str(raw_cit.get("passage_id") or raw_cit.get("id") or "").strip()
+        kp = live_map.get(pid) if pid else None
+        normalized_citations.append(ticket_repository.normalize_citation_dict(raw_cit, kp=kp))
+    out["citations"] = normalized_citations
+
+    # Latencies: always valid floats >= 0.0 (never None)
+    raw_ret = out.get("retrieval_latency_ms")
+    raw_gen = out.get("generation_latency_ms")
+    raw_tot = out.get("latency_ms")
+    if raw_ret is None and raw_gen is None and raw_tot is not None:
+        tot_ms = _coerce_non_negative_float(raw_tot, 0.0)
+        ret_ms = 0.0
+        gen_ms = tot_ms
+    else:
+        ret_ms = _coerce_non_negative_float(raw_ret, 0.0)
+        gen_ms = _coerce_non_negative_float(raw_gen, 0.0)
+        tot_ms = (
+            _coerce_non_negative_float(raw_tot, 0.0)
+            if raw_tot is not None
+            else round(ret_ms + gen_ms, 2)
+        )
+    out["retrieval_latency_ms"] = ret_ms
+    out["generation_latency_ms"] = gen_ms
+    out["latency_ms"] = tot_ms
+
+    tel = dict(out.get("telemetry") or {})
+    tel["retrieval_latency_ms"] = ret_ms
+    tel["generation_latency_ms"] = gen_ms
+    tel["latency_ms"] = tot_ms
+    tel.setdefault("model_version", out.get("model_version") or DEFAULT_MODEL_VERSION)
+    tel.setdefault("prompt_version", out.get("prompt_version") or DEFAULT_PROMPT_VERSION)
+    tel.setdefault("token_usage", dict(out.get("token_usage") or {}))
+    tel.setdefault(
+        "grounding_score",
+        float(out["grounding_score"]) if out.get("grounding_score") is not None else 1.0,
+    )
+    out["telemetry"] = tel
+
+    # source_versions: keep locked map if non-empty, otherwise derive from normalized citations
+    raw_sv = out.get("source_versions")
+    if isinstance(raw_sv, dict) and raw_sv:
+        out["source_versions"] = {str(k): str(v) for k, v in raw_sv.items() if str(k).strip() and str(v).strip()}
+    else:
+        out["source_versions"] = ticket_repository.extract_source_versions(normalized_citations)
+
+    # HOLD metadata completeness
+    pkg_status = str(out.get("status") or "COMPLETED").strip().upper()
+    out["status"] = pkg_status
+    if pkg_status == "HOLD":
+        if not str(out.get("hold_reason") or "").strip():
+            out["hold_reason"] = (
+                "Gói hỗ trợ đang tạm giữ xử lý tự động (HOLD) để kỹ sư đối chiếu tài liệu gốc."
+            )
+        if not str(out.get("hold_reason_code") or "").strip():
+            out["hold_reason_code"] = _infer_hold_reason_code(out.get("hold_reason"))
+        if not str(out.get("next_step") or "").strip():
+            out["next_step"] = (
+                "Tra cứu Kho tri thức thủ công theo từ khóa gợi ý và phản hồi khách hàng sau khi xác minh tài liệu gốc."
+            )
+        fallback_hint = ticket_hint or str(out.get("case_summary") or out.get("hold_reason") or clean_draft)
+        out["manual_fallback"] = _normalize_manual_fallback(out.get("manual_fallback"), fallback_hint)
+
+    # Superseded source warnings (from live DB check and/or citations)
+    superseded_list: list[dict[str, Any]] = []
+    seen_sup: set[str] = set()
+    for src in list(extra_superseded_sources or []) + list(out.get("superseded_sources") or []):
+        if not isinstance(src, dict):
+            continue
+        skey = str(src.get("passage_id") or src.get("document_code") or src.get("document_title") or "")
+        if skey and skey in seen_sup:
+            continue
+        if skey:
+            seen_sup.add(skey)
+        superseded_list.append(dict(src))
+    for cit in normalized_citations:
+        if str(cit.get("status") or "").strip().lower() == "superseded":
+            skey = str(cit.get("passage_id") or cit.get("document_code") or cit.get("document_title") or "")
+            if skey and skey in seen_sup:
+                continue
+            if skey:
+                seen_sup.add(skey)
+            superseded_list.append(
+                {
+                    "passage_id": cit.get("passage_id"),
+                    "document_code": cit.get("document_code"),
+                    "document_title": cit.get("document_title") or cit.get("document_name"),
+                    "version": cit.get("version"),
+                    "revision": cit.get("revision"),
+                    "status": "superseded",
+                    "supersession_ref": cit.get("supersession_ref"),
+                }
+            )
+    out["superseded_sources"] = superseded_list
+    out["has_superseded_sources"] = bool(superseded_list)
+    out["superseded_warning"] = _build_superseded_warning(superseded_list)
+    out.setdefault("approval_expires_at", None)
+    return out
+
+
 def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
     """Record a newly generated Copilot Support Package as PENDING in the fallback cache."""
     key = str(ticket_id)
-    draft_text = package_dict.get("draft") or package_dict.get("draft_response") or ""
-    proc_meta = package_dict.get("procedural_metadata") or package_dict.get("whitelist_verification")
-    ret_ms = package_dict.get("retrieval_latency_ms", 0.0)
-    gen_ms = package_dict.get("generation_latency_ms", 0.0)
-    tot_ms = package_dict.get("latency_ms", 0.0)
-    tel_obj = dict(package_dict.get("telemetry") or {})
-    tel_obj.setdefault("retrieval_latency_ms", ret_ms)
-    tel_obj.setdefault("generation_latency_ms", gen_ms)
-    tel_obj.setdefault("latency_ms", tot_ms)
-    tel_obj.setdefault("model_version", package_dict.get("model_version") or DEFAULT_MODEL_VERSION)
-    tel_obj.setdefault("prompt_version", package_dict.get("prompt_version") or DEFAULT_PROMPT_VERSION)
-    tel_obj.setdefault("token_usage", dict(package_dict.get("token_usage") or {}))
-    tel_obj.setdefault("grounding_score", package_dict.get("grounding_score"))
+    normalized = _normalize_package_response_payload(package_dict)
+    draft_text = normalized["draft"]
+    proc_meta = normalized.get("procedural_metadata") or normalized.get("whitelist_verification")
     _APPROVAL_CACHE[key] = {
         "ticket_id": key,
-        "intent": package_dict.get("intent") or "TECHNICAL_ESCALATION",
+        "intent": normalized.get("intent") or "TECHNICAL_ESCALATION",
         "draft": draft_text,
         "customer_draft": draft_text,
         "draft_response": draft_text,
-        "internal_summary": package_dict.get("internal_summary"),
-        "citations": list(package_dict.get("citations") or []),
-        "missing_facts": list(package_dict.get("missing_facts") or []),
-        "next_step": package_dict.get("next_step"),
-        "status": package_dict.get("status", "COMPLETED"),
-        "hold_reason": package_dict.get("hold_reason"),
-        "hold_reason_code": package_dict.get("hold_reason_code"),
-        "manual_fallback": package_dict.get("manual_fallback"),
-        "model_version": package_dict.get("model_version") or DEFAULT_MODEL_VERSION,
-        "prompt_version": package_dict.get("prompt_version") or DEFAULT_PROMPT_VERSION,
-        "token_usage": dict(package_dict.get("token_usage") or {}),
-        "retrieval_latency_ms": ret_ms,
-        "generation_latency_ms": gen_ms,
-        "latency_ms": tot_ms,
-        "estimated_cost_vnd": float(package_dict.get("estimated_cost_vnd") or 0.0),
-        "telemetry": tel_obj,
-        "grounding_score": package_dict.get("grounding_score"),
-        "quarantined_passages": list(package_dict.get("quarantined_passages") or []),
-        "conflicting_references": list(package_dict.get("conflicting_references") or []),
+        "internal_summary": normalized.get("internal_summary"),
+        "citations": list(normalized.get("citations") or []),
+        "missing_facts": list(normalized.get("missing_facts") or []),
+        "next_step": normalized.get("next_step"),
+        "status": normalized.get("status", "COMPLETED"),
+        "hold_reason": normalized.get("hold_reason"),
+        "hold_reason_code": normalized.get("hold_reason_code"),
+        "manual_fallback": normalized.get("manual_fallback"),
+        "model_version": normalized.get("model_version") or DEFAULT_MODEL_VERSION,
+        "prompt_version": normalized.get("prompt_version") or DEFAULT_PROMPT_VERSION,
+        "token_usage": dict(normalized.get("token_usage") or {}),
+        "retrieval_latency_ms": normalized["retrieval_latency_ms"],
+        "generation_latency_ms": normalized["generation_latency_ms"],
+        "latency_ms": normalized["latency_ms"],
+        "estimated_cost_vnd": float(normalized.get("estimated_cost_vnd") or 0.0),
+        "telemetry": dict(normalized.get("telemetry") or {}),
+        "grounding_score": normalized.get("grounding_score"),
+        "quarantined_passages": list(normalized.get("quarantined_passages") or []),
+        "conflicting_references": list(normalized.get("conflicting_references") or []),
         "procedural_metadata": dict(proc_meta) if isinstance(proc_meta, dict) else None,
         "whitelist_verification": dict(proc_meta) if isinstance(proc_meta, dict) else None,
-        "commercial_routing": package_dict.get("commercial_routing"),
-        "is_hazard_escalated": bool(package_dict.get("is_hazard_escalated", False)),
+        "commercial_routing": normalized.get("commercial_routing"),
+        "is_hazard_escalated": bool(normalized.get("is_hazard_escalated", False)),
         "approval_status": "PENDING",
         "rejection_reason": None,
         "approved_by": None,
@@ -126,10 +297,13 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
         "rejected_at": None,
         "intended_recipient": None,
         "approved_text_hash": None,
-        "source_versions": {},
+        "source_versions": dict(normalized.get("source_versions") or {}),
         "policy_version": None,
-        "approval_expires_at": None,
+        "approval_expires_at": normalized.get("approval_expires_at"),
         "invalidation_reason": None,
+        "has_superseded_sources": normalized["has_superseded_sources"],
+        "superseded_sources": list(normalized["superseded_sources"]),
+        "superseded_warning": normalized["superseded_warning"],
         "outcome_status": OutcomeStatusEnum.DRAFT.value,
         "outcome_evidence": {},
     }
@@ -228,10 +402,29 @@ async def analyze_with_camunda_workflow(
         ) from exc
 
     # run_copilot_pipeline returns a Pydantic package, not a dict.
-    result = (
+    raw_result = (
         package.model_dump(mode="json")
         if hasattr(package, "model_dump")
         else dict(package)
+    )
+    live_passages_by_id: dict[str, Any] = {}
+    extra_superseded: list[dict[str, Any]] = []
+    if isinstance(db, AsyncSession) and raw_result.get("citations"):
+        try:
+            src_check = await ticket_repository.inspect_live_source_integrity(
+                db,
+                raw_result.get("citations"),
+                raw_result.get("source_versions"),
+            )
+            live_passages_by_id = dict(src_check.get("live_passages_by_id") or {})
+            extra_superseded = list(src_check.get("superseded_sources") or [])
+        except Exception:
+            pass
+    result = _normalize_package_response_payload(
+        raw_result,
+        ticket_hint=payload.ticket_description,
+        live_passages_by_id=live_passages_by_id,
+        extra_superseded_sources=extra_superseded,
     )
     if payload.ticket_id:
         cache_copilot_package(str(payload.ticket_id), result)
@@ -595,9 +788,28 @@ async def _resolve_ticket_uuid_in_session(session: AsyncSession, ticket_id: str)
 
 def _infer_hold_reason_code(hold_reason: Optional[str]) -> Optional[str]:
     if not hold_reason:
-        return None
+        return "HOLD_POLICY_TRIGGERED"
     low = hold_reason.lower()
-    if "sup-02" in low or "tiên quyết" in low or "exact_model" in low:
+    if "ai_emergency_disabled" in low or "kill-switch" in low or "tắt khẩn" in low:
+        return "AI_EMERGENCY_DISABLED"
+    if "superseded" in low or "hết hiệu lực" in low or "bị thay thế" in low or "demo-03" in low:
+        return "SUPERSEDED_SOURCE_DETECTED"
+    if (
+        "sơ đồ" in low
+        or "bảng thông số" in low
+        or "missing diagram" in low
+        or "missing spec" in low
+        or "demo-04" in low
+    ):
+        return "MISSING_REQUIRED_TECHNICAL_DATA"
+    if (
+        "sup-02" in low
+        or "tiên quyết" in low
+        or "exact_model" in low
+        or "firmware" in low
+        or "sai model" in low
+        or "demo-02" in low
+    ):
         return "SUP_02_MISSING_PREREQUISITES"
     if "annex b" in low and "altered procedure" in low:
         return "ANNEX_B_ALTERED_PROCEDURE"
@@ -678,8 +890,16 @@ async def _load_approval_from_db(
             )
             pkg_row = (await session.execute(stmt)).scalars().first()
             ticket_row = (await session.execute(select(Ticket).where(Ticket.id == pkg_id))).scalars().first()
-            source_check: dict[str, Any] = {"forbidden_403": None, "drifted_sources": [], "extra_source_ids": []}
-            if pkg_row is not None and _normalize_approval_status(pkg_row.approval_status) == "APPROVED":
+            source_check: dict[str, Any] = {
+                "forbidden_403": None,
+                "drifted_sources": [],
+                "extra_source_ids": [],
+                "superseded_sources": [],
+                "live_passages_by_id": {},
+            }
+            if pkg_row is not None and (
+                getattr(pkg_row, "citations", None) or getattr(pkg_row, "source_versions", None)
+            ):
                 source_check = await ticket_repository.inspect_live_source_integrity(
                     session,
                     getattr(pkg_row, "citations", None),
@@ -701,25 +921,27 @@ async def _load_approval_from_db(
 
         status_upper = _normalize_approval_status(pkg.approval_status)
         reviewed_iso = pkg.reviewed_at.isoformat() if pkg.reviewed_at else None
-        draft_text = pkg.draft or pkg.draft_response or ""
+        raw_draft_text = pkg.draft_response or pkg.draft or ""
+        draft_text = strip_internal_citation_tags(raw_draft_text)
         pkg_status_upper = str(pkg.package_status or "COMPLETED").strip().upper()
+
+        fallback_source = ""
+        if ticket_row is not None:
+            fallback_source = " ".join(
+                part.strip()
+                for part in (getattr(ticket_row, "subject", None) or "", getattr(ticket_row, "description", None) or "")
+                if part and part.strip()
+            )
+        if not fallback_source:
+            fallback_source = pkg.case_summary or pkg.hold_reason or ""
 
         hold_reason_code = getattr(pkg, "hold_reason_code", None)
         if pkg_status_upper == "HOLD" and not hold_reason_code:
             hold_reason_code = _infer_hold_reason_code(pkg.hold_reason)
 
         manual_fallback = getattr(pkg, "manual_fallback", None)
-        if pkg_status_upper == "HOLD" and not manual_fallback:
-            fallback_source = ""
-            if ticket_row is not None:
-                fallback_source = " ".join(
-                    part.strip()
-                    for part in (getattr(ticket_row, "subject", None) or "", getattr(ticket_row, "description", None) or "")
-                    if part and part.strip()
-                )
-            if not fallback_source:
-                fallback_source = pkg.case_summary or ""
-            manual_fallback = build_manual_fallback(fallback_source)
+        if pkg_status_upper == "HOLD":
+            manual_fallback = _normalize_manual_fallback(manual_fallback, fallback_source)
 
         model_version = getattr(pkg, "model_version", None) or DEFAULT_MODEL_VERSION
         prompt_version = getattr(pkg, "prompt_version", None) or DEFAULT_PROMPT_VERSION
@@ -727,10 +949,15 @@ async def _load_approval_from_db(
             getattr(pkg, "procedural_metadata", None), draft_text
         )
 
+        expiry_anchor = (
+            getattr(pkg, "reviewed_at", None)
+            or getattr(pkg, "updated_at", None)
+            or getattr(pkg, "created_at", None)
+        )
         expired, exp_dt = (
             ticket_repository.is_approval_expired(
                 getattr(pkg, "approval_expires_at", None),
-                getattr(pkg, "reviewed_at", None),
+                expiry_anchor,
             )
             if status_upper == "APPROVED"
             else (False, ticket_repository.ensure_utc(getattr(pkg, "approval_expires_at", None)))
@@ -756,50 +983,43 @@ async def _load_approval_from_db(
                     break
 
         drifted_sources = list(source_check.get("drifted_sources") or [])
+        superseded_sources = list(source_check.get("superseded_sources") or [])
+        live_passages_by_id = dict(source_check.get("live_passages_by_id") or {})
         if status_upper == "APPROVED" and not inv_reason:
             if source_check.get("forbidden_403"):
                 inv_reason = str(source_check["forbidden_403"])
             elif drifted_sources:
                 inv_reason = "SOURCE_VERSION_CHANGED"
 
-        unresolved_placeholders = find_unresolved_placeholders(pkg.draft_response or draft_text)
+        unresolved_placeholders = find_unresolved_placeholders(draft_text)
         is_valid = bool(status_upper == "APPROVED" and not expired and not inv_reason)
         ret_ms = getattr(pkg, "retrieval_latency_ms", None)
         gen_ms = getattr(pkg, "generation_latency_ms", None)
         tot_ms = getattr(pkg, "latency_ms", None)
         tok_usage = dict(getattr(pkg, "token_usage", None) or {})
         g_score = getattr(pkg, "grounding_score", None)
-        return {
+        payload = {
             "ticket_id": str(ticket_id),
             "intent": pkg.intent or "TECHNICAL_ESCALATION",
             "case_summary": pkg.case_summary,
             "internal_summary": pkg.case_summary,
             "draft": draft_text,
-            "customer_draft": pkg.draft_response or draft_text,
-            "draft_response": pkg.draft_response or draft_text,
+            "customer_draft": draft_text,
+            "draft_response": draft_text,
             "citations": list(pkg.citations or []),
             "missing_facts": list(pkg.missing_facts or []),
             "next_step": pkg.next_step,
-            "status": pkg.package_status or "COMPLETED",
+            "status": pkg_status_upper,
             "hold_reason": pkg.hold_reason,
             "hold_reason_code": hold_reason_code,
             "manual_fallback": manual_fallback,
             "model_version": model_version,
             "prompt_version": prompt_version,
             "token_usage": tok_usage,
-            "retrieval_latency_ms": ret_ms if ret_ms is not None else 0.0,
-            "generation_latency_ms": gen_ms if gen_ms is not None else 0.0,
+            "retrieval_latency_ms": ret_ms,
+            "generation_latency_ms": gen_ms,
             "latency_ms": tot_ms,
             "estimated_cost_vnd": float(getattr(pkg, "estimated_cost_vnd", None) or 0.0),
-            "telemetry": {
-                "retrieval_latency_ms": float(ret_ms or 0.0),
-                "generation_latency_ms": float(gen_ms or 0.0),
-                "latency_ms": float(tot_ms or 0.0),
-                "model_version": model_version,
-                "prompt_version": prompt_version,
-                "token_usage": tok_usage,
-                "grounding_score": float(g_score) if g_score is not None else 1.0,
-            },
             "grounding_score": g_score,
             "conflicting_references": list(
                 (manual_fallback or {}).get("conflicting_references", [])
@@ -831,6 +1051,12 @@ async def _load_approval_from_db(
             ),
             "outcome_evidence": dict(getattr(pkg, "outcome_evidence", None) or {}),
         }
+        return _normalize_package_response_payload(
+            payload,
+            ticket_hint=fallback_source,
+            live_passages_by_id=live_passages_by_id,
+            extra_superseded_sources=superseded_sources,
+        )
     except Exception as exc:
         logger.debug("Could not load copilot_packages for %s: %s", ticket_id, exc)
         return None
@@ -905,8 +1131,13 @@ async def _persist_decision_inner(
             pkg.reviewed_at = ts
             pkg.review_note = None if approved else reason
             if draft:
-                pkg.draft = draft
-                pkg.draft_response = draft
+                clean_draft = strip_internal_citation_tags(draft)
+                pkg.draft = clean_draft
+                pkg.draft_response = clean_draft
+            elif approved:
+                clean_existing = strip_internal_citation_tags(pkg.draft_response or pkg.draft or "")
+                pkg.draft = clean_existing
+                pkg.draft_response = clean_existing
 
             meta_out: dict[str, Any] = {}
             if approved:
@@ -999,7 +1230,7 @@ async def get_approval_state(
     if record is None:
         cached = _APPROVAL_CACHE.get(str(ticket_id))
         if cached is not None:
-            record = dict(cached)
+            record = _normalize_package_response_payload(dict(cached))
 
     if record is None:
         raise HTTPException(
@@ -1175,10 +1406,12 @@ async def get_copilot_monthly_budget_v1_alias(
 @approval_router.get("/{ticket_id}/approval")
 async def get_copilot_approval(
     ticket_id: str,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(require_viewer_role),
 ) -> dict[str, Any]:
     """Return draft, citations, approval_status, and rejection_reason for `ticket_id` (CRM-58)."""
+    response.headers["Cache-Control"] = "no-store"
     return await get_approval_state(ticket_id, db=db)
 
 

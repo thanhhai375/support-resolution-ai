@@ -98,10 +98,15 @@ class CitationItem(BaseModel):
     @model_validator(mode="after")
     def populate_citation_defaults(self) -> "CitationItem":
         """Đồng bộ revision/version và tạo stable_ref mặc định khi thiếu deep_link."""
+        self.revision = (self.revision or "").strip() or None
+        self.version = (self.version or "").strip() or None
         if self.revision is None and self.version is not None:
             self.revision = self.version
         elif self.version is None and self.revision is not None:
             self.version = self.revision
+        elif self.version is None and self.revision is None:
+            self.version = "v1.0"
+            self.revision = "v1.0"
 
         if not self.deep_link and not self.stable_ref:
             rev_label = self.revision or self.version or "v1.0"
@@ -291,6 +296,26 @@ class CopilotPackageResponse(BaseModel):
         default=None,
         description="Metadata rào chắn và định tuyến chủ thẩm quyền cam kết thương mại / bảo hành (SUP 06)",
     )
+    source_versions: dict[str, str] = Field(
+        default_factory=dict,
+        description="Bản đồ phiên bản/revision của các nguồn tài liệu đã trích dẫn (REV 02 / CRM-136)",
+    )
+    approval_expires_at: Optional[str] = Field(
+        default=None,
+        description="Mốc hết hạn phê duyệt ISO-8601 sau 1 ngày làm việc (khi đã phê duyệt, REV 02)",
+    )
+    has_superseded_sources: bool = Field(
+        default=False,
+        description="Cờ cảnh báo khi phát hiện nguồn trích dẫn đã hết hiệu lực / superseded (DAT 04)",
+    )
+    superseded_sources: List[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Danh sách nguồn tài liệu đã superseded kèm supersession_ref nếu có (DAT 04 / CRM-136)",
+    )
+    superseded_warning: Optional[str] = Field(
+        default=None,
+        description="Thông điệp cảnh báo nguồn tài liệu đã bị thay thế (superseded) cho nhân viên/kỹ sư",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -350,6 +375,61 @@ class CopilotPackageResponse(BaseModel):
         self.telemetry = merged_tel
         if self.customer_draft is None:
             self.customer_draft = self.draft
+
+        if not self.source_versions and self.citations:
+            derived_versions: dict[str, str] = {}
+            for idx, cit in enumerate(self.citations):
+                ver = (cit.version or "").strip()
+                rev = (cit.revision or "").strip()
+                if ver and rev and rev != ver:
+                    sig = f"{ver} (rev {rev})"
+                else:
+                    sig = rev or ver or "v1.0"
+                pid = (cit.passage_id or "").strip()
+                dcode = (cit.document_code or "").strip()
+                if pid:
+                    derived_versions[pid] = sig
+                if dcode:
+                    derived_versions[dcode] = sig
+                if not pid and not dcode:
+                    derived_versions[(cit.document_title or f"source_{idx}").strip()] = sig
+            self.source_versions = derived_versions
+
+        if not self.superseded_sources and self.citations:
+            detected_superseded: List[dict[str, Any]] = []
+            for cit in self.citations:
+                if str(cit.status or "").strip().lower() == "superseded":
+                    detected_superseded.append(
+                        {
+                            "passage_id": cit.passage_id,
+                            "document_code": cit.document_code,
+                            "document_title": cit.document_title,
+                            "version": cit.version,
+                            "revision": cit.revision,
+                            "status": "superseded",
+                            "supersession_ref": cit.supersession_ref,
+                        }
+                    )
+            if detected_superseded:
+                self.superseded_sources = detected_superseded
+
+        if self.superseded_sources:
+            self.has_superseded_sources = True
+            if not self.superseded_warning:
+                labels: List[str] = []
+                for item in self.superseded_sources:
+                    doc_label = item.get("document_code") or item.get("document_title") or item.get("passage_id") or "Tài liệu"
+                    rev_label = item.get("revision") or item.get("version") or ""
+                    ref_label = item.get("supersession_ref")
+                    part = f"{doc_label} ({rev_label})" if rev_label else str(doc_label)
+                    if ref_label:
+                        part += f" -> thay thế bởi {ref_label}"
+                    labels.append(part)
+                self.superseded_warning = (
+                    "Cảnh báo tài liệu hết hiệu lực (superseded): "
+                    + "; ".join(labels)
+                    + ". Vui lòng đối chiếu phiên bản hiện hành trước khi phê duyệt."
+                )
         return self
 
     @field_validator("draft", "draft_response", "customer_draft")

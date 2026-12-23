@@ -164,12 +164,66 @@ def extract_source_versions(citations: Any) -> dict[str, str]:
     return versions
 
 
+def _extract_supersession_ref(meta: dict[str, Any]) -> Optional[str]:
+    for key in ("supersession_ref", "superseded_by", "supersession_link"):
+        val = meta.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return None
+
+
+def normalize_citation_dict(cit: dict[str, Any], kp: Any = None) -> dict[str, Any]:
+    """Ensure citation dict has consistent version/revision and live status/supersession_ref (CRM-136)."""
+    updated = dict(cit)
+    meta = kp.passage_metadata if (kp is not None and isinstance(getattr(kp, "passage_metadata", None), dict)) else {}
+
+    version = str(updated.get("version") or updated.get("doc_version") or "").strip()
+    revision = str(updated.get("revision") or "").strip()
+
+    if kp is not None:
+        live_version = str(meta.get("version") or meta.get("doc_version") or getattr(kp, "version", "") or "").strip()
+        live_revision = str(meta.get("revision") or meta.get("revision_label") or "").strip()
+        if not version and live_version:
+            version = live_version
+        if not revision and live_revision:
+            revision = live_revision
+        live_status = get_passage_status(kp)
+        if live_status:
+            updated["status"] = live_status
+        sup_ref = _extract_supersession_ref(meta)
+        if sup_ref and not str(updated.get("supersession_ref") or "").strip():
+            updated["supersession_ref"] = sup_ref
+        for meta_key, cit_key in (
+            ("deep_link", "deep_link"),
+            ("source_url", "deep_link"),
+            ("stable_ref", "stable_ref"),
+            ("effective_date", "effective_date"),
+        ):
+            val = meta.get(meta_key)
+            if val and not str(updated.get(cit_key) or "").strip():
+                updated[cit_key] = str(val).strip()
+
+    if version and not revision:
+        revision = version
+    elif revision and not version:
+        version = revision
+    elif not version and not revision:
+        version = "v1.0"
+        revision = "v1.0"
+
+    updated["version"] = version
+    updated["revision"] = revision
+    if not str(updated.get("status") or "").strip():
+        updated["status"] = "current"
+    return updated
+
+
 def _build_citation_from_passage(base_cit: dict[str, Any], kp: Any) -> dict[str, Any]:
-    """Refresh a citation dict from a live approved KnowledgePassage row (CRM-114)."""
+    """Refresh a citation dict from a live approved KnowledgePassage row (CRM-114 / CRM-136)."""
     meta = kp.passage_metadata if isinstance(getattr(kp, "passage_metadata", None), dict) else {}
     live_status = get_passage_status(kp)
     live_version = str(meta.get("version") or meta.get("doc_version") or getattr(kp, "version", "v1.0")).strip()
-    live_revision = str(meta.get("revision") or "").strip() or None
+    live_revision = str(meta.get("revision") or meta.get("revision_label") or "").strip() or live_version
 
     updated = dict(base_cit)
     updated["passage_id"] = str(kp.id)
@@ -188,12 +242,23 @@ def _build_citation_from_passage(base_cit: dict[str, Any], kp: Any) -> dict[str,
         updated["page_number"] = kp.page_number
     updated["passage_content"] = kp.passage_content
     updated["content_snippet"] = kp.passage_content
-    updated["version"] = live_version
-    if live_revision:
-        updated["revision"] = live_revision
-    else:
-        updated.pop("revision", None)
+    updated["version"] = live_version or "v1.0"
+    updated["revision"] = live_revision or updated["version"]
     updated["status"] = live_status
+    sup_ref = _extract_supersession_ref(meta)
+    if sup_ref:
+        updated["supersession_ref"] = sup_ref
+    else:
+        updated.pop("supersession_ref", None)
+    for meta_key, cit_key in (
+        ("deep_link", "deep_link"),
+        ("source_url", "deep_link"),
+        ("stable_ref", "stable_ref"),
+        ("effective_date", "effective_date"),
+    ):
+        val = meta.get(meta_key)
+        if val and not str(updated.get(cit_key) or "").strip():
+            updated[cit_key] = str(val).strip()
     return updated
 
 
@@ -379,7 +444,31 @@ async def inspect_live_source_integrity(
     forbidden_403: Optional[str] = None
     drifted_sources: list[str] = []
     extra_source_ids: list[str] = []
+    superseded_sources: list[dict[str, Any]] = []
+    superseded_seen: set[str] = set()
+    live_passages_by_id: dict[str, Any] = {}
     checked_doc_codes: set[str] = set()
+
+    def _record_superseded_kp(kp_obj: Any) -> None:
+        kp_id_str = str(kp_obj.id)
+        if kp_id_str in superseded_seen:
+            return
+        superseded_seen.add(kp_id_str)
+        meta = kp_obj.passage_metadata if isinstance(getattr(kp_obj, "passage_metadata", None), dict) else {}
+        ver = str(meta.get("version") or meta.get("doc_version") or getattr(kp_obj, "version", "v1.0")).strip() or "v1.0"
+        rev = str(meta.get("revision") or meta.get("revision_label") or "").strip() or ver
+        superseded_sources.append(
+            {
+                "passage_id": kp_id_str,
+                "document_code": kp_obj.document_code,
+                "document_title": kp_obj.document_name,
+                "version": ver,
+                "revision": rev,
+                "status": "superseded",
+                "supersession_ref": _extract_supersession_ref(meta),
+                "supersession_reason": str(meta.get("supersession_reason") or "").strip() or None,
+            }
+        )
 
     if passage_uuids:
         kp_rows = (
@@ -393,12 +482,15 @@ async def inspect_live_source_integrity(
                 drifted_sources.append(f"'{u}' (nguồn đã bị xóa khỏi kho tri thức)")
 
         for kp in kp_rows:
+            live_passages_by_id[str(kp.id)] = kp
             if kp.document_code:
                 checked_doc_codes.add(kp.document_code)
                 if kp.document_code not in extra_source_ids:
                     extra_source_ids.append(kp.document_code)
             kp_status = get_passage_status(kp)
             label = kp.document_code or str(kp.id)
+            if kp_status in SUPERSEDED_SOURCE_STATUSES:
+                _record_superseded_kp(kp)
             if not kp.is_approved:
                 if forbidden_403 is None:
                     forbidden_403 = f"Knowledge passage '{kp.id}' is no longer approved for export"
@@ -432,7 +524,10 @@ async def inspect_live_source_integrity(
             if kp.document_code and kp.document_code not in latest_by_code:
                 latest_by_code[kp.document_code] = kp
         for dcode, kp in latest_by_code.items():
+            live_passages_by_id[str(kp.id)] = kp
             kp_status = get_passage_status(kp)
+            if kp_status in SUPERSEDED_SOURCE_STATUSES:
+                _record_superseded_kp(kp)
             if not kp.is_approved:
                 if forbidden_403 is None:
                     forbidden_403 = f"Knowledge passage '{dcode}' is no longer approved for export"
@@ -449,10 +544,37 @@ async def inspect_live_source_integrity(
             if expected_ver and str(expected_ver).strip() != live_sig:
                 drifted_sources.append(f"'{dcode}' ('{expected_ver}' -> '{live_sig}')")
 
+    # Also capture citations that explicitly carry status='superseded' when not backed by a DB row
+    for cit in raw_citations:
+        if not isinstance(cit, dict):
+            continue
+        if str(cit.get("status") or "").strip().lower() == "superseded":
+            pid = str(cit.get("passage_id") or cit.get("id") or cit.get("document_code") or "").strip()
+            if pid and pid in superseded_seen:
+                continue
+            if pid:
+                superseded_seen.add(pid)
+            ver = str(cit.get("version") or cit.get("revision") or "v1.0").strip()
+            rev = str(cit.get("revision") or ver).strip()
+            superseded_sources.append(
+                {
+                    "passage_id": cit.get("passage_id") or cit.get("id"),
+                    "document_code": cit.get("document_code"),
+                    "document_title": cit.get("document_title") or cit.get("document_name"),
+                    "version": ver,
+                    "revision": rev,
+                    "status": "superseded",
+                    "supersession_ref": cit.get("supersession_ref"),
+                    "supersession_reason": None,
+                }
+            )
+
     return {
         "forbidden_403": forbidden_403,
         "drifted_sources": drifted_sources,
         "extra_source_ids": extra_source_ids,
+        "superseded_sources": superseded_sources,
+        "live_passages_by_id": live_passages_by_id,
     }
 
 
