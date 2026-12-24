@@ -164,12 +164,66 @@ def extract_source_versions(citations: Any) -> dict[str, str]:
     return versions
 
 
+def _extract_supersession_ref(meta: dict[str, Any]) -> Optional[str]:
+    for key in ("supersession_ref", "superseded_by", "supersession_link"):
+        val = meta.get(key)
+        if val is not None and str(val).strip():
+            return str(val).strip()
+    return None
+
+
+def normalize_citation_dict(cit: dict[str, Any], kp: Any = None) -> dict[str, Any]:
+    """Ensure citation dict has consistent version/revision and live status/supersession_ref (CRM-136)."""
+    updated = dict(cit)
+    meta = kp.passage_metadata if (kp is not None and isinstance(getattr(kp, "passage_metadata", None), dict)) else {}
+
+    version = str(updated.get("version") or updated.get("doc_version") or "").strip()
+    revision = str(updated.get("revision") or "").strip()
+
+    if kp is not None:
+        live_version = str(meta.get("version") or meta.get("doc_version") or getattr(kp, "version", "") or "").strip()
+        live_revision = str(meta.get("revision") or meta.get("revision_label") or "").strip()
+        if not version and live_version:
+            version = live_version
+        if not revision and live_revision:
+            revision = live_revision
+        live_status = get_passage_status(kp)
+        if live_status:
+            updated["status"] = live_status
+        sup_ref = _extract_supersession_ref(meta)
+        if sup_ref and not str(updated.get("supersession_ref") or "").strip():
+            updated["supersession_ref"] = sup_ref
+        for meta_key, cit_key in (
+            ("deep_link", "deep_link"),
+            ("source_url", "deep_link"),
+            ("stable_ref", "stable_ref"),
+            ("effective_date", "effective_date"),
+        ):
+            val = meta.get(meta_key)
+            if val and not str(updated.get(cit_key) or "").strip():
+                updated[cit_key] = str(val).strip()
+
+    if version and not revision:
+        revision = version
+    elif revision and not version:
+        version = revision
+    elif not version and not revision:
+        version = "v1.0"
+        revision = "v1.0"
+
+    updated["version"] = version
+    updated["revision"] = revision
+    if not str(updated.get("status") or "").strip():
+        updated["status"] = "current"
+    return updated
+
+
 def _build_citation_from_passage(base_cit: dict[str, Any], kp: Any) -> dict[str, Any]:
-    """Refresh a citation dict from a live approved KnowledgePassage row (CRM-114)."""
+    """Refresh a citation dict from a live approved KnowledgePassage row (CRM-114 / CRM-136)."""
     meta = kp.passage_metadata if isinstance(getattr(kp, "passage_metadata", None), dict) else {}
     live_status = get_passage_status(kp)
     live_version = str(meta.get("version") or meta.get("doc_version") or getattr(kp, "version", "v1.0")).strip()
-    live_revision = str(meta.get("revision") or "").strip() or None
+    live_revision = str(meta.get("revision") or meta.get("revision_label") or "").strip() or live_version
 
     updated = dict(base_cit)
     updated["passage_id"] = str(kp.id)
@@ -188,12 +242,23 @@ def _build_citation_from_passage(base_cit: dict[str, Any], kp: Any) -> dict[str,
         updated["page_number"] = kp.page_number
     updated["passage_content"] = kp.passage_content
     updated["content_snippet"] = kp.passage_content
-    updated["version"] = live_version
-    if live_revision:
-        updated["revision"] = live_revision
-    else:
-        updated.pop("revision", None)
+    updated["version"] = live_version or "v1.0"
+    updated["revision"] = live_revision or updated["version"]
     updated["status"] = live_status
+    sup_ref = _extract_supersession_ref(meta)
+    if sup_ref:
+        updated["supersession_ref"] = sup_ref
+    else:
+        updated.pop("supersession_ref", None)
+    for meta_key, cit_key in (
+        ("deep_link", "deep_link"),
+        ("source_url", "deep_link"),
+        ("stable_ref", "stable_ref"),
+        ("effective_date", "effective_date"),
+    ):
+        val = meta.get(meta_key)
+        if val and not str(updated.get(cit_key) or "").strip():
+            updated[cit_key] = str(val).strip()
     return updated
 
 
@@ -379,7 +444,31 @@ async def inspect_live_source_integrity(
     forbidden_403: Optional[str] = None
     drifted_sources: list[str] = []
     extra_source_ids: list[str] = []
+    superseded_sources: list[dict[str, Any]] = []
+    superseded_seen: set[str] = set()
+    live_passages_by_id: dict[str, Any] = {}
     checked_doc_codes: set[str] = set()
+
+    def _record_superseded_kp(kp_obj: Any) -> None:
+        kp_id_str = str(kp_obj.id)
+        if kp_id_str in superseded_seen:
+            return
+        superseded_seen.add(kp_id_str)
+        meta = kp_obj.passage_metadata if isinstance(getattr(kp_obj, "passage_metadata", None), dict) else {}
+        ver = str(meta.get("version") or meta.get("doc_version") or getattr(kp_obj, "version", "v1.0")).strip() or "v1.0"
+        rev = str(meta.get("revision") or meta.get("revision_label") or "").strip() or ver
+        superseded_sources.append(
+            {
+                "passage_id": kp_id_str,
+                "document_code": kp_obj.document_code,
+                "document_title": kp_obj.document_name,
+                "version": ver,
+                "revision": rev,
+                "status": "superseded",
+                "supersession_ref": _extract_supersession_ref(meta),
+                "supersession_reason": str(meta.get("supersession_reason") or "").strip() or None,
+            }
+        )
 
     if passage_uuids:
         kp_rows = (
@@ -393,12 +482,15 @@ async def inspect_live_source_integrity(
                 drifted_sources.append(f"'{u}' (nguồn đã bị xóa khỏi kho tri thức)")
 
         for kp in kp_rows:
+            live_passages_by_id[str(kp.id)] = kp
             if kp.document_code:
                 checked_doc_codes.add(kp.document_code)
                 if kp.document_code not in extra_source_ids:
                     extra_source_ids.append(kp.document_code)
             kp_status = get_passage_status(kp)
             label = kp.document_code or str(kp.id)
+            if kp_status in SUPERSEDED_SOURCE_STATUSES:
+                _record_superseded_kp(kp)
             if not kp.is_approved:
                 if forbidden_403 is None:
                     forbidden_403 = f"Knowledge passage '{kp.id}' is no longer approved for export"
@@ -432,7 +524,10 @@ async def inspect_live_source_integrity(
             if kp.document_code and kp.document_code not in latest_by_code:
                 latest_by_code[kp.document_code] = kp
         for dcode, kp in latest_by_code.items():
+            live_passages_by_id[str(kp.id)] = kp
             kp_status = get_passage_status(kp)
+            if kp_status in SUPERSEDED_SOURCE_STATUSES:
+                _record_superseded_kp(kp)
             if not kp.is_approved:
                 if forbidden_403 is None:
                     forbidden_403 = f"Knowledge passage '{dcode}' is no longer approved for export"
@@ -449,10 +544,37 @@ async def inspect_live_source_integrity(
             if expected_ver and str(expected_ver).strip() != live_sig:
                 drifted_sources.append(f"'{dcode}' ('{expected_ver}' -> '{live_sig}')")
 
+    # Also capture citations that explicitly carry status='superseded' when not backed by a DB row
+    for cit in raw_citations:
+        if not isinstance(cit, dict):
+            continue
+        if str(cit.get("status") or "").strip().lower() == "superseded":
+            pid = str(cit.get("passage_id") or cit.get("id") or cit.get("document_code") or "").strip()
+            if pid and pid in superseded_seen:
+                continue
+            if pid:
+                superseded_seen.add(pid)
+            ver = str(cit.get("version") or cit.get("revision") or "v1.0").strip()
+            rev = str(cit.get("revision") or ver).strip()
+            superseded_sources.append(
+                {
+                    "passage_id": cit.get("passage_id") or cit.get("id"),
+                    "document_code": cit.get("document_code"),
+                    "document_title": cit.get("document_title") or cit.get("document_name"),
+                    "version": ver,
+                    "revision": rev,
+                    "status": "superseded",
+                    "supersession_ref": cit.get("supersession_ref"),
+                    "supersession_reason": None,
+                }
+            )
+
     return {
         "forbidden_403": forbidden_403,
         "drifted_sources": drifted_sources,
         "extra_source_ids": extra_source_ids,
+        "superseded_sources": superseded_sources,
+        "live_passages_by_id": live_passages_by_id,
     }
 
 
@@ -716,3 +838,556 @@ async def fetch_ticket_context_for_copilot(
         }
     except Exception:
         return empty
+
+
+# ---------------------------------------------------------------------------
+# CRM-115: RFP Dashboard Summary Aggregation (DAT 02/08, REV 02/05, OPS 02/06)
+# ---------------------------------------------------------------------------
+
+DEFAULT_PASSAGE_CAP = 300
+DEFAULT_MONTHLY_PACKAGE_CAP = 800
+DEFAULT_MONTHLY_CALL_CAP = 1600
+DEFAULT_MONTHLY_COST_CAP_VND = 5_000_000.0
+_INACTIVE_PASSAGE_STATUSES = frozenset(
+    {"withdrawn", "revoked", "superseded", "draft", "unapproved", "restricted"}
+)
+_PRIORITY_WEIGHT = {
+    "CRITICAL": 0,
+    "HIGH": 1,
+    "MEDIUM": 2,
+    "LOW": 3,
+}
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return max(0, int(str(raw).strip()))
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    try:
+        return max(0.0, float(str(raw).strip()))
+    except ValueError:
+        return default
+
+
+async def _resolve_ai_generation_enabled(session: Optional[AsyncSession] = None) -> bool:
+    """Read live AI generation kill-switch state (CRM-116 / CRM-119 / SEC 08).
+
+    Resolution order (works seamlessly before and after CRM-119 is merged):
+      1. `await app.services.copilot_engine.is_ai_generation_enabled(session)` (canonical CRM-119 API).
+      2. Real `system_controls` table (`control_key = 'ai_generation_enabled'`, `is_enabled` BOOLEAN from CRM-116).
+      3. Fallback to `AI_GENERATION_ENABLED` env var (defaults to True).
+    """
+    import inspect
+
+    if session is not None:
+        try:
+            from app.services import copilot_engine
+
+            helper = getattr(copilot_engine, "is_ai_generation_enabled", None)
+            if callable(helper):
+                result = helper(session)
+                if inspect.isawaitable(result):
+                    result = await result
+                if result is not None:
+                    return bool(result)
+        except Exception:
+            pass
+
+        try:
+            if await _table_exists(session, "system_controls"):
+                from models import SystemControl
+
+                row = (
+                    await session.execute(
+                        select(SystemControl.is_enabled)
+                        .where(SystemControl.control_key == "ai_generation_enabled")
+                        .limit(1)
+                    )
+                ).first()
+                if row is not None and row[0] is not None:
+                    return bool(row[0])
+        except Exception:
+            pass
+
+    raw = os.getenv("AI_GENERATION_ENABLED")
+    if raw is None or not str(raw).strip():
+        return True
+    return str(raw).strip().lower() not in {"0", "false", "no", "off", "disabled"}
+
+
+def compute_p95_latency_ms(values: list[float]) -> Optional[float]:
+    """Compute nearest-rank 95th percentile latency in milliseconds; None when no samples exist."""
+    cleaned = sorted(float(v) for v in values if v is not None and float(v) >= 0.0)
+    if not cleaned:
+        return None
+    import math
+
+    idx = max(0, min(len(cleaned) - 1, math.ceil(0.95 * len(cleaned)) - 1))
+    return round(cleaned[idx], 2)
+
+
+def is_batch_fresh(
+    latest_batch_at: datetime | str | None,
+    *,
+    now: Optional[datetime] = None,
+    max_business_days: int = 2,
+) -> bool:
+    """Return True when the latest ingestion batch is within `max_business_days` (DAT 08 <= 2 business days)."""
+    batch_dt = ensure_utc(latest_batch_at)
+    if batch_dt is None:
+        return False
+    effective_now = ensure_utc(now) or datetime.now(timezone.utc)
+    deadline = add_business_days(batch_dt, max_business_days)
+    return effective_now <= deadline
+
+
+async def _table_exists(session: AsyncSession, table_name: str) -> bool:
+    """Check table existence safely across PostgreSQL and SQLite without aborting transactions."""
+    from sqlalchemy import text
+
+    bind = session.get_bind()
+    dialect_name = getattr(getattr(bind, "dialect", None), "name", "") if bind is not None else ""
+    if dialect_name == "postgresql":
+        res = await session.execute(
+            text(
+                "SELECT EXISTS ("
+                "  SELECT 1 FROM information_schema.tables "
+                "  WHERE table_schema = 'public' AND table_name = :tname"
+                ")"
+            ),
+            {"tname": table_name},
+        )
+        return bool(res.scalar())
+    if dialect_name == "sqlite":
+        res = await session.execute(
+            text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = :tname LIMIT 1"),
+            {"tname": table_name},
+        )
+        return res.scalar() is not None
+    return False
+
+
+async def _fetch_latest_batch_metrics(session: AsyncSession) -> dict[str, Any]:
+    """Query `run_ingestion_batches` if present in PostgreSQL/SQLite; safe defaults when absent or empty."""
+    from sqlalchemy import text
+
+    result: dict[str, Any] = {
+        "latest_batch_at": None,
+        "last_batch_accepted": 0,
+        "last_batch_quarantined": 0,
+        "new_in_latest_batch": 0,
+    }
+    if not await _table_exists(session, "run_ingestion_batches"):
+        return result
+
+    latest_row = (
+        await session.execute(
+            text(
+                "SELECT source_file, finished_at, started_at, created_at, "
+                "accepted_rows, quarantined_rows, inserted_rows "
+                "FROM run_ingestion_batches "
+                "WHERE LOWER(COALESCE(import_type, '')) != 'tombstone' "
+                "ORDER BY COALESCE(finished_at, started_at, created_at) DESC, created_at DESC "
+                "LIMIT 1"
+            )
+        )
+    ).mappings().first()
+
+    if latest_row is not None:
+        ts = latest_row.get("finished_at") or latest_row.get("started_at") or latest_row.get("created_at")
+        result["latest_batch_at"] = ensure_utc(ts)
+        result["last_batch_accepted"] = int(latest_row.get("accepted_rows") or 0)
+        result["last_batch_quarantined"] = int(latest_row.get("quarantined_rows") or 0)
+
+    cases_row = (
+        await session.execute(
+            text(
+                "SELECT accepted_rows, inserted_rows "
+                "FROM run_ingestion_batches "
+                "WHERE LOWER(source_file) LIKE '%cases_and_events%' "
+                "  AND LOWER(COALESCE(import_type, '')) != 'tombstone' "
+                "ORDER BY COALESCE(finished_at, started_at, created_at) DESC, created_at DESC "
+                "LIMIT 1"
+            )
+        )
+    ).mappings().first()
+
+    if cases_row is not None:
+        inserted = int(cases_row.get("inserted_rows") or 0)
+        accepted = int(cases_row.get("accepted_rows") or 0)
+        result["new_in_latest_batch"] = inserted if inserted > 0 else accepted
+
+    return result
+
+
+async def _fetch_monthly_usage_meter(
+    session: AsyncSession, month_key: str
+) -> Optional[dict[str, Any]]:
+    """Read `ai_usage_meters` table (CRM-106 / CRM-116) safely across PostgreSQL & SQLite."""
+    if not await _table_exists(session, "ai_usage_meters"):
+        return None
+    from sqlalchemy import or_
+    from models import AIUsageMeter
+
+    row = (
+        await session.execute(
+            select(AIUsageMeter)
+            .where(
+                or_(
+                    AIUsageMeter.month_key == month_key,
+                    AIUsageMeter.year_month == month_key,
+                )
+            )
+            .limit(1)
+        )
+    ).scalars().first()
+    if row is None:
+        return None
+    return {
+        "packages_count": max(int(row.packages_count or 0), int(row.package_count or 0)),
+        "calls_count": max(
+            int(row.calls_count or 0),
+            int(row.call_count or 0),
+            int(row.total_calls or 0),
+        ),
+        "total_cost_vnd": max(
+            float(row.total_cost_vnd or 0.0),
+            float(getattr(row, "estimated_cost_vnd", 0.0) or 0.0),
+        ),
+        "monthly_package_cap": int(row.monthly_package_cap) if row.monthly_package_cap else None,
+        "monthly_call_cap": int(row.monthly_call_cap) if row.monthly_call_cap else None,
+        "monthly_cost_cap_vnd": (
+            float(row.monthly_cost_cap_vnd) if row.monthly_cost_cap_vnd is not None else None
+        ),
+    }
+
+
+async def get_dashboard_summary(
+    session: AsyncSession,
+    *,
+    include_governance_details: bool = True,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """Aggregate real DB metrics for the SongNhat RFP Dashboard (CRM-115).
+
+    Returns 4 structured sections:
+      - `kpis`: queue counters & assistance/escalation rates
+      - `priority_queue`: up to 20 prioritized tickets (1. Hazard/Escalated, 2. Expiring <= 24h, 3. Pending Review, 4. HOLD)
+      - `outcome_lifecycle`: strictly separated 9-state REV 05 counters
+      - `operations_health`: batch freshness (DAT 08), passage cap, revocations, P95 latency,
+        and (for MANAGER/ADMIN only) monthly budget/cost caps and AI kill-switch status.
+    """
+    from app.repositories import copilot_repository
+    from models import CopilotPackage, KnowledgePassage, Product, RevokedEntity, Ticket
+
+    effective_now = ensure_utc(now) or datetime.now(timezone.utc)
+    expiring_cutoff = effective_now + timedelta(hours=24)
+    month_start = effective_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_key = f"{effective_now.year:04d}-{effective_now.month:02d}"
+
+    # 1. Load Tickets + Product codes
+    ticket_stmt = select(Ticket, Product.code).outerjoin(Product, Ticket.product_id == Product.id)
+    ticket_rows = list((await session.execute(ticket_stmt)).all())
+
+    # 2. Load CopilotPackages ordered newest-first so we easily pick latest per ticket
+    pkg_stmt = select(CopilotPackage).order_by(
+        CopilotPackage.updated_at.desc(),
+        CopilotPackage.created_at.desc(),
+    )
+    all_packages = list((await session.execute(pkg_stmt)).scalars().all())
+    latest_pkg_by_ticket: dict[Any, Any] = {}
+    for pkg in all_packages:
+        if pkg.ticket_id not in latest_pkg_by_ticket:
+            latest_pkg_by_ticket[pkg.ticket_id] = pkg
+
+    # 3. Load KnowledgePassages for active approved count
+    passages = list((await session.execute(select(KnowledgePassage))).scalars().all())
+    active_approved_passages = 0
+    for kp in passages:
+        if not kp.is_approved:
+            continue
+        meta = kp.passage_metadata if isinstance(kp.passage_metadata, dict) else {}
+        st = str(meta.get("status") or meta.get("effective_status") or "current").strip().lower()
+        if st not in _INACTIVE_PASSAGE_STATUSES:
+            active_approved_passages += 1
+
+    # 4. Active revocations count from PostgreSQL/SQLite `revoked_entities`
+    active_revocations = 0
+    if await _table_exists(session, "revoked_entities"):
+        rev_rows = list((await session.execute(select(RevokedEntity.id))).scalars().all())
+        active_revocations = len(rev_rows)
+
+    # 5. Latest ingestion batch metrics (`run_ingestion_batches`, DAT 02 / DAT 08)
+    batch_metrics = await _fetch_latest_batch_metrics(session)
+
+    # 6. Compute KPIs, 9-state outcome_lifecycle (REV 05), and prioritized queue
+    outcome_lifecycle: dict[str, int] = {
+        OutcomeStatusEnum.DRAFT.value: 0,
+        OutcomeStatusEnum.APPROVED.value: 0,
+        OutcomeStatusEnum.EXPORTED.value: 0,
+        OutcomeStatusEnum.ACTION_REPORTED.value: 0,
+        OutcomeStatusEnum.ACTION_VERIFIED.value: 0,
+        OutcomeStatusEnum.AWAITING_CUSTOMER.value: 0,
+        OutcomeStatusEnum.CUSTOMER_CONFIRMED_RESOLVED.value: 0,
+        OutcomeStatusEnum.ADMINISTRATIVELY_CLOSED.value: 0,
+        OutcomeStatusEnum.REOPENED.value: 0,
+    }
+
+    open_tickets = 0
+    hazard_escalated_count = 0
+    pending_review_count = 0
+    expiring_within_24h_count = 0
+    hold_count = 0
+    useful_packages = 0
+    escalated_packages = 0
+
+    priority_candidates: list[tuple[int, int, datetime, dict[str, Any]]] = []
+
+    for ticket, product_code in ticket_rows:
+        t_status = str(getattr(ticket, "status", "") or "").strip().upper()
+        is_closed_ticket = t_status in {"RESOLVED", "CLOSED"}
+        if not is_closed_ticket:
+            open_tickets += 1
+
+        is_hazard = bool(getattr(ticket, "is_hazard_escalated", False)) or t_status in {
+            "ESCALATED",
+            "HAZARD_ESCALATED",
+        }
+        if is_hazard:
+            hazard_escalated_count += 1
+
+        pkg = latest_pkg_by_ticket.get(ticket.id)
+        pkg_status = str(getattr(pkg, "package_status", "COMPLETED") or "COMPLETED").strip().upper() if pkg else ""
+        approval_status = str(getattr(pkg, "approval_status", "PENDING") or "PENDING").strip().upper() if pkg else ""
+        inv_reason = getattr(pkg, "invalidation_reason", None) if pkg else None
+
+        exp_dt: Optional[datetime] = None
+        is_expiring_24h = False
+        if pkg is not None and approval_status == "APPROVED" and not inv_reason:
+            expired, exp_dt = is_approval_expired(
+                getattr(pkg, "approval_expires_at", None),
+                getattr(pkg, "reviewed_at", None),
+                now=effective_now,
+            )
+            if not expired and exp_dt is not None and effective_now <= exp_dt <= expiring_cutoff:
+                is_expiring_24h = True
+                expiring_within_24h_count += 1
+
+        is_hold = pkg is not None and pkg_status == "HOLD"
+        is_pending_review = pkg is not None and approval_status == "PENDING" and not is_hold
+        if is_hold:
+            hold_count += 1
+        if is_pending_review:
+            pending_review_count += 1
+
+        # Determine highest-urgency queue tier (1..4) for priority_queue
+        tier: Optional[int] = None
+        control_status: Optional[str] = None
+        if is_hazard and not is_closed_ticket:
+            tier = 1
+            control_status = "HAZARD_ESCALATED"
+        elif is_expiring_24h:
+            tier = 2
+            control_status = "EXPIRING_SOON"
+        elif is_pending_review:
+            tier = 3
+            control_status = "PENDING_REVIEW"
+        elif is_hold:
+            tier = 4
+            control_status = "HOLD"
+
+        if tier is not None and control_status is not None:
+            t_priority = str(getattr(ticket, "priority", "MEDIUM") or "MEDIUM").strip().upper()
+            p_weight = _PRIORITY_WEIGHT.get(t_priority, 2)
+            sort_ts = (
+                exp_dt
+                if (tier == 2 and exp_dt is not None)
+                else (ensure_utc(getattr(ticket, "created_at", None)) or effective_now)
+            )
+            customer_name = (
+                getattr(ticket, "intended_recipient", None)
+                or getattr(ticket, "created_by", None)
+            )
+            priority_candidates.append(
+                (
+                    tier,
+                    p_weight,
+                    sort_ts,
+                    {
+                        "ticket_id": str(ticket.id),
+                        "ticket_number": ticket.ticket_number,
+                        "subject": ticket.subject,
+                        "customer_name": customer_name,
+                        "product_code": product_code,
+                        "control_status": control_status,
+                        "approval_expires_at": exp_dt.isoformat() if exp_dt else None,
+                        "priority": t_priority,
+                    },
+                )
+            )
+
+    latest_packages = list(latest_pkg_by_ticket.values())
+    total_packages = len(latest_packages)
+    escalated_ticket_ids = {
+        t.id
+        for t, _ in ticket_rows
+        if bool(getattr(t, "is_hazard_escalated", False))
+        or str(getattr(t, "status", "") or "").strip().upper() in {"ESCALATED", "HAZARD_ESCALATED"}
+    }
+
+    for pkg in latest_packages:
+        p_status = str(getattr(pkg, "package_status", "COMPLETED") or "COMPLETED").strip().upper()
+        a_status = str(getattr(pkg, "approval_status", "PENDING") or "PENDING").strip().upper()
+        intent_val = str(getattr(pkg, "intent", "") or "").strip().upper()
+
+        if p_status != "HOLD" and a_status != "REJECTED":
+            useful_packages += 1
+        if (
+            intent_val == "TECHNICAL_ESCALATION"
+            or p_status in {"ESCALATED", "HAZARD_ESCALATED"}
+            or pkg.ticket_id in escalated_ticket_ids
+        ):
+            escalated_packages += 1
+
+        norm_outcome = normalize_outcome_status(getattr(pkg, "outcome_status", None))
+        outcome_lifecycle[norm_outcome] = outcome_lifecycle.get(norm_outcome, 0) + 1
+
+    total_tickets = len(ticket_rows)
+    useful_assistance_rate = (
+        round((useful_packages / total_packages) * 100.0, 2) if total_packages > 0 else 0.0
+    )
+    if total_packages > 0:
+        escalation_rate = round((escalated_packages / total_packages) * 100.0, 2)
+    elif total_tickets > 0:
+        escalation_rate = round((hazard_escalated_count / total_tickets) * 100.0, 2)
+    else:
+        escalation_rate = 0.0
+
+    priority_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+    priority_queue = [item[3] for item in priority_candidates[:20]]
+
+    # 7. Latency P95 & Monthly Usage / Cost Metering (OPS 02 / OPS 06 / SEC 08)
+    latency_samples = [
+        float(p.latency_ms)
+        for p in all_packages
+        if getattr(p, "latency_ms", None) is not None
+    ]
+    p95_latency_ms = compute_p95_latency_ms(latency_samples)
+
+    latest_batch_dt = batch_metrics["latest_batch_at"]
+    operations_health: dict[str, Any] = {
+        "latest_batch_at": latest_batch_dt.isoformat() if latest_batch_dt else None,
+        "batch_freshness_ok": is_batch_fresh(latest_batch_dt, now=effective_now, max_business_days=2),
+        "last_batch_accepted": batch_metrics["last_batch_accepted"],
+        "last_batch_quarantined": batch_metrics["last_batch_quarantined"],
+        "active_approved_passages": active_approved_passages,
+        "passage_cap": _env_int("KNOWLEDGE_PASSAGE_CAP", DEFAULT_PASSAGE_CAP),
+        "active_revocations": active_revocations,
+        "monthly_packages_used": None,
+        "monthly_package_cap": None,
+        "monthly_calls_used": None,
+        "monthly_call_cap": None,
+        "monthly_cost_vnd": None,
+        "monthly_cost_cap_vnd": None,
+        "p95_latency_ms": p95_latency_ms,
+        "ai_generation_enabled": None,
+    }
+
+    if include_governance_details:
+        month_packages = [
+            p
+            for p in all_packages
+            if (ensure_utc(getattr(p, "created_at", None)) or month_start) >= month_start
+        ]
+        db_month_packages = len(month_packages)
+        db_month_calls = 0
+        db_month_cost_vnd = 0.0
+        for p in month_packages:
+            tu = p.token_usage if isinstance(getattr(p, "token_usage", None), dict) else {}
+            calls = tu.get("calls") or tu.get("call_count") or tu.get("llm_calls")
+            if isinstance(calls, (int, float)) and calls > 0:
+                db_month_calls += int(calls)
+            elif tu:
+                db_month_calls += 1
+            cost = getattr(p, "estimated_cost_vnd", None)
+            if cost is None:
+                cost = tu.get("cost_vnd") or tu.get("estimated_cost_vnd")
+            if cost is not None:
+                try:
+                    cost_val = float(cost)
+                    if cost_val >= 0:
+                        db_month_cost_vnd += cost_val
+                except (TypeError, ValueError):
+                    pass
+
+        meter_row = await _fetch_monthly_usage_meter(session, month_key)
+        try:
+            telemetry_calls = int(copilot_repository.get_monthly_call_count(session) or 0)
+        except Exception:
+            telemetry_calls = 0
+
+        if meter_row is not None:
+            monthly_packages_used = max(meter_row["packages_count"], db_month_packages)
+            monthly_calls_used = max(meter_row["calls_count"], db_month_calls, telemetry_calls)
+            monthly_cost_vnd = round(max(meter_row["total_cost_vnd"], db_month_cost_vnd), 2)
+        else:
+            monthly_packages_used = db_month_packages
+            monthly_calls_used = max(db_month_calls, telemetry_calls)
+            monthly_cost_vnd = round(db_month_cost_vnd, 2)
+
+        pkg_cap = (
+            meter_row["monthly_package_cap"]
+            if (meter_row and meter_row.get("monthly_package_cap"))
+            else _env_int("COPILOT_MAX_MONTHLY_PACKAGES", DEFAULT_MONTHLY_PACKAGE_CAP)
+        )
+        call_cap = (
+            meter_row["monthly_call_cap"]
+            if (meter_row and meter_row.get("monthly_call_cap"))
+            else _env_int("COPILOT_MAX_MONTHLY_CALLS", DEFAULT_MONTHLY_CALL_CAP)
+        )
+        cost_cap = (
+            meter_row["monthly_cost_cap_vnd"]
+            if (meter_row and meter_row.get("monthly_cost_cap_vnd") is not None)
+            else _env_float("COPILOT_MAX_MONTHLY_COST_VND", DEFAULT_MONTHLY_COST_CAP_VND)
+        )
+
+        ai_enabled = await _resolve_ai_generation_enabled(session)
+        operations_health.update(
+            {
+                "monthly_packages_used": monthly_packages_used,
+                "monthly_package_cap": pkg_cap,
+                "monthly_calls_used": monthly_calls_used,
+                "monthly_call_cap": call_cap,
+                "monthly_cost_vnd": monthly_cost_vnd,
+                "monthly_cost_cap_vnd": cost_cap,
+                "ai_generation_enabled": ai_enabled,
+            }
+        )
+
+    return {
+        "kpis": {
+            "open_tickets": open_tickets,
+            "new_in_latest_batch": batch_metrics["new_in_latest_batch"],
+            "pending_review_count": pending_review_count,
+            "expiring_within_24h_count": expiring_within_24h_count,
+            "hazard_escalated_count": hazard_escalated_count,
+            "hold_count": hold_count,
+            "useful_assistance_rate": useful_assistance_rate,
+            "useful_packages": useful_packages,
+            "total_packages": total_packages,
+            "escalation_rate": escalation_rate,
+        },
+        "priority_queue": priority_queue,
+        "outcome_lifecycle": outcome_lifecycle,
+        "operations_health": operations_health,
+    }

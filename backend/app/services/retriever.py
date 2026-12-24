@@ -725,7 +725,12 @@ def extract_fault_and_topic_signals(query: str) -> Dict[str, Any]:
     tokens = extract_search_tokens(query)
     codes = tokens["codes"]
     model_codes = [c for c in codes if _MODEL_CODE_PATTERN.match(c)]
-    fault_codes = [c for c in codes if not _MODEL_CODE_PATTERN.match(c)]
+    fault_codes = [
+        c
+        for c in codes
+        if not _MODEL_CODE_PATTERN.match(c)
+        and not re.match(r"^v\d+(?:\.\d+)+[a-z0-9]*$", c, re.IGNORECASE)
+    ]
 
     norm_query = _normalize_for_match(query)
     active_symptoms: List[str] = []
@@ -1392,6 +1397,13 @@ class KnowledgeRetriever:
                     )
                     has_diagram_val = meta.get("has_diagram") if isinstance(meta.get("has_diagram"), bool) else None
                     has_table_val = meta.get("has_table") if isinstance(meta.get("has_table"), bool) else None
+                    applicable_fw_val = (
+                        getattr(p, "applicable_firmware", None)
+                        or meta.get("applicable_firmware")
+                        or meta.get("firmware_range")
+                        or meta.get("firmware_version")
+                        or meta.get("required_firmware")
+                    )
 
                     citations.append(
                         CitationItem(
@@ -1412,6 +1424,7 @@ class KnowledgeRetriever:
                             serial_range=str(serial_range_val) if serial_range_val else None,
                             has_diagram=has_diagram_val,
                             has_table=has_table_val,
+                            applicable_firmware=str(applicable_fw_val) if applicable_fw_val else None,
                         )
                     )
                 logger.info("Retriever thực: Tìm thấy %d trích dẫn từ bảng knowledge_passages.", len(citations))
@@ -1753,3 +1766,491 @@ async def find_superseded_warnings(
         )
 
     return warnings
+# =============================================================================
+# CRM-118 / DAT 06 (RFP Section 3, Annex A Fig. 2 & Annex B):
+# PHÁT HIỆN XUNG ĐỘT TÀI LIỆU / REVISION & ĐỘ KHÔNG CHẮC CHẮN FIRMWARE / SERIAL
+# =============================================================================
+
+_UNCERTAIN_FIRMWARE_PATTERNS = re.compile(
+    r"(?:"
+    r"chưa\s*(?:rõ|biết|xác\s*định|có)\s*(?:phiên\s*bản\s*)?(?:firmware|fw)"
+    r"|không\s*(?:rõ|biết)\s*(?:phiên\s*bản\s*)?(?:firmware|fw)"
+    r"|chua\s*(?:ro|biet|xac\s*dinh|co)\s*(?:phien\s*ban\s*)?(?:firmware|fw)"
+    r"|khong\s*(?:ro|biet)\s*(?:phien\s*ban\s*)?(?:firmware|fw)"
+    r"|uncertain\s*firmware|unknown\s*firmware|firmware\s*(?:uncertain|unknown|unclear)"
+    r")",
+    re.IGNORECASE,
+)
+
+_TICKET_FIRMWARE_EXTRACT_RE = re.compile(
+    r"\b(?:firmware|fw)\s*(?:version|ver|phiên\s*bản|phien\s*ban|[:=])?\s*v?(\d+(?:\.\d+)*(?:[a-z0-9x.-]*)?)\b",
+    re.IGNORECASE,
+)
+
+_PASSAGE_EXPLICIT_FW_RULE_RE = re.compile(
+    r"(?:"
+    r"(?:chỉ\s*áp\s*dụng|áp\s*dụng\s*cho|yêu\s*cầu|dành\s*cho|chi\s*ap\s*dung|ap\s*dung\s*cho|yeu\s*cau|only\s*for|applicable\s*to|requires?)"
+    r"[^.;\n]{0,30}?\b(?:firmware|fw)\s*(>=|<=|>|<|=)?\s*v?(\d+(?:\.\d+)*[a-z0-9x+.-]*)"
+    r"|\b(?:firmware|fw)\s*(>=|<=|>|<)\s*v?(\d+(?:\.\d+)*[a-z0-9x+.-]*)"
+    r"|\b(?:firmware|fw)\s*v?(\d+\.\d+(?:\.\d+)*|\d+\.x)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_PARAM_ASSIGN_RE = re.compile(
+    r"\b([Pr]\d{3,4}|\bP\d+\.\d+|\b\d{2}\.\d{2})\s*(?:=|là|:|->|cài\s*đặt(?:\s*là)?|đặt(?:\s*là)?|set\s*to)\s*([0-9]+(?:[.,][0-9]+)?\s*(?:%|s|giây|giay|ms|hz|v|vdc|vac|a|kw|rpm|bar|°c)?)",
+    re.IGNORECASE,
+)
+
+_ENGINEERING_QTY_RE = re.compile(
+    r"\b(\d+(?:[.,]\d+)?)\s*(%|giây|giay|ms|s|phút|phut|min|giờ|gio|vdc|vac|kv|v|ma|a|khz|hz|kw|w|kω|mω|ω|ohm|°c|bar|nm|rpm|ppr)\b",
+    re.IGNORECASE,
+)
+
+_TERMINAL_OR_SWITCH_RE = re.compile(
+    r"\b(?:DI\d+|DO\d+|AI\d+|AO\d+|CN\d+|SW\d+|terminal\s*\d+|chân\s*[A-Z0-9]+|chan\s*[A-Z0-9]+)\b",
+    re.IGNORECASE,
+)
+
+_NEGATIVE_ACTION_RE = re.compile(
+    r"\b(?:không\s*được|tuyệt\s*đối\s*không|cấm|vô\s*hiệu|tắt|ngắt|thay\s*thế|thay\s*mới|khong\s*duoc|cam|vo\s*hieu|disable|off|do\s*not|never|replace)\b",
+    re.IGNORECASE,
+)
+_POSITIVE_ACTION_RE = re.compile(
+    r"\b(?:cho\s*phép|kích\s*hoạt|bật|giữ\s*nguyên|khởi\s*động\s*lại|reset|cho\s*phep|kich\s*hoat|enable|on|allow|keep)\b",
+    re.IGNORECASE,
+)
+
+_HISTORICAL_OR_EXPIRED_RE = re.compile(
+    r"(?:"
+    r"\[expired\]|\[historical\]"
+    r"|chính\s*sách\s*(?:đã\s*)?hết\s*(?:hạn|hiệu\s*lực)|chinh\s*sach\s*(?:da\s*)?het\s*(?:han|hieu\s*luc)|expired\s*policy"
+    r"|báo\s*cáo\s*sửa\s*chữa\s*(?:cũ|trước\s*đây|lịch\s*sử)|bao\s*cao\s*sua\s*chua\s*(?:cu|truoc\s*day)"
+    r"|lịch\s*sử\s*sửa\s*chữa\s*ca\s*(?:trước|khác)|past\s*(?:successful\s*)?repair|historical\s*(?:repair\s*)?report"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _build_conflict_ref(cit: CitationItem) -> Dict[str, Any]:
+    return {
+        "passage_id": cit.passage_id,
+        "document_title": cit.document_title,
+        "document_code": cit.document_code,
+        "revision": cit.revision or cit.version or "v1.0",
+        "version": cit.version or cit.revision or "v1.0",
+        "section": cit.section,
+        "page_number": cit.page_number,
+        "content_snippet": cit.content_snippet,
+        "product_model": cit.product_model,
+        "serial_range": cit.serial_range,
+        "applicable_firmware": getattr(cit, "applicable_firmware", None),
+        "stable_ref": cit.stable_ref,
+    }
+
+
+def _normalize_revision_token(raw_rev: Optional[str]) -> str:
+    """Chuẩn hóa nhãn revision để nhận diện chính xác cùng/khác phiên bản (VD: '3' == 'v3.0', 'Rev. A' != 'Rev. B')."""
+    if not raw_rev:
+        return ""
+    cleaned = _normalize_for_match(str(raw_rev))
+    # Bỏ năm phát hành trong ngoặc như 'rev. c (2024)' -> 'rev. c'
+    cleaned = re.sub(r"\(\s*\d{4}\s*\)", "", cleaned).strip()
+    cleaned = re.sub(r"^(?:fw\s*)?(?:revision|rev\.?|version|ver\.?|v)\s*", "", cleaned).strip()
+    # Chuẩn hóa số đuôi .0 (VD: '3.0' -> '3', '2.4.0' -> '2.4') để '3' và 'v3.0' là cùng 1 bản
+    if re.match(r"^\d+(?:\.0)+$", cleaned):
+        cleaned = cleaned.split(".")[0]
+    return re.sub(r"[\s._-]+", "", cleaned)
+
+
+def _normalize_doc_base_key(cit: CitationItem) -> str:
+    if cit.document_code:
+        base_code = re.sub(
+            r"[-_](?:rev[a-z0-9]*|v\d+(?:[._]\d+)*)$",
+            "",
+            cit.document_code.strip().lower(),
+            flags=re.IGNORECASE,
+        )
+        if base_code:
+            return f"code:{base_code}"
+    title_norm = _normalize_for_match(cit.document_title or "")
+    title_norm = re.sub(
+        r"\b(?:ban\s*cap\s*nhat|cap\s*nhat|rev\.?\s*[a-z0-9]+|v\d+(?:\.\d+)*)\b",
+        "",
+        title_norm,
+    )
+    title_norm = re.sub(r"\s+", " ", title_norm).strip()
+    return f"title:{title_norm}" if title_norm else ""
+
+
+def _parse_semver_tuple(ver_str: str) -> Optional[Tuple[int, ...]]:
+    clean = ver_str.strip().lower().lstrip("v").rstrip("+")
+    if not re.match(r"^\d+(?:\.\d+)*$", clean):
+        return None
+    return tuple(int(p) for p in clean.split("."))
+
+
+def _is_firmware_compatible(ticket_fw: str, rule_spec: str) -> bool:
+    """Kiểm tra `ticket_fw` (VD: 'v1.2') có thỏa mãn `rule_spec` (VD: '>=v2.0', 'v2.x', 'v2.4+', 'v2.0-v2.5') hay không."""
+    t_clean = ticket_fw.strip().lower().lstrip("v")
+    r_clean = rule_spec.strip().lower()
+    if not t_clean or not r_clean:
+        return True
+
+    # Dải firmware dạng 'v2.0 - v2.5'
+    range_m = re.match(r"^v?(\d+(?:\.\d+)*)\s*[-–~]\s*v?(\d+(?:\.\d+)*)$", r_clean)
+    if range_m:
+        t_tup = _parse_semver_tuple(t_clean)
+        lo_tup = _parse_semver_tuple(range_m.group(1))
+        hi_tup = _parse_semver_tuple(range_m.group(2))
+        if t_tup and lo_tup and hi_tup:
+            max_len = max(len(t_tup), len(lo_tup), len(hi_tup))
+            t_pad = t_tup + (0,) * (max_len - len(t_tup))
+            lo_pad = lo_tup + (0,) * (max_len - len(lo_tup))
+            hi_pad = hi_tup + (0,) * (max_len - len(hi_tup))
+            return lo_pad <= t_pad <= hi_pad
+
+    # Toán tử so sánh '>=2.4', '2.4+', '<2.0'
+    op_m = re.match(r"^(>=|<=|>|<|=)?\s*v?(\d+(?:\.\d+)*)(\+)?$", r_clean)
+    if op_m:
+        op = op_m.group(1) or (">=" if op_m.group(3) else "=")
+        target_tup = _parse_semver_tuple(op_m.group(2))
+        t_tup = _parse_semver_tuple(t_clean)
+        if t_tup and target_tup:
+            if op == "=" and len(target_tup) < len(t_tup):
+                # VD: rule 'v2.4' chấp nhận 'v2.4.1', nhưng từ chối 'v1.2' hoặc 'v2.3'
+                return t_tup[: len(target_tup)] == target_tup
+            max_len = max(len(t_tup), len(target_tup))
+            t_pad = t_tup + (0,) * (max_len - len(t_tup))
+            r_pad = target_tup + (0,) * (max_len - len(target_tup))
+            if op == ">=":
+                return t_pad >= r_pad
+            if op == "<=":
+                return t_pad <= r_pad
+            if op == ">":
+                return t_pad > r_pad
+            if op == "<":
+                return t_pad < r_pad
+            return t_pad == r_pad
+
+    # Wildcard dạng '2.x' hoặc 'v2.*'
+    wild_m = re.match(r"^v?(\d+(?:\.\d+)*)\.[x*]$", r_clean)
+    if wild_m:
+        prefix = wild_m.group(1)
+        return t_clean == prefix or t_clean.startswith(prefix + ".")
+
+    return t_clean == r_clean.lstrip("v")
+
+
+def _extract_citation_firmware_rules(cit: CitationItem) -> List[str]:
+    rules: List[str] = []
+    explicit_meta_fw = getattr(cit, "applicable_firmware", None)
+    if explicit_meta_fw and str(explicit_meta_fw).strip():
+        rules.append(str(explicit_meta_fw).strip())
+
+    probe = f"{cit.section or ''} {cit.content_snippet or ''}"
+    for m in _PASSAGE_EXPLICIT_FW_RULE_RE.finditer(probe):
+        if m.group(2):
+            op = m.group(1) or "="
+            val = m.group(2)
+            rule = f"{op}{val}" if op != "=" else val
+        elif m.group(4):
+            rule = f"{m.group(3)}{m.group(4)}"
+        else:
+            rule = m.group(5)
+        if rule and rule not in rules:
+            rules.append(rule)
+    return rules
+
+
+def _is_serial_in_range(serial_val: str, serial_range: str) -> Optional[bool]:
+    """Kiểm tra `serial_val` (VD: 'SN9000') có nằm trong `serial_range` (VD: 'SN1000-SN5000') không."""
+    rng_m = re.match(r"^\s*([A-Za-z-]*?)(\d+)\s*[-–~.]+\s*([A-Za-z-]*?)(\d+)\s*$", serial_range or "")
+    ser_m = re.match(r"^\s*([A-Za-z-]*?)(\d+)\s*$", serial_val or "")
+    if not rng_m or not ser_m:
+        return None
+    p_lo, n_lo, p_hi, n_hi = rng_m.group(1).upper(), int(rng_m.group(2)), rng_m.group(3).upper(), int(rng_m.group(4))
+    p_s, n_s = ser_m.group(1).upper(), int(ser_m.group(2))
+    expected_prefix = p_lo or p_hi
+    if expected_prefix and p_s and p_s.rstrip("-") != expected_prefix.rstrip("-"):
+        return False
+    return min(n_lo, n_hi) <= n_s <= max(n_lo, n_hi)
+
+
+def _extract_section_number(sec: Optional[str]) -> str:
+    if not sec:
+        return ""
+    m = re.match(r"^\s*(\d+(?:\.\d+)+)", sec)
+    return m.group(1) if m else ""
+
+
+def _citations_share_model_or_manual(cit_a: CitationItem, cit_b: CitationItem) -> Tuple[bool, str]:
+    text_a = f"{cit_a.document_title} {cit_a.document_code or ''} {cit_a.product_model or ''} {cit_a.content_snippet}"
+    text_b = f"{cit_b.document_title} {cit_b.document_code or ''} {cit_b.product_model or ''} {cit_b.content_snippet}"
+    _, models_a = _extract_brand_and_models(text_a)
+    _, models_b = _extract_brand_and_models(text_b)
+    if cit_a.product_model:
+        models_a.add(cit_a.product_model.strip().upper())
+    if cit_b.product_model:
+        models_b.add(cit_b.product_model.strip().upper())
+
+    shared_models = models_a & models_b
+    if shared_models:
+        return True, sorted(shared_models)[0]
+
+    # Nếu một bên có model cụ thể còn bên kia là SOP tổng quát không gắn model thì là tài liệu bổ trợ, không coi là 2 revision cùng manual
+    if bool(models_a) != bool(models_b):
+        return False, ""
+
+    base_a = _normalize_doc_base_key(cit_a)
+    base_b = _normalize_doc_base_key(cit_b)
+    if base_a and base_a == base_b:
+        return True, cit_a.document_title
+    return False, ""
+
+
+def _citations_have_substantive_disagreement(cit_a: CitationItem, cit_b: CitationItem) -> bool:
+    sec_a = _extract_section_number(cit_a.section)
+    sec_b = _extract_section_number(cit_b.section)
+    same_section = bool(sec_a and sec_b and sec_a == sec_b)
+
+    snip_a = cit_a.content_snippet or ""
+    snip_b = cit_b.content_snippet or ""
+    norm_a = _normalize_for_match(f"{cit_a.section or ''} {snip_a}")
+    norm_b = _normalize_for_match(f"{cit_b.section or ''} {snip_b}")
+    if norm_a == norm_b:
+        return False
+
+    sig_a = extract_fault_and_topic_signals(f"{cit_a.section or ''} {snip_a}")
+    sig_b = extract_fault_and_topic_signals(f"{cit_b.section or ''} {snip_b}")
+    faults_a = {f.upper() for f in sig_a["fault_codes"]}
+    faults_b = {f.upper() for f in sig_b["fault_codes"]}
+    shared_faults = faults_a & faults_b
+
+    params_a = {m.group(1).upper(): re.sub(r"\s+", "", m.group(2).lower().replace(",", ".")) for m in _PARAM_ASSIGN_RE.finditer(snip_a)}
+    params_b = {m.group(1).upper(): re.sub(r"\s+", "", m.group(2).lower().replace(",", ".")) for m in _PARAM_ASSIGN_RE.finditer(snip_b)}
+    shared_params = set(params_a.keys()) & set(params_b.keys())
+    if any(params_a[p] != params_b[p] for p in shared_params):
+        return True
+
+    concepts_a = {t for t in _tokenize_with_concepts(f"{cit_a.section or ''} {snip_a}") if t.startswith("concept_") and t not in {"concept_drive", "concept_motor"}}
+    concepts_b = {t for t in _tokenize_with_concepts(f"{cit_b.section or ''} {snip_b}") if t.startswith("concept_") and t not in {"concept_drive", "concept_motor"}}
+    overlapping_topic = bool(same_section or shared_faults or shared_params or (concepts_a & concepts_b))
+    if not overlapping_topic:
+        return False
+
+    # 1. Khác giá trị đại lượng kỹ thuật (thời gian, điện áp, dòng, tần số, %, nhiệt độ, công suất...)
+    qty_a = {(m.group(1).replace(",", "."), _normalize_for_match(m.group(2))) for m in _ENGINEERING_QTY_RE.finditer(snip_a)}
+    qty_b = {(m.group(1).replace(",", "."), _normalize_for_match(m.group(2))) for m in _ENGINEERING_QTY_RE.finditer(snip_b)}
+    if qty_a and qty_b and qty_a != qty_b:
+        return True
+
+    # 2. Khác chân đấu nối / công tắc / terminal trên cùng chủ đề
+    term_a = {t.upper() for t in _TERMINAL_OR_SWITCH_RE.findall(snip_a)}
+    term_b = {t.upper() for t in _TERMINAL_OR_SWITCH_RE.findall(snip_b)}
+    if term_a and term_b and term_a != term_b:
+        return True
+
+    # 3. Ngược cực hành động (cho phép/bật/reset vs cấm/tắt/thay mới)
+    neg_a = bool(_NEGATIVE_ACTION_RE.search(snip_a))
+    pos_a = bool(_POSITIVE_ACTION_RE.search(snip_a))
+    neg_b = bool(_NEGATIVE_ACTION_RE.search(snip_b))
+    pos_b = bool(_POSITIVE_ACTION_RE.search(snip_b))
+    if (neg_a and pos_b and not pos_a) or (neg_b and pos_a and not pos_b):
+        return True
+
+    # 4. Cùng mục tài liệu hoặc cùng mã lỗi cụ thể trên 2 revision khác nhau nhưng nội dung hướng dẫn khác nhau
+    if same_section or shared_faults:
+        return True
+
+    return False
+
+
+def detect_conflicting_sources(
+    query: str,
+    citations: List[CitationItem],
+    *,
+    ticket_firmware: Optional[str] = None,
+    ticket_serial: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Phát hiện xung đột giữa các phiên bản tài liệu (revision), firmware/serial không khớp hoặc nguồn lịch sử/hết hạn (CRM-118 / RFP DAT 06 & Annex B).
+
+    Trả về dict với:
+      - `has_conflict`: True nếu cần chuyển gói sang `HOLD` (`CONFLICTING_SOURCES`)
+      - `conflict_type`: Mã phân loại xung đột chi tiết
+      - `reason`: Lý do tiếng Việt rõ ràng để hiển thị cho Kỹ sư thẩm định
+      - `conflicting_references`: Danh sách đầy đủ các trích dẫn liên quan (passage_id, document_title, revision, section, page_number...)
+    """
+    if not citations:
+        return {
+            "has_conflict": False,
+            "conflict_type": None,
+            "reason": None,
+            "conflicting_references": [],
+        }
+
+    clean_query = (query or "").strip()
+    constraints = parse_model_and_revision_constraints(clean_query)
+
+    # 1. Kiểm tra chính sách hết hạn (expired policy) hoặc báo cáo sửa chữa lịch sử (historical repair report)
+    flagged_historical: List[CitationItem] = []
+    for cit in citations:
+        st_low = str(cit.status or "current").strip().lower()
+        combined_text = f"{cit.document_title} {cit.section or ''} {cit.content_snippet}"
+        if st_low in {"expired", "outdated", "historical", "historical_repair", "past_repair"} or _HISTORICAL_OR_EXPIRED_RE.search(combined_text):
+            flagged_historical.append(cit)
+    if flagged_historical:
+        refs = [_build_conflict_ref(c) for c in citations]
+        titles = ", ".join(f"'{c.document_title}' ({c.revision or c.version or 'N/A'})" for c in flagged_historical)
+        return {
+            "has_conflict": True,
+            "conflict_type": "EXPIRED_OR_HISTORICAL_SOURCE",
+            "reason": (
+                f"DAT 06 / Annex B: Nguồn truy xuất ({titles}) là chính sách đã hết hạn hoặc báo cáo sửa chữa lịch sử, "
+                "không được dùng làm quy trình hướng dẫn chuẩn cho thiết bị khác. Tạm giữ để Kỹ sư thẩm định."
+            ),
+            "conflicting_references": refs,
+        }
+
+    # 2. Kiểm tra điều kiện áp dụng Firmware (uncertain firmware / firmware mismatch)
+    eff_fw = (ticket_firmware or "").strip()
+    if not eff_fw:
+        fw_m = _TICKET_FIRMWARE_EXTRACT_RE.search(clean_query)
+        if fw_m:
+            eff_fw = fw_m.group(1).strip()
+    has_uncertain_fw_cue = bool(_UNCERTAIN_FIRMWARE_PATTERNS.search(clean_query))
+
+    cit_fw_map: List[Tuple[CitationItem, List[str]]] = []
+    distinct_fw_rules: List[str] = []
+    for cit in citations:
+        fw_rules = _extract_citation_firmware_rules(cit)
+        if fw_rules:
+            cit_fw_map.append((cit, fw_rules))
+            for r in fw_rules:
+                r_norm = r.lower().lstrip("v=")
+                if r_norm not in distinct_fw_rules:
+                    distinct_fw_rules.append(r_norm)
+
+    if eff_fw and cit_fw_map:
+        mismatched_fw_cits = [
+            (cit, rules)
+            for cit, rules in cit_fw_map
+            if not any(_is_firmware_compatible(eff_fw, rule) for rule in rules)
+        ]
+        if mismatched_fw_cits:
+            refs = [_build_conflict_ref(c) for c in citations]
+            rule_desc = "; ".join(
+                f"{cit.document_title} (Rev {cit.revision or cit.version or 'v1.0'}, yêu cầu FW {', '.join(rules)})"
+                for cit, rules in mismatched_fw_cits
+            )
+            return {
+                "has_conflict": True,
+                "conflict_type": "FIRMWARE_MISMATCH",
+                "reason": (
+                    f"DAT 06: Firmware trên ticket ('{eff_fw}') không khớp điều kiện áp dụng của tài liệu truy xuất "
+                    f"[{rule_desc}]. Tạm giữ khuyến nghị để Kỹ sư xác minh đúng phiên bản firmware."
+                ),
+                "conflicting_references": refs,
+            }
+
+    if (not eff_fw or has_uncertain_fw_cue) and (
+        len(distinct_fw_rules) >= 2 or (has_uncertain_fw_cue and bool(cit_fw_map))
+    ):
+        refs = [_build_conflict_ref(c) for c in citations]
+        return {
+            "has_conflict": True,
+            "conflict_type": "UNCERTAIN_FIRMWARE",
+            "reason": (
+                "DAT 06: Chưa xác định rõ phiên bản firmware của thiết bị trong khi tài liệu kỹ thuật phụ thuộc phiên bản firmware "
+                f"({', '.join(distinct_fw_rules)}). Tạm giữ và hiển thị đầy đủ các nguồn tham chiếu để Kỹ sư thẩm định."
+            ),
+            "conflicting_references": refs,
+        }
+
+    # 3. Kiểm tra điều kiện áp dụng dải Serial (serial mismatch / unclear serial applicability)
+    eff_serial = (ticket_serial or "").strip()
+    if not eff_serial:
+        extracted_serials = [
+            s.strip("[]")
+            for s in (constraints.get("serials") or [])
+            if s.strip("[]").upper() not in {m.upper() for m in (constraints.get("models") or [])}
+        ]
+        if extracted_serials:
+            eff_serial = extracted_serials[0]
+
+    serial_ranged_cits = [c for c in citations if c.serial_range and str(c.serial_range).strip()]
+    if eff_serial and serial_ranged_cits:
+        out_of_range_cits = [
+            c for c in serial_ranged_cits if _is_serial_in_range(eff_serial, str(c.serial_range)) is False
+        ]
+        if out_of_range_cits and len(out_of_range_cits) == len(serial_ranged_cits):
+            refs = [_build_conflict_ref(c) for c in citations]
+            rng_desc = ", ".join(f"{c.document_title} (dải {c.serial_range})" for c in out_of_range_cits)
+            return {
+                "has_conflict": True,
+                "conflict_type": "SERIAL_APPLICABILITY_UNCLEAR",
+                "reason": (
+                    f"DAT 06 / Annex B: Serial thiết bị ('{eff_serial}') nằm ngoài dải serial áp dụng của tài liệu [{rng_desc}]. "
+                    "Tạm giữ để Kỹ sư kiểm tra tính tương thích."
+                ),
+                "conflicting_references": refs,
+            }
+    elif not eff_serial and len(serial_ranged_cits) >= 2:
+        distinct_ranges = {str(c.serial_range).strip().upper() for c in serial_ranged_cits}
+        if len(distinct_ranges) >= 2:
+            refs = [_build_conflict_ref(c) for c in citations]
+            return {
+                "has_conflict": True,
+                "conflict_type": "SERIAL_APPLICABILITY_UNCLEAR",
+                "reason": (
+                    "DAT 06 / Annex B: Tồn tại nhiều tài liệu áp dụng cho các dải Serial khác nhau "
+                    f"({', '.join(sorted(distinct_ranges))}) nhưng ticket chưa xác định Serial. "
+                    "Tạm giữ và hiển thị đồng thời các trích dẫn để Kỹ sư đối chiếu."
+                ),
+                "conflicting_references": refs,
+            }
+
+    # 4. Kiểm tra xung đột giữa >= 2 phiên bản (revision) của cùng sản phẩm / model / tài liệu (Annex B: Conflicting manuals)
+    if not constraints.get("requested_revision") and len(citations) >= 2:
+        conflicting_ids: List[int] = []
+        conflict_pairs_desc: List[str] = []
+        for i in range(len(citations)):
+            for j in range(i + 1, len(citations)):
+                cit_a, cit_b = citations[i], citations[j]
+                rev_a = _normalize_revision_token(cit_a.revision or cit_a.version)
+                rev_b = _normalize_revision_token(cit_b.revision or cit_b.version)
+                if not rev_a or not rev_b or rev_a == rev_b:
+                    continue
+                same_target, target_label = _citations_share_model_or_manual(cit_a, cit_b)
+                if not same_target:
+                    continue
+                if _citations_have_substantive_disagreement(cit_a, cit_b):
+                    if i not in conflicting_ids:
+                        conflicting_ids.append(i)
+                    if j not in conflicting_ids:
+                        conflicting_ids.append(j)
+                    label_a = cit_a.revision or cit_a.version or rev_a
+                    label_b = cit_b.revision or cit_b.version or rev_b
+                    conflict_pairs_desc.append(f"{target_label} ({label_a} vs {label_b})")
+
+        if conflicting_ids:
+            involved_cits = [citations[idx] for idx in conflicting_ids]
+            refs = [_build_conflict_ref(c) for c in involved_cits]
+            pair_summary = "; ".join(dict.fromkeys(conflict_pairs_desc))
+            return {
+                "has_conflict": True,
+                "conflict_type": "REVISION_CONFLICT",
+                "reason": (
+                    f"DAT 06 / Annex B: Phát hiện xung đột nội dung/thông số giữa các phiên bản tài liệu kỹ thuật "
+                    f"của cùng thiết bị [{pair_summary}]. Hệ thống không tự ý chọn một phiên bản; "
+                    "tạm giữ khuyến nghị và hiển thị đồng thời các nguồn đối chứng để Kỹ sư thẩm định."
+                ),
+                "conflicting_references": refs,
+            }
+
+    return {
+        "has_conflict": False,
+        "conflict_type": None,
+        "reason": None,
+        "conflicting_references": [],
+    }

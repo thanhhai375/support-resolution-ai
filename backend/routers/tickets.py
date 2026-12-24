@@ -614,11 +614,16 @@ async def approve_ticket_response(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role(UserRole.ENGINEER, UserRole.MANAGER)),
 ):
-    from app.api.v1.camunda_workflow import _APPROVAL_CACHE, _public_text, _review
+    from app.api.v1.camunda_workflow import (
+        _APPROVAL_CACHE,
+        _public_text,
+        _review,
+        enforce_no_unresolved_placeholders,
+    )
     from app.camunda.worker import ProcessAlreadyReviewedError, complete_human_approval, get_process_status
     from app.schemas.copilot import OutcomeStatusEnum
+    from app.services.copilot_engine import strip_internal_citation_tags
     from app.services.procedural_whitelist import enforce_whitelist_approval_integrity
-    from models import KnowledgePassage
 
     approver_val = None
     edited_draft = None
@@ -701,6 +706,8 @@ async def approve_ticket_response(
             procedural_metadata=getattr(pkg, "procedural_metadata", None),
             existing_draft=existing_draft_text,
         )
+        if final_draft_text:
+            enforce_no_unresolved_placeholders(final_draft_text, stage="approve")
 
     was_invalidated_or_expired = False
     if pkg is not None:
@@ -739,6 +746,7 @@ async def approve_ticket_response(
     locked_policy = str(policy_val).strip() if policy_val else ticket_repository.get_current_policy_version()
     locked_hash: Optional[str] = None
     locked_sources: dict[str, str] = {}
+    synced_citations: list[dict[str, Any]] = []
 
     if pkg is not None:
         pkg.approval_status = "APPROVED"
@@ -746,28 +754,20 @@ async def approve_ticket_response(
         pkg.reviewed_at = now_dt
         pkg.review_note = None
         if edited_draft is not None:
-            pkg.draft = edited_draft
-            pkg.draft_response = edited_draft
+            clean_edited = strip_internal_citation_tags(edited_draft)
+            pkg.draft = clean_edited
+            pkg.draft_response = clean_edited
+        else:
+            clean_existing = strip_internal_citation_tags(pkg.draft_response or pkg.draft or "")
+            pkg.draft = clean_existing
+            pkg.draft_response = clean_existing
 
         customer_text = _public_text(pkg.draft_response or pkg.draft or "")
         locked_hash = ticket_repository.compute_text_sha256(customer_text)
-        locked_sources = ticket_repository.extract_source_versions(pkg.citations)
-
-        passage_uuids: list[UUID] = []
-        for sid in list(locked_sources.keys()):
-            try:
-                passage_uuids.append(UUID(sid))
-            except ValueError:
-                pass
-        if passage_uuids:
-            kp_rows = (
-                await db.execute(select(KnowledgePassage).where(KnowledgePassage.id.in_(passage_uuids)))
-            ).scalars().all()
-            for kp in kp_rows:
-                locked_sources[str(kp.id)] = kp.version
-                if kp.document_code:
-                    locked_sources[kp.document_code] = kp.version
-
+        synced_citations, locked_sources = await ticket_repository.sync_citations_and_source_versions(
+            db, pkg.citations
+        )
+        pkg.citations = synced_citations
         pkg.intended_recipient = locked_recipient
         pkg.approved_text_hash = locked_hash
         pkg.source_versions = locked_sources
@@ -790,14 +790,16 @@ async def approve_ticket_response(
         _APPROVAL_CACHE[key]["rejection_reason"] = None
         _APPROVAL_CACHE[key]["intended_recipient"] = locked_recipient
         _APPROVAL_CACHE[key]["approved_text_hash"] = locked_hash
+        _APPROVAL_CACHE[key]["citations"] = list(synced_citations) if synced_citations else _APPROVAL_CACHE[key].get("citations", [])
         _APPROVAL_CACHE[key]["source_versions"] = locked_sources
         _APPROVAL_CACHE[key]["policy_version"] = locked_policy
         _APPROVAL_CACHE[key]["approval_expires_at"] = expires_dt.isoformat()
         _APPROVAL_CACHE[key]["invalidation_reason"] = None
         _APPROVAL_CACHE[key]["outcome_status"] = OutcomeStatusEnum.APPROVED.value
         if edited_draft:
-            _APPROVAL_CACHE[key]["draft"] = edited_draft
-            _APPROVAL_CACHE[key]["draft_response"] = edited_draft
+            clean_cached_draft = strip_internal_citation_tags(edited_draft)
+            _APPROVAL_CACHE[key]["draft"] = clean_cached_draft
+            _APPROVAL_CACHE[key]["draft_response"] = clean_cached_draft
 
     await db.commit()
     await db.refresh(ticket)
@@ -811,6 +813,7 @@ async def approve_ticket_response(
         "rejection_reason": None,
         "intended_recipient": locked_recipient,
         "approved_text_hash": locked_hash,
+        "citations": synced_citations,
         "source_versions": locked_sources,
         "policy_version": locked_policy,
         "approval_expires_at": expires_dt.isoformat(),
@@ -829,11 +832,13 @@ async def approve_ticket_response(
 @router.get("/{ticket_id}/copilot/approval", status_code=200)
 async def get_ticket_copilot_approval_alias(
     ticket_id: str,
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
 ):
     from app.api.v1.camunda_workflow import get_approval_state
 
+    response.headers["Cache-Control"] = "no-store"
     return await get_approval_state(str(ticket_id), db=db)
 
 
@@ -1033,6 +1038,46 @@ async def generate_ticket_copilot_package(
         if extra_parts:
             description = f"{description}\n" + "\n".join(extra_parts)
 
+    from app.services.copilot_engine import (
+        get_ai_generation_disabled_reason,
+        is_ai_generation_enabled,
+        strip_internal_citation_tags,
+    )
+
+    # CRM-119 / SEC-08 / CRM-136: Enforce HTTP 503 kill-switch parity with POST /api/copilot/analyze
+    try:
+        ai_enabled = await is_ai_generation_enabled(db)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_KILL_SWITCH_UNAVAILABLE",
+                "status": "HOLD",
+                "reason": "Cannot verify AI emergency control because the database is unavailable.",
+                "message": "Không thể xác minh trạng thái Kill Switch. Hệ thống đã chặn yêu cầu AI để đảm bảo an toàn.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt hoặc chuyển cấp kỹ sư trực.",
+                },
+            },
+        ) from exc
+
+    if not ai_enabled:
+        reason = (await get_ai_generation_disabled_reason(db) or "").strip()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_EMERGENCY_DISABLED",
+                "status": "HOLD",
+                "reason": reason or "AI generation has been disabled by an administrator.",
+                "message": "Không gửi yêu cầu tới AI provider. Vui lòng tra cứu Kho tri thức thủ công hoặc chuyển cấp kỹ sư trực.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt theo model, mã lỗi và Serial thiết bị.",
+                },
+            },
+        )
+
     try:
         package = await run_copilot_pipeline(
             ticket_description=description,
@@ -1043,6 +1088,20 @@ async def generate_ticket_copilot_package(
             internal_notes=payload.internal_notes if payload else None,
             approved_commercial_decision=payload.approved_commercial_decision if payload else None,
         )
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "AI_KILL_SWITCH_UNAVAILABLE",
+                "status": "HOLD",
+                "reason": "Cannot verify AI emergency control.",
+                "message": "Không thể xác minh trạng thái Kill Switch. Yêu cầu AI đã bị chặn.",
+                "manual_fallback": {
+                    "path": "/api/knowledge",
+                    "instruction": "Tra cứu tài liệu kỹ thuật đã được phê duyệt hoặc chuyển cấp kỹ sư trực.",
+                },
+            },
+        ) from exc
     except (
         auth_service.PolicyServiceUnavailableError,
         revocation_repository.RevocationStoreUnavailableError,
@@ -1086,6 +1145,16 @@ async def generate_ticket_copilot_package(
                             status_code=status.HTTP_403_FORBIDDEN,
                             detail=f"Knowledge source '{matched_revoked}' has been withdrawn or revoked",
                         )
+
+    clean_draft = strip_internal_citation_tags(
+        package.draft_response or package.customer_draft or package.draft
+    )
+    package.draft = clean_draft
+    package.customer_draft = clean_draft
+    package.draft_response = clean_draft
+    if not (package.is_hazard_escalated and package.draft_reply == ""):
+        package.draft_reply = strip_internal_citation_tags(package.draft_reply or clean_draft)
+
     try:
         from app.api.v1.camunda_workflow import cache_copilot_package
         from app.camunda.worker import start_ticket_triage_process

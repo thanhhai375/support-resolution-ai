@@ -9,6 +9,7 @@ import re
 import time
 import unicodedata
 import uuid
+from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import httpx
@@ -38,6 +39,7 @@ from app.services.procedural_whitelist import (
     validate_verbatim_integrity,
 )
 from app.services.retriever import (
+    detect_conflicting_sources,
     filter_relevant_citations,
     find_superseded_warnings,
     has_any_approved_passages,
@@ -76,6 +78,58 @@ _FORBIDDEN_CITATION_STATUSES = {
 
 _CITATION_TAG_PATTERN = re.compile(r"\[(?:passage_id|ref)\s*:\s*([^\]]+)\]", re.IGNORECASE)
 _INLINE_PASSAGE_EQ_PATTERN = re.compile(r"\bpassage_id\s*[=:]\s*([A-Za-z0-9._-]+)", re.IGNORECASE)
+_INTERNAL_CITATION_TOKEN_EXPR = (
+    r"(?:\[(?:passage_id|ref)\s*:\s*[^\]]*\]|\bpassage_id\s*[=:]\s*[A-Za-z0-9._-]+)"
+)
+
+
+def strip_internal_citation_tags(value: Any) -> str:
+    """Remove internal `[passage_id:...]` / `[ref:...]` tags from customer-facing draft text (CRM-136).
+
+    Preserves `[snippet_id:...]` headers for signed whitelisted procedures, human-readable
+    document/page references, and line breaks without redacting customer-editable fields.
+    """
+    if value is None:
+        return ""
+    text = str(value)
+    if not text:
+        return ""
+
+    # 1. Remove parenthetical groups containing only internal passage/ref tokens, e.g. "([passage_id:abc])"
+    text = re.sub(
+        rf"[ \t]*(?:[,;]\s*)?\(\s*{_INTERNAL_CITATION_TOKEN_EXPR}(?:\s*[,;]\s*{_INTERNAL_CITATION_TOKEN_EXPR})*\s*\)",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 2. Remove leading token inside parentheses, e.g. "([passage_id:abc], trang 62)" -> "(trang 62)"
+    text = re.sub(
+        rf"(\()\s*{_INTERNAL_CITATION_TOKEN_EXPR}\s*[,;]\s*",
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 3. Remove trailing token after comma/semicolon, e.g. "(trang 62, [passage_id:abc])" -> "(trang 62)"
+    text = re.sub(
+        rf"[ \t]*[,;][ \t]*{_INTERNAL_CITATION_TOKEN_EXPR}",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # 4. Remove inline/standalone tokens
+    text = re.sub(rf"[ \t]+{_INTERNAL_CITATION_TOKEN_EXPR}", "", text, flags=re.IGNORECASE)
+    text = re.sub(rf"(?m)^{_INTERNAL_CITATION_TOKEN_EXPR}[ \t]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(_INTERNAL_CITATION_TOKEN_EXPR, "", text, flags=re.IGNORECASE)
+
+    # 5. Clean stray empty parens & spacing artifacts per line while preserving newlines
+    cleaned_lines: List[str] = []
+    for line in text.splitlines():
+        line = re.sub(r"\(\s*[,;]*\s*\)", "", line)
+        line = re.sub(r"[ \t]+([,.;:)])", r"\1", line)
+        line = re.sub(r"\([ \t]+", "(", line)
+        line = re.sub(r"[ \t]{2,}", " ", line)
+        cleaned_lines.append(line.strip())
+    return "\n".join(cleaned_lines).strip()
 
 
 
@@ -709,6 +763,8 @@ def _build_hazard_emergency_package(
 
 DEFAULT_MAX_MONTHLY_CALLS = 1600
 DEFAULT_MAX_MONTHLY_PACKAGES = 800
+DEFAULT_UNIT_COST_PER_PACKAGE_VND = 500.0
+DEFAULT_MAX_MONTHLY_COST_VND = 800000.0
 
 
 def get_max_monthly_calls() -> int:
@@ -735,6 +791,77 @@ def get_max_monthly_packages() -> int:
         except ValueError:
             pass
     return DEFAULT_MAX_MONTHLY_PACKAGES
+
+
+def get_unit_cost_per_package_vnd() -> float:
+    """Đọc định mức chi phí VND/gói từ biến môi trường (mặc định 500 VND/gói theo RFP Annex E)."""
+    raw = os.getenv("COPILOT_UNIT_COST_PER_PACKAGE_VND")
+    if raw is None or not str(raw).strip():
+        raw = os.getenv("GEMINI_UNIT_COST_PER_PACKAGE_VND")
+    if raw is not None and str(raw).strip():
+        try:
+            return round(max(0.0, float(str(raw).strip())), 2)
+        except ValueError:
+            pass
+    return DEFAULT_UNIT_COST_PER_PACKAGE_VND
+
+
+def get_max_monthly_cost_vnd() -> float:
+    """Đọc trần ngân sách chi phí VND/tháng từ `COPILOT_MAX_MONTHLY_COST_VND` (OPS 06 / Section 2)."""
+    raw = os.getenv("COPILOT_MAX_MONTHLY_COST_VND")
+    if raw is None or not str(raw).strip():
+        raw = os.getenv("GEMINI_MAX_MONTHLY_COST_VND")
+    if raw is not None and str(raw).strip():
+        try:
+            return round(max(0.0, float(str(raw).strip())), 2)
+        except ValueError:
+            pass
+    return DEFAULT_MAX_MONTHLY_COST_VND
+
+
+def _read_optional_float_env(*names: str) -> float:
+    for name in names:
+        raw = os.getenv(name)
+        if raw is not None and str(raw).strip():
+            try:
+                return max(0.0, float(str(raw).strip()))
+            except ValueError:
+                continue
+    return 0.0
+
+
+def calculate_estimated_cost_vnd(
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    unit_cost_vnd: Optional[float] = None,
+) -> float:
+    """Tính chi phí VND ước tính cho một gói/lượt thực thi (định mức 500 VND/gói + đơn giá token nếu cấu hình)."""
+    base_vnd = (
+        round(max(0.0, float(unit_cost_vnd)), 2)
+        if unit_cost_vnd is not None
+        else get_unit_cost_per_package_vnd()
+    )
+    in_tok = max(0, int(input_tokens or 0))
+    out_tok = max(0, int(output_tokens or 0))
+
+    per_tok_vnd = _read_optional_float_env("COPILOT_TOKEN_COST_VND", "COPILOT_UNIT_COST_PER_TOKEN_VND")
+    per_in_tok_vnd = _read_optional_float_env("COPILOT_INPUT_TOKEN_COST_VND")
+    per_out_tok_vnd = _read_optional_float_env("COPILOT_OUTPUT_TOKEN_COST_VND")
+    per_1k_in_vnd = _read_optional_float_env(
+        "COPILOT_COST_PER_1K_INPUT_TOKENS_VND", "COPILOT_INPUT_COST_PER_1K_TOKENS_VND"
+    )
+    per_1k_out_vnd = _read_optional_float_env(
+        "COPILOT_COST_PER_1K_OUTPUT_TOKENS_VND", "COPILOT_OUTPUT_COST_PER_1K_TOKENS_VND"
+    )
+
+    token_cost = (
+        (in_tok + out_tok) * per_tok_vnd
+        + in_tok * per_in_tok_vnd
+        + out_tok * per_out_tok_vnd
+        + (in_tok / 1000.0) * per_1k_in_vnd
+        + (out_tok / 1000.0) * per_1k_out_vnd
+    )
+    return round(max(0.0, base_vnd + token_cost), 2)
 
 
 _MANUAL_FALLBACK_STOPWORDS = {
@@ -879,16 +1006,18 @@ def _build_hold_package(
     output_tokens: int = 0,
     calls_used: int = 0,
     hold_reason_code: Optional[str] = None,
+    estimated_cost_vnd: float = 0.0,
+    conflicting_references: Optional[List[Dict[str, Any]]] = None,
     retrieval_latency_ms: float = 0.0,
     generation_start_time: Optional[float] = None,
     internal_summary: Optional[str] = None,
     draft_override: Optional[str] = None,
     superseded_warnings: Optional[List[Dict[str, Any]]] = None,
 ) -> CopilotPackageResponse:
-    """Tạo Support Package ở trạng thái HOLD khi vượt Token Cap, thiếu sơ đồ/bảng, sai model/firmware hoặc lỗi/timeout provider."""
+    """Tạo Support Package ở trạng thái HOLD khi vượt Token/Cost Cap, thiếu sơ đồ/bảng, sai model/firmware, xung đột tài liệu hoặc lỗi/timeout provider."""
     manual_refs = [
         c.stable_ref or f"{c.document_title} (Trang {c.page_number})"
-        for c in citations[:3]
+        for c in citations[:4]
     ]
     ref_hint = f" Nguồn cần kiểm tra thủ công: {'; '.join(manual_refs)}." if manual_refs else ""
     hold_draft = (
@@ -920,6 +1049,10 @@ def _build_hold_package(
     else:
         gen_ms = float(int(round(max(0.0, (now_perf - start_time) * 1000.0 - ret_ms))))
     latency_ms = round(ret_ms + gen_ms, 2)
+    fallback_payload = build_manual_fallback(ticket_description)
+    conflict_list = list(conflicting_references or [])
+    if conflict_list:
+        fallback_payload["conflicting_references"] = conflict_list
 
     return CopilotPackageResponse(
         intent=intent,
@@ -944,7 +1077,7 @@ def _build_hold_package(
         status="HOLD",
         hold_reason=hold_reason,
         hold_reason_code=hold_reason_code,
-        manual_fallback=build_manual_fallback(ticket_description),
+        manual_fallback=fallback_payload,
         grounding_score=1.0,
         model_version=DEFAULT_MODEL_VERSION,
         prompt_version=DEFAULT_PROMPT_VERSION,
@@ -957,9 +1090,11 @@ def _build_hold_package(
         retrieval_latency_ms=ret_ms,
         generation_latency_ms=gen_ms,
         latency_ms=latency_ms,
+        estimated_cost_vnd=round(max(0.0, float(estimated_cost_vnd or 0.0)), 2),
         quarantined_passages=quarantined_passages,
         superseded_warnings=warnings_list,
         has_superseded_source=bool(warnings_list),
+        conflicting_references=conflict_list,
     )
 
 
@@ -1942,12 +2077,20 @@ async def _save_copilot_package_to_db(
         )
         citations_data = [c.model_dump() for c in package.citations]
         intent_str = package.intent.value if hasattr(package.intent, "value") else str(package.intent)
+        clean_draft = strip_internal_citation_tags(
+            package.draft_response or package.customer_draft or package.draft
+        )
+        from app.repositories import ticket_repository as _tr
+
+        initial_source_versions = (
+            dict(package.source_versions)
+            if isinstance(getattr(package, "source_versions", None), dict) and package.source_versions
+            else _tr.extract_source_versions(citations_data)
+        )
 
         if existing and str(existing.approval_status).lower() in {"approved", "rejected"}:
             # CRM-92 / REV 07: Allow regenerating draft if existing APPROVED package was invalidated or expired
-            from app.repositories import ticket_repository
-
-            is_exp, _ = ticket_repository.is_approval_expired(
+            is_exp, _ = _tr.is_approval_expired(
                 getattr(existing, "approval_expires_at", None),
                 getattr(existing, "reviewed_at", None),
             )
@@ -1959,8 +2102,8 @@ async def _save_copilot_package_to_db(
             existing.missing_facts = package.missing_facts
             existing.citations = citations_data
             existing.next_step = package.next_step
-            existing.draft = package.draft
-            existing.draft_response = package.draft
+            existing.draft = clean_draft
+            existing.draft_response = clean_draft
             existing.approval_status = "Pending"
             existing.model_version = package.model_version
             existing.prompt_version = package.prompt_version
@@ -1968,12 +2111,14 @@ async def _save_copilot_package_to_db(
             existing.retrieval_latency_ms = int(round(float(package.retrieval_latency_ms or 0)))
             existing.generation_latency_ms = int(round(float(package.generation_latency_ms or 0)))
             existing.latency_ms = package.latency_ms
+            existing.estimated_cost_vnd = Decimal(f"{float(package.estimated_cost_vnd or 0.0):.2f}")
             existing.package_status = package.status
             existing.hold_reason = package.hold_reason
             existing.hold_reason_code = package.hold_reason_code
             existing.manual_fallback = package.manual_fallback
             existing.procedural_metadata = package.procedural_metadata
             existing.grounding_score = package.grounding_score
+            existing.source_versions = initial_source_versions
             existing.approval_expires_at = None
             existing.approved_text_hash = None
             existing.invalidation_reason = None
@@ -1986,8 +2131,8 @@ async def _save_copilot_package_to_db(
                 missing_facts=package.missing_facts,
                 citations=citations_data,
                 next_step=package.next_step,
-                draft=package.draft,
-                draft_response=package.draft,
+                draft=clean_draft,
+                draft_response=clean_draft,
                 approval_status="Pending",
                 model_version=package.model_version,
                 prompt_version=package.prompt_version,
@@ -1995,12 +2140,14 @@ async def _save_copilot_package_to_db(
                 retrieval_latency_ms=int(round(float(package.retrieval_latency_ms or 0))),
                 generation_latency_ms=int(round(float(package.generation_latency_ms or 0))),
                 latency_ms=package.latency_ms,
+                estimated_cost_vnd=Decimal(f"{float(package.estimated_cost_vnd or 0.0):.2f}"),
                 package_status=package.status,
                 hold_reason=package.hold_reason,
                 hold_reason_code=package.hold_reason_code,
                 manual_fallback=package.manual_fallback,
                 procedural_metadata=package.procedural_metadata,
                 grounding_score=package.grounding_score,
+                source_versions=initial_source_versions,
                 outcome_status="draft",
             )
             db.add(new_pkg)
@@ -2127,13 +2274,14 @@ async def run_copilot_pipeline(
     provider_timeout_seconds: float = DEFAULT_GEMINI_TIMEOUT_SECONDS,
     max_monthly_calls: Optional[int] = None,
     max_monthly_packages: Optional[int] = None,
+    max_monthly_cost_vnd: Optional[float] = None,
     internal_notes: Optional[Any] = None,
     notes: Optional[List[Any]] = None,
     comments: Optional[List[Any]] = None,
     approved_commercial_decision: Optional[Dict[str, Any]] = None,
     authoritative_decision: Optional[Dict[str, Any]] = None,
 ) -> CopilotPackageResponse:
-    """Hàm điều phối khép kín End-to-End Copilot Pipeline theo chuẩn SongNhat RFP (CRM-28, CRM-43, CRM-61 & CRM-117)."""
+    """Hàm điều phối khép kín End-to-End Copilot Pipeline theo chuẩn SongNhat RFP (CRM-28, CRM-43, CRM-61, CRM-117 & CRM-118)."""
     start_time = time.perf_counter()
 
     # =========================================================================
@@ -2161,6 +2309,10 @@ async def run_copilot_pipeline(
     ticket_ctx = await ticket_repository.fetch_ticket_context_for_copilot(db, ticket_id)
     ticket_obj = ticket_ctx.get("ticket")
     resolved_product_id = product_id if product_id is not None else ticket_ctx.get("product_id")
+    raw_fw = (ticket_ctx.get("firmware_version") or "").strip()
+    ticket_firmware: Optional[str] = raw_fw if (raw_fw and raw_fw.lower() != "string") else None
+    raw_sn = (ticket_ctx.get("serial_number") or "").strip()
+    ticket_serial: Optional[str] = raw_sn if (raw_sn and raw_sn.lower() != "string") else None
 
     # Chỉ dùng mô tả đã tách ghi chú nội bộ cho truy vấn tri thức để tránh nhiễu từ ca khác
     prelim_internal_notes = _extract_non_disclosable_note_strings(
@@ -2238,6 +2390,26 @@ async def run_copilot_pipeline(
     missing_facts: List[str] = disclosable_ctx["missing_facts"]
     forbidden_fragments = _extract_forbidden_fragments(prelim_internal_notes)
 
+    effective_monthly_cap = (
+        max_monthly_calls if max_monthly_calls is not None else get_max_monthly_calls()
+    )
+    effective_monthly_package_cap = (
+        max_monthly_packages
+        if max_monthly_packages is not None
+        else get_max_monthly_packages()
+    )
+    effective_monthly_cost_cap = (
+        round(max(0.0, float(max_monthly_cost_vnd)), 2)
+        if max_monthly_cost_vnd is not None
+        else get_max_monthly_cost_vnd()
+    )
+
+    def _bounded_hold_cost(in_tok: int, out_tok: int = 0) -> float:
+        used_now = copilot_repository.get_monthly_estimated_cost_vnd(db)
+        est = calculate_estimated_cost_vnd(input_tokens=in_tok, output_tokens=out_tok)
+        remaining = round(max(0.0, effective_monthly_cost_cap - used_now), 2)
+        return round(min(est, remaining), 2)
+
     # =========================================================================
     # BƯỚC 3: KIỂM SOÁT TOKEN BUDGET CAP (8,000 INPUT / 1,200 OUTPUT / MAX 2 CALLS)
     # =========================================================================
@@ -2256,6 +2428,7 @@ async def run_copilot_pipeline(
         citations = []
 
     if budget_hold_reason is not None:
+        hold_cost = _bounded_hold_cost(input_tokens, 0)
         copilot_repository.record_llm_telemetry(
             db=db,
             ticket_id=ticket_id,
@@ -2263,6 +2436,7 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             output_tokens=0,
             reason_code="CONTEXT_CAP_EXCEEDED",
+            estimated_cost_vnd=hold_cost,
         )
         hold_pkg = _build_hold_package(
             ticket_description=customer_symptom or ticket_description[:500],
@@ -2275,6 +2449,7 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             calls_used=0,
             hold_reason_code="CONTEXT_CAP_EXCEEDED",
+            estimated_cost_vnd=hold_cost,
             retrieval_latency_ms=retrieval_latency_ms,
             generation_start_time=generation_start,
         )
@@ -2303,17 +2478,8 @@ async def run_copilot_pipeline(
         return disabled_package
 
     # =========================================================================
-    # BƯỚC 3.5: KIỂM SOÁT TRẦN NGÂN SÁCH THÁNG & TRẦN GÓI TRỰC TIẾP TỪ DB (OPS 06)
+    # BƯỚC 3.5: KIỂM SOÁT TRẦN NGÂN SÁCH CALL / PACKAGE / CHI PHÍ VND TỪ DB (OPS 06)
     # =========================================================================
-    effective_monthly_cap = (
-        max_monthly_calls if max_monthly_calls is not None else get_max_monthly_calls()
-    )
-    effective_monthly_package_cap = (
-        max_monthly_packages
-        if max_monthly_packages is not None
-        else get_max_monthly_packages()
-    )
-
     if copilot_repository.get_monthly_call_count(db) >= effective_monthly_cap:
         copilot_repository.record_llm_telemetry(
             db=db,
@@ -2322,6 +2488,7 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             output_tokens=0,
             reason_code="BUDGET_EXHAUSTED",
+            estimated_cost_vnd=0.0,
         )
         hold_pkg = _build_hold_package(
             ticket_description=customer_symptom or ticket_description,
@@ -2334,6 +2501,7 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             calls_used=0,
             hold_reason_code="BUDGET_EXHAUSTED",
+            estimated_cost_vnd=0.0,
             retrieval_latency_ms=retrieval_latency_ms,
             generation_start_time=generation_start,
         )
@@ -2351,6 +2519,7 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             output_tokens=0,
             reason_code="BUDGET_EXHAUSTED",
+            estimated_cost_vnd=0.0,
         )
         hold_pkg = _build_hold_package(
             ticket_description=customer_symptom or ticket_description,
@@ -2365,6 +2534,46 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             calls_used=0,
             hold_reason_code="BUDGET_EXHAUSTED",
+            estimated_cost_vnd=0.0,
+            retrieval_latency_ms=retrieval_latency_ms,
+            generation_start_time=generation_start,
+        )
+        if db is not None and ticket_id is not None:
+            await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+        return hold_pkg
+
+    used_monthly_cost_vnd = copilot_repository.get_monthly_estimated_cost_vnd(db)
+    planned_package_cost_vnd = calculate_estimated_cost_vnd(input_tokens=input_tokens, output_tokens=0)
+    if (
+        used_monthly_cost_vnd >= effective_monthly_cost_cap
+        or round(used_monthly_cost_vnd + planned_package_cost_vnd, 2) > effective_monthly_cost_cap
+    ):
+        copilot_repository.record_llm_telemetry(
+            db=db,
+            ticket_id=ticket_id,
+            status="HOLD_BLOCKED",
+            input_tokens=input_tokens,
+            output_tokens=0,
+            reason_code="COST_BUDGET_EXHAUSTED",
+            estimated_cost_vnd=0.0,
+        )
+        cost_hold_reason = (
+            f"Đã chạm trần ngân sách chi phí tháng: đã dùng {used_monthly_cost_vnd:,.0f} VND / "
+            f"trần {effective_monthly_cost_cap:,.0f} VND (lượt thực thi ước tính {planned_package_cost_vnd:,.0f} VND "
+            f"vượt ngân sách còn lại - OPS 06)."
+        )
+        hold_pkg = _build_hold_package(
+            ticket_description=customer_symptom or ticket_description,
+            intent=intent,
+            citations=citations,
+            missing_facts=missing_facts,
+            hold_reason=cost_hold_reason,
+            quarantined_passages=quarantined_passages,
+            start_time=start_time,
+            input_tokens=input_tokens,
+            calls_used=0,
+            hold_reason_code="COST_BUDGET_EXHAUSTED",
+            estimated_cost_vnd=0.0,
             retrieval_latency_ms=retrieval_latency_ms,
             generation_start_time=generation_start,
         )
@@ -2380,6 +2589,7 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             output_tokens=0,
             reason_code="PACKAGE_CALL_CAP_EXCEEDED",
+            estimated_cost_vnd=0.0,
         )
         hold_pkg = _build_hold_package(
             ticket_description=customer_symptom or ticket_description,
@@ -2392,6 +2602,47 @@ async def run_copilot_pipeline(
             input_tokens=input_tokens,
             calls_used=0,
             hold_reason_code="PACKAGE_CALL_CAP_EXCEEDED",
+            estimated_cost_vnd=0.0,
+            retrieval_latency_ms=retrieval_latency_ms,
+            generation_start_time=generation_start,
+        )
+        if db is not None and ticket_id is not None:
+            await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+        return hold_pkg
+
+    # =========================================================================
+    # BƯỚC 3.6: PHÁT HIỆN XUNG ĐỘT TÀI LIỆU / REVISION & FIRMWARE / SERIAL (DAT 06)
+    # =========================================================================
+    conflict_info = detect_conflicting_sources(
+        query=customer_symptom or ticket_description,
+        citations=citations,
+        ticket_firmware=ticket_firmware,
+        ticket_serial=ticket_serial,
+    )
+    if conflict_info["has_conflict"]:
+        hold_cost = _bounded_hold_cost(input_tokens, 0)
+        copilot_repository.record_llm_telemetry(
+            db=db,
+            ticket_id=ticket_id,
+            status="HOLD_BLOCKED",
+            input_tokens=input_tokens,
+            output_tokens=0,
+            reason_code="CONFLICTING_SOURCES",
+            estimated_cost_vnd=hold_cost,
+        )
+        hold_pkg = _build_hold_package(
+            ticket_description=customer_symptom or ticket_description,
+            intent=intent,
+            citations=citations,
+            missing_facts=missing_facts,
+            hold_reason=conflict_info["reason"] or "DAT 06: Phát hiện xung đột giữa các phiên bản tài liệu kỹ thuật.",
+            quarantined_passages=quarantined_passages,
+            start_time=start_time,
+            input_tokens=input_tokens,
+            calls_used=0,
+            hold_reason_code="CONFLICTING_SOURCES",
+            estimated_cost_vnd=hold_cost,
+            conflicting_references=conflict_info["conflicting_references"],
             retrieval_latency_ms=retrieval_latency_ms,
             generation_start_time=generation_start,
         )
@@ -2415,6 +2666,7 @@ async def run_copilot_pipeline(
         )
         if matched_proc is None:
             combined_missing = list(dict.fromkeys(missing_facts + missing_prereqs))
+            hold_cost = _bounded_hold_cost(input_tokens, 0)
             copilot_repository.record_llm_telemetry(
                 db=db,
                 ticket_id=ticket_id,
@@ -2422,6 +2674,7 @@ async def run_copilot_pipeline(
                 input_tokens=input_tokens,
                 output_tokens=0,
                 reason_code="SUP_02_MISSING_PREREQUISITES",
+                estimated_cost_vnd=hold_cost,
             )
             hold_pkg = _build_hold_package(
                 ticket_description=customer_symptom,
@@ -2434,6 +2687,7 @@ async def run_copilot_pipeline(
                 input_tokens=0,
                 calls_used=0,
                 hold_reason_code="SUP_02_MISSING_PREREQUISITES",
+                estimated_cost_vnd=hold_cost,
                 retrieval_latency_ms=retrieval_latency_ms,
                 generation_start_time=generation_start,
             )
@@ -2641,6 +2895,7 @@ async def run_copilot_pipeline(
     draft = ""
     active_model_version = DEFAULT_MODEL_VERSION
     already_metered = False
+    accumulated_package_cost_vnd = 0.0
     gemini_usage_tokens: Optional[Dict[str, int]] = None
 
     if sup06_detection["is_commercial_request"]:
@@ -2686,6 +2941,7 @@ async def run_copilot_pipeline(
                         input_tokens=input_tokens,
                         calls_used=calls_used,
                         hold_reason_code="PACKAGE_CALL_CAP_EXCEEDED",
+                        estimated_cost_vnd=accumulated_package_cost_vnd,
                         retrieval_latency_ms=retrieval_latency_ms,
                         generation_start_time=generation_start,
                         internal_summary=internal_summary_for_staff,
@@ -2693,6 +2949,42 @@ async def run_copilot_pipeline(
                     if db is not None and ticket_id is not None:
                         await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
                     return hold_pkg
+
+                if attempt > 0:
+                    live_used_cost = copilot_repository.get_monthly_estimated_cost_vnd(db)
+                    retry_est_cost = calculate_estimated_cost_vnd(input_tokens=input_tokens, output_tokens=0)
+                    if (
+                        live_used_cost >= effective_monthly_cost_cap
+                        or round(live_used_cost + retry_est_cost, 2) > effective_monthly_cost_cap
+                    ):
+                        copilot_repository.record_llm_telemetry(
+                            db=db,
+                            ticket_id=ticket_id,
+                            status="HOLD_BLOCKED",
+                            input_tokens=input_tokens,
+                            output_tokens=0,
+                            reason_code="COST_BUDGET_EXHAUSTED",
+                            estimated_cost_vnd=0.0,
+                        )
+                        hold_pkg = _build_hold_package(
+                            ticket_description=ticket_description,
+                            intent=intent,
+                            citations=citations,
+                            missing_facts=missing_facts,
+                            hold_reason=(
+                                f"Đã chạm trần ngân sách chi phí tháng trước lượt retry: đã dùng {live_used_cost:,.0f} VND / "
+                                f"trần {effective_monthly_cost_cap:,.0f} VND (OPS 06)."
+                            ),
+                            quarantined_passages=quarantined_passages,
+                            start_time=start_time,
+                            input_tokens=input_tokens,
+                            calls_used=calls_used,
+                            hold_reason_code="COST_BUDGET_EXHAUSTED",
+                            estimated_cost_vnd=accumulated_package_cost_vnd,
+                        )
+                        if db is not None and ticket_id is not None:
+                            await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
+                        return hold_pkg
 
                 calls_used += 1
                 raw_call = model_caller(
@@ -2707,13 +2999,16 @@ async def run_copilot_pipeline(
 
                 candidate_str = str(candidate_draft or "").strip()
                 out_tokens_est = estimate_tokens(candidate_str)
+                call_cost_vnd = _bounded_hold_cost(input_tokens, out_tokens_est)
                 copilot_repository.record_llm_telemetry(
                     db=db,
                     ticket_id=ticket_id,
                     status="SUCCESS" if attempt == 0 else "RETRY",
                     input_tokens=input_tokens,
                     output_tokens=out_tokens_est,
+                    estimated_cost_vnd=call_cost_vnd,
                 )
+                accumulated_package_cost_vnd = round(accumulated_package_cost_vnd + call_cost_vnd, 2)
                 already_metered = True
                 if out_tokens_est <= MAX_OUTPUT_TOKENS and len(candidate_str.split()) < 180:
                     draft = candidate_str
@@ -2734,6 +3029,7 @@ async def run_copilot_pipeline(
                     input_tokens=input_tokens,
                     calls_used=calls_used,
                     hold_reason_code="OUTPUT_CAP_EXCEEDED",
+                    estimated_cost_vnd=accumulated_package_cost_vnd,
                     retrieval_latency_ms=retrieval_latency_ms,
                     generation_start_time=generation_start,
                     internal_summary=internal_summary_for_staff,
@@ -2742,6 +3038,7 @@ async def run_copilot_pipeline(
                     await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
                 return hold_pkg
         except asyncio.TimeoutError:
+            fail_cost = _bounded_hold_cost(input_tokens, 0) if not already_metered else 0.0
             copilot_repository.record_llm_telemetry(
                 db=db,
                 ticket_id=ticket_id,
@@ -2749,7 +3046,9 @@ async def run_copilot_pipeline(
                 input_tokens=input_tokens,
                 output_tokens=0,
                 reason_code="PROVIDER_TIMEOUT",
+                estimated_cost_vnd=fail_cost,
             )
+            accumulated_package_cost_vnd = round(accumulated_package_cost_vnd + fail_cost, 2)
             already_metered = True
             hold_pkg = _build_hold_package(
                 ticket_description=customer_symptom,
@@ -2762,6 +3061,7 @@ async def run_copilot_pipeline(
                 input_tokens=input_tokens,
                 calls_used=calls_used,
                 hold_reason_code="PROVIDER_TIMEOUT",
+                estimated_cost_vnd=accumulated_package_cost_vnd,
                 retrieval_latency_ms=retrieval_latency_ms,
                 generation_start_time=generation_start,
                 internal_summary=internal_summary_for_staff,
@@ -2770,6 +3070,7 @@ async def run_copilot_pipeline(
                 await _save_copilot_package_to_db(db, ticket_id, hold_pkg)
             return hold_pkg
         except Exception as exc:
+            fail_cost = _bounded_hold_cost(input_tokens, 0) if not already_metered else 0.0
             copilot_repository.record_llm_telemetry(
                 db=db,
                 ticket_id=ticket_id,
@@ -2777,7 +3078,9 @@ async def run_copilot_pipeline(
                 input_tokens=input_tokens,
                 output_tokens=0,
                 reason_code="PROVIDER_UNAVAILABLE",
+                estimated_cost_vnd=fail_cost,
             )
+            accumulated_package_cost_vnd = round(accumulated_package_cost_vnd + fail_cost, 2)
             already_metered = True
             hold_pkg = _build_hold_package(
                 ticket_description=customer_symptom,
@@ -2790,6 +3093,7 @@ async def run_copilot_pipeline(
                 input_tokens=input_tokens,
                 calls_used=calls_used,
                 hold_reason_code="PROVIDER_UNAVAILABLE",
+                estimated_cost_vnd=accumulated_package_cost_vnd,
                 retrieval_latency_ms=retrieval_latency_ms,
                 generation_start_time=generation_start,
                 internal_summary=internal_summary_for_staff,
@@ -2856,6 +3160,7 @@ async def run_copilot_pipeline(
                     "Gemini API call failed (%s); falling back smoothly to local draft.",
                     exc,
                 )
+                fail_cost = _bounded_hold_cost(max(input_tokens, gemini_in_est), 0)
                 copilot_repository.record_llm_telemetry(
                     db=db,
                     ticket_id=ticket_id,
@@ -2863,7 +3168,9 @@ async def run_copilot_pipeline(
                     input_tokens=max(input_tokens, gemini_in_est),
                     output_tokens=0,
                     reason_code="PROVIDER_UNAVAILABLE",
+                    estimated_cost_vnd=fail_cost,
                 )
+                accumulated_package_cost_vnd = round(accumulated_package_cost_vnd + fail_cost, 2)
                 already_metered = True
 
         if not used_gemini:
@@ -2887,6 +3194,7 @@ async def run_copilot_pipeline(
         is_verbatim_valid, annex_b_reason = validate_verbatim_integrity(draft, matched_proc)
         if not is_verbatim_valid:
             if not already_metered:
+                annex_cost = _bounded_hold_cost(input_tokens, 0)
                 copilot_repository.record_llm_telemetry(
                     db=db,
                     ticket_id=ticket_id,
@@ -2894,7 +3202,9 @@ async def run_copilot_pipeline(
                     input_tokens=input_tokens,
                     output_tokens=0,
                     reason_code="ANNEX_B_ALTERED_PROCEDURE",
+                    estimated_cost_vnd=annex_cost,
                 )
+                accumulated_package_cost_vnd = round(accumulated_package_cost_vnd + annex_cost, 2)
                 already_metered = True
             hold_pkg = _build_hold_package(
                 ticket_description=customer_symptom,
@@ -2907,6 +3217,7 @@ async def run_copilot_pipeline(
                 input_tokens=input_tokens,
                 calls_used=calls_used,
                 hold_reason_code="ANNEX_B_ALTERED_PROCEDURE",
+                estimated_cost_vnd=accumulated_package_cost_vnd,
                 retrieval_latency_ms=retrieval_latency_ms,
                 generation_start_time=generation_start,
                 internal_summary=internal_summary_for_staff,
@@ -2956,6 +3267,7 @@ async def run_copilot_pipeline(
 
     if output_tokens > MAX_OUTPUT_TOKENS:
         if not already_metered:
+            out_cap_cost = _bounded_hold_cost(metered_input_tokens, output_tokens)
             copilot_repository.record_llm_telemetry(
                 db=db,
                 ticket_id=ticket_id,
@@ -2963,7 +3275,9 @@ async def run_copilot_pipeline(
                 input_tokens=metered_input_tokens,
                 output_tokens=output_tokens,
                 reason_code="OUTPUT_CAP_EXCEEDED",
+                estimated_cost_vnd=out_cap_cost,
             )
+            accumulated_package_cost_vnd = round(accumulated_package_cost_vnd + out_cap_cost, 2)
             already_metered = True
         hold_pkg = _build_hold_package(
             ticket_description=customer_symptom,
@@ -2977,6 +3291,7 @@ async def run_copilot_pipeline(
             output_tokens=output_tokens,
             calls_used=calls_used,
             hold_reason_code="OUTPUT_CAP_EXCEEDED",
+            estimated_cost_vnd=accumulated_package_cost_vnd,
             retrieval_latency_ms=retrieval_latency_ms,
             generation_start_time=generation_start,
             internal_summary=internal_summary_for_staff,
@@ -2986,18 +3301,22 @@ async def run_copilot_pipeline(
         return hold_pkg
 
     if not already_metered:
+        exec_cost = _bounded_hold_cost(metered_input_tokens, metered_output_tokens)
         copilot_repository.record_llm_telemetry(
             db=db,
             ticket_id=ticket_id,
             status="SUCCESS",
             input_tokens=metered_input_tokens,
             output_tokens=metered_output_tokens,
+            estimated_cost_vnd=exec_cost,
         )
+        accumulated_package_cost_vnd = round(accumulated_package_cost_vnd + exec_cost, 2)
         already_metered = True
 
     generation_latency_ms = float(int(round(max(0.0, (time.perf_counter() - generation_start) * 1000.0))))
     latency_ms = round(retrieval_latency_ms + generation_latency_ms, 2)
 
+    clean_customer_draft = strip_internal_citation_tags(verified_draft)
     package = CopilotPackageResponse(
         intent=intent,
         summary=verified_summary,
@@ -3005,9 +3324,9 @@ async def run_copilot_pipeline(
         citations=citations,
         next_step=next_step,
         draft=verified_draft,
-        customer_draft=verified_draft,
-        draft_response=verified_draft,
-        draft_reply=verified_draft,
+        customer_draft=clean_customer_draft,
+        draft_response=clean_customer_draft,
+        draft_reply=clean_customer_draft,
         internal_summary=internal_summary_for_staff,
         is_hazard_escalated=False,
         status="COMPLETED",
@@ -3024,6 +3343,7 @@ async def run_copilot_pipeline(
         retrieval_latency_ms=retrieval_latency_ms,
         generation_latency_ms=generation_latency_ms,
         latency_ms=latency_ms,
+        estimated_cost_vnd=accumulated_package_cost_vnd,
         quarantined_passages=quarantined_passages,
         procedural_metadata=procedural_metadata,
         whitelist_verification=procedural_metadata,
