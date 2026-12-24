@@ -373,6 +373,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
     <div style={{ display: 'grid', gap: 4, flex: '1 1 220px' }}>
       <strong className="enterprise-icon-title"><ShieldAlert size={20} aria-hidden="true" /> {alreadyEscalated ? t('Đã chuyển cấp khẩn') : t('Chuyển tuyến an toàn')}</strong>
       <span className="subtitle">{alreadyEscalated ? t('Cờ an toàn đã được ghi nhận. Chuyển xử lý chuyên trách, không cần sinh phản hồi AI.') : t('Ghi nhận cờ an toàn và ưu tiên khẩn cấp trực tiếp trên ticket.')}</span>
+      {alreadyEscalated && <span>{t('Người phụ trách')}: {ticket.assignee || t('Chưa phân công')}</span>}
     </div>
     {!alreadyEscalated && <button type="button" className="danger-button" style={{ whiteSpace: 'normal', minHeight: 44, padding: '8px 14px', fontWeight: 700 }}
       disabled={escalating || savingTicket || deletingTicket || !ticket.backendId || dataSource !== 'api'}

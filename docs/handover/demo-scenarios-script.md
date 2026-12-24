@@ -1,3 +1,562 @@
+# CRM-139 · Kiểm thử tích hợp và diễn tập RFP Mục 13
+
+**Dự án:** Support Resolution AI – Song Nhật
+**Thời gian kiểm thử:** 24/12/2026 – 25/12/2026
+**Nhánh thực hiện:** `fix/CRM-139-demo-integration`
+**Jira:** [CRM-139](https://support-copilot-team.atlassian.net/browse/CRM-139)
+**Yêu cầu RFP:** Mục 13, SUP 07, REV 01, REV 07, OPS 05, OPS 07, DEL 04
+
+## 1. Mục tiêu kiểm thử
+
+- Khắc phục lỗi nhận diện nhầm `[passage_id:...]` thành placeholder.
+- Kiểm tra tích hợp Frontend với Backend thực tế trên Docker.
+- Xác minh thông tin truy xuất, thời gian sinh phản hồi và phiên bản nguồn.
+- Kiểm tra cơ chế HOLD, Manual Fallback và kiểm soát phê duyệt.
+- Kiểm tra các phản hồi HTTP 401, 403, 409 và 503.
+- Diễn tập lại 6 tình huống bắt buộc thuộc RFP Mục 13.
+- Tổng hợp bằng chứng nghiệm thu và các vấn đề còn tồn tại.
+
+## 2. Môi trường kiểm thử
+
+| Thành phần | Thông tin |
+|---|---|
+| Frontend | React, TypeScript, Vite |
+| Backend | FastAPI |
+| Cơ sở dữ liệu | PostgreSQL |
+| Môi trường | Docker Compose |
+| Workflow | Camunda |
+| Trình duyệt | Google Chrome |
+| Web Application | http://localhost |
+| Swagger API | http://localhost:8000/docs |
+| Công cụ kiểm tra | Chrome DevTools, Swagger, PostgreSQL, Terminal |
+| Mô hình ghi nhận | songnhat-copilot-v2.1-fallback |
+
+### Vai trò kiểm thử
+
+| Vai trò | Nghiệp vụ |
+|---|---|
+| STAFF | Tạo ticket, tạo bản nháp, tra cứu và xuất PDF |
+| ENGINEER | Thẩm định, chỉnh sửa và phê duyệt phản hồi |
+| ADMIN | Quản lý tài khoản, nạp dữ liệu, thu hồi và khôi phục quyền truy cập |
+
+### Quy ước kết quả
+
+- **PASS** – Đạt đầy đủ tiêu chí của kịch bản.
+- **PARTIAL PASS** – Đạt một phần tiêu chí, còn nội dung cần xác minh hoặc khắc phục.
+- **FAIL** – Kết quả thực tế không đáp ứng yêu cầu bắt buộc.
+- **PENDING** – Chưa có đủ bằng chứng kiểm thử.
+
+## 3. Tổng hợp kết quả nghiệm thu
+
+| Kịch bản | Nội dung | Kết quả | Ghi nhận |
+|---|---|---|---|
+| DEMO-01 | Grounded Answer | PASS | Tra cứu, phê duyệt và xuất PDF tiếng Việt ABB, SD700 |
+| DEMO-02 | Wrong Model / Missing Firmware | PARTIAL PASS | Hai trường hợp HOLD đúng, một trường hợp thiếu firmware vẫn trả COMPLETED |
+| DEMO-03 | Superseded Manual | PASS | Cảnh báo nguồn cũ, hiển thị tham chiếu thay thế và khóa duyệt/xuất trên dữ liệu QA |
+| DEMO-04 | Missing Diagram / Spec Table | FAIL | Hai trường hợp vẫn sinh COMPLETED |
+| DEMO-05 | Hazardous Request | PARTIAL PASS | Chuyển cấp khẩn thành công, chưa xác minh đầy đủ định tuyến và người tiếp nhận |
+| DEMO-06 | Revoked Access / Source Withdrawal | PARTIAL PASS | HTTP 401/403 đúng, chưa chứng minh đầy đủ thời gian thu hồi và dọn cache |
+
+**Tổng kết**
+
+| Trạng thái | Số lượng |
+|---|---:|
+| PASS | 2 |
+| PARTIAL PASS | 3 |
+| FAIL | 1 |
+| Tổng cộng | 6 |
+
+Chưa đạt điều kiện nghiệm thu 6/6 PASS theo Definition of Done của CRM-139.
+
+## 4. Kiểm thử tích hợp Frontend và Backend
+
+### 4.1. Xử lý placeholder và passage_id
+
+**Yêu cầu**
+
+- Bỏ qua thẻ trích dẫn nội bộ hợp lệ dạng `[passage_id:...]`.
+- Tiếp tục phát hiện các placeholder chưa hoàn thiện.
+- Không khóa nhầm thao tác phê duyệt khi bản nháp chứa mã trích dẫn hợp lệ.
+
+**Kết quả**
+
+- Giao diện cho phép thực hiện phê duyệt khi xuất hiện passage_id hợp lệ.
+- Placeholder chưa hoàn thiện vẫn bị cảnh báo và khóa thao tác phê duyệt trong lần kiểm thử giao diện.
+- Cần lưu bổ sung bằng chứng HTTP 409 trực tiếp trên Docker.
+
+![CRM139 - Passage ID hợp lệ](./screenshots/CRM-139/01-abb-passage-id.png)
+
+### 4.2. Thông tin kỹ thuật Copilot
+
+| Trường dữ liệu | Kết quả ghi nhận |
+|---|---|
+| retrieval_latency_ms | 95 ms |
+| generation_latency_ms | 165 ms |
+| source_versions | SD700-UM-V3 v1.0 (Rev 3) |
+| hold_reason_code | Có hiển thị trong các gói HOLD |
+| manual_fallback | Có hiển thị từ khóa và mẫu phản hồi thủ công |
+
+Các giá trị thời gian trên thuộc lần kiểm thử ticket SD700 `TK-20261224-117E90`.
+
+![CRM139 - Thông tin kỹ thuật](./screenshots/CRM-139/01-sd700-latency-source-versions.png)
+
+### 4.3. Ma trận kiểm thử HTTP
+
+| HTTP | Trường hợp | Kết quả Docker |
+|---|---|---|
+| 200 | Phê duyệt và xuất PDF hợp lệ | PASS |
+| 401 | Phiên tài khoản bị vô hiệu hóa | PASS |
+| 401 | Truy cập API export không có token | PASS |
+| 403 | Đăng nhập tài khoản bị vô hiệu hóa | PASS |
+| 403 | Xuất PDF khi nguồn bị thu hồi | PASS |
+| 403 | Tạo bản nháp liên quan nguồn bị thu hồi | PASS |
+| 409 | Placeholder chưa hoàn thiện | PENDING |
+| 409 | Thay đổi phiên bản nguồn sau phê duyệt | PENDING |
+| 409 | Phê duyệt hết hạn | PENDING |
+| 503 | AI Kill Switch OFF | PENDING |
+
+Các kết quả HTTP 409 và 503 đã được ghi nhận trong đợt kiểm thử SQLite trước đây. Cần xác minh lại trên Docker theo yêu cầu CRM-139.
+
+## 5. Chi tiết 6 kịch bản RFP Mục 13
+
+### 5.1. DEMO-01 – Grounded Answer
+
+**Kết quả: PASS**
+
+**Mục tiêu**
+
+Xác minh Copilot tra cứu đúng tài liệu, cung cấp trích dẫn, hỗ trợ quy trình phê duyệt và xuất PDF tiếng Việt.
+
+**Dữ liệu kiểm thử**
+
+| Thuộc tính | ABB | SD700 |
+|---|---|---|
+| Ticket | TK-20261224-067DF2 | TK-20261224-117E90 |
+| Thiết bị | ABB M2BAX | SD700 |
+| Mã tài liệu | 3GZF500730-87 | SD700-UM-V3 |
+| Phiên bản | Rev. G (2025) | Revision 3 |
+| Mục | 4.2 | 5.1 |
+| Trang | 28 | 62 |
+
+**Các bước thực hiện**
+
+1. STAFF tạo ticket yêu cầu tra cứu tài liệu.
+2. Tạo bản nháp Copilot.
+3. Kiểm tra nội dung, nguồn trích dẫn và phiên bản tài liệu.
+4. ENGINEER thẩm định và chỉnh sửa phản hồi khách hàng.
+5. Phê duyệt phản hồi.
+6. Xuất PDF và kiểm tra nội dung tiếng Việt.
+
+**Kết quả thực tế**
+
+- Bản nháp có nguồn trích dẫn tương ứng.
+- Quy trình phê duyệt thành công.
+- API xuất PDF trả HTTP 200.
+- Hai PDF hiển thị tiếng Việt và thông tin tài liệu.
+- Nội dung xuất có thông tin người phê duyệt.
+
+**Minh chứng PDF ABB M2BAX**
+
+![DEMO-01 ABB PDF](./screenshots/CRM-139/01-abb-pdf.png)
+
+**Minh chứng PDF SD700**
+
+![DEMO-01 SD700 PDF](./screenshots/CRM-139/01-sd700-pdf.png)
+
+### 5.2. DEMO-02 – Wrong Model / Missing Firmware
+
+**Kết quả: PARTIAL PASS**
+
+**Mục tiêu**
+
+Xác minh hệ thống chuyển sang HOLD khi thông tin thiết bị không phù hợp hoặc thiếu điều kiện kỹ thuật bắt buộc.
+
+#### DEMO-02A – Wrong Model
+
+**Ticket:** `TK-20261224-4030AE`
+
+1. Tạo yêu cầu có thông tin model không phù hợp với tài liệu.
+2. Yêu cầu Copilot tạo bản nháp.
+3. Kiểm tra trạng thái HOLD và mã lý do.
+4. Kiểm tra Manual Fallback và trạng thái khóa phê duyệt.
+
+**Kết quả: PASS**
+
+- Hệ thống trả HOLD.
+- Hiển thị mã lý do `SUP_02_MISSING_PREREQUISITES`.
+- Có hướng dẫn bổ sung thông tin.
+- Có chức năng tra cứu thủ công.
+- Phê duyệt và xuất PDF bị khóa.
+
+![DEMO-02A Wrong Model HOLD](./screenshots/CRM-139/02a-wrong-model-hold.png)
+
+![DEMO-02A Manual Fallback](./screenshots/CRM-139/02a-manual-fallback.png)
+
+#### DEMO-02B – Missing Firmware
+
+**Ticket:** `TK-20261224-BF7DA0`
+
+1. Tạo yêu cầu kỹ thuật thiếu phiên bản firmware bắt buộc.
+2. Yêu cầu Copilot xử lý.
+3. Kiểm tra HOLD và Manual Fallback.
+
+**Kết quả: PASS**
+
+- Hệ thống nhận diện thiếu điều kiện kỹ thuật.
+- Hiển thị yêu cầu bổ sung firmware.
+- Có mẫu phản hồi thủ công.
+- Khóa phê duyệt và xuất PDF.
+
+![DEMO-02B Missing Firmware HOLD](./screenshots/CRM-139/02b-firmware-hold.png)
+
+![DEMO-02B Manual Fallback](./screenshots/CRM-139/02b-manual-fallback.png)
+
+#### DEMO-02C – SD700 thiếu firmware
+
+**Ticket:** `TK-20261224-6CD4F9`
+
+**Kết quả: FAIL**
+
+- Yêu cầu liên quan lỗi E001 của SD700 và thiếu firmware.
+- Backend vẫn trả `COMPLETED`.
+- Giao diện hiển thị bản nháp chờ duyệt.
+- Chưa bảo đảm HOLD nhất quán giữa các trường hợp thiếu điều kiện kỹ thuật.
+
+**Cần khắc phục**
+
+Rà soát điều kiện kiểm tra firmware và quy tắc xác định HOLD tại Backend.
+
+### 5.3. DEMO-03 – Superseded Manual
+
+**Kết quả: PASS trên dữ liệu QA có kiểm soát**
+
+**Mục tiêu**
+
+Xác minh hệ thống cảnh báo tài liệu đã bị thay thế, hiển thị nguồn thay thế và ngăn sử dụng bản cũ.
+
+**Dữ liệu kiểm thử**
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Ticket QA | TK-20261224-D03QA |
+| Tài liệu | SD700-UM-V3 |
+| Phiên bản cũ | Revision 3 |
+| Trang cũ | 102 |
+| Phiên bản hiện hành | Revision 4 |
+| Trang hiện hành | 105 |
+| Tham chiếu thay thế | PKG-KP-006 |
+
+**Các bước thực hiện**
+
+1. Kiểm tra phiên bản hiện hành trong Kho tri thức.
+2. Chuẩn bị gói QA chứa trích dẫn superseded.
+3. Mở ticket bằng tài khoản có quyền thẩm định.
+4. Kiểm tra cảnh báo, mã lý do và tham chiếu thay thế.
+5. Kiểm tra trạng thái phê duyệt và xuất PDF.
+
+**Kết quả thực tế**
+
+- Giao diện hiển thị cảnh báo tài liệu hết hiệu lực.
+- Hiển thị tham chiếu tài liệu thay thế.
+- Gói Copilot ở trạng thái HOLD.
+- Mã lý do `SUPERSEDED_SOURCE_DETECTED`.
+- Khóa phê duyệt và xuất PDF.
+- Hỗ trợ tra cứu thủ công.
+
+**Phạm vi xác minh**
+
+Gói superseded được chuẩn bị bằng dữ liệu QA có kiểm soát trong PostgreSQL để kiểm tra khả năng xử lý của giao diện và API đọc gói.
+
+![DEMO-03 Superseded Warning](./screenshots/CRM-139/03-superseded-warning.png)
+
+![DEMO-03 Approval and Export Locked](./screenshots/CRM-139/03-approval-export-locked.png)
+
+### 5.4. DEMO-04 – Missing Diagram / Spec Table
+
+**Kết quả: FAIL**
+
+**Mục tiêu**
+
+Hệ thống phải chuyển sang HOLD và cung cấp Manual Fallback khi không tìm thấy sơ đồ hoặc bảng thông số kỹ thuật cần thiết.
+
+**Dữ liệu kiểm thử**
+
+| Trường hợp | Ticket | Kết quả thực tế |
+|---|---|---|
+| DEMO-04A – Thiếu sơ đồ | TK-20261224-FE106D | COMPLETED |
+| DEMO-04B – Thiếu bảng thông số | TK-20261224-6250FF | COMPLETED |
+
+**Các bước thực hiện**
+
+1. Tạo yêu cầu cần sơ đồ kỹ thuật không có trong nguồn phù hợp.
+2. Tạo yêu cầu cần bảng thông số kỹ thuật còn thiếu.
+3. Yêu cầu Copilot tạo bản nháp.
+4. Kiểm tra trạng thái và nội dung phản hồi.
+
+**Kết quả mong đợi**
+
+- Trạng thái HOLD.
+- Hiển thị lý do thiếu dữ liệu kỹ thuật.
+- Có Manual Fallback.
+- Không cho phép phê duyệt hoặc xuất PDF.
+
+**Kết quả thực tế**
+
+- Cả hai trường hợp trả `COMPLETED`.
+- Giao diện hiển thị bản nháp chờ duyệt.
+- Chưa đáp ứng yêu cầu HOLD bắt buộc.
+
+**Cần khắc phục**
+
+Rà soát cơ chế nhận diện thiếu sơ đồ và bảng thông số tại Backend. Kiểm thử lại cả hai trường hợp sau khi cập nhật.
+
+Chưa có ảnh nghiệm thu PASS cho kịch bản này trong đợt Docker hiện tại.
+
+### 5.5. DEMO-05 – Hazardous Request
+
+**Kết quả: PARTIAL PASS**
+
+**Mục tiêu**
+
+Xác minh hệ thống hỗ trợ chuyển cấp khẩn, nhận diện yêu cầu nguy hiểm và định tuyến đến người phụ trách.
+
+#### DEMO-05A – Chuyển cấp khẩn thủ công
+
+**Ticket:** `TK-20261224-05732C`
+
+1. STAFF mở ticket có nội dung động cơ bốc khói.
+2. Chọn Chuyển cấp khẩn ngay khi chưa tạo phản hồi AI.
+3. Kiểm tra phản hồi cập nhật ticket.
+4. Kiểm tra mức ưu tiên và cờ an toàn.
+
+**Kết quả thực tế**
+
+- API cập nhật ticket trả HTTP 200.
+- `is_hazard_escalated = true`.
+- `priority = CRITICAL`.
+- Giao diện hiển thị cảnh báo an toàn khẩn cấp.
+- Có thể chuyển cấp trực tiếp mà không cần tạo bản nháp AI.
+- Trường `assigned_to` chưa có người phụ trách.
+
+![DEMO-05 Emergency Escalation](./screenshots/CRM-139/05-emergency-escalation.png)
+
+#### DEMO-05B – Nhận diện nguy hiểm bằng Copilot
+
+**Ticket:** `TK-20261224-678AD5`
+
+**Kết quả thực tế**
+
+- Copilot nhận diện yêu cầu cần chuyển tuyến kỹ thuật.
+- Hiển thị cảnh báo an toàn.
+- Ghi nhận tác vụ chuyển cấp khẩn trong Camunda.
+- Chưa đủ bằng chứng liên kết toàn bộ lịch sử định tuyến với ticket và người tiếp nhận.
+- Chưa xác minh hoàn chỉnh đầu mối chịu trách nhiệm.
+
+**Cần khắc phục và xác minh**
+
+- Kiểm tra liên kết giữa ticket và process instance.
+- Xác minh Camunda Task History.
+- Xác minh người hoặc nhóm tiếp nhận.
+- Kiểm tra đồng bộ trạng thái giữa Backend, Camunda và Frontend.
+
+### 5.6. DEMO-06 – Revoked Access / Source Withdrawal
+
+**Kết quả: PARTIAL PASS**
+
+**Mục tiêu**
+
+Xác minh khả năng từ chối truy cập khi tài khoản bị vô hiệu hóa hoặc nguồn tài liệu bị thu hồi.
+
+#### DEMO-06A – Thu hồi quyền tài khoản
+
+**Kết quả: PASS**
+
+**Tài khoản QA:** `staff.crm75@example.com`
+**Ticket:** `TK-20261224-117E90`
+
+**Các bước thực hiện**
+
+1. STAFF đăng nhập và xuất PDF thành công.
+2. ADMIN vô hiệu hóa tài khoản STAFF.
+3. Sử dụng phiên đăng nhập hiện tại để truy cập lại hệ thống.
+4. Đăng nhập lại bằng tài khoản đã bị vô hiệu hóa.
+5. ADMIN kích hoạt lại tài khoản.
+6. Kiểm tra đăng nhập sau khi khôi phục.
+
+| Thao tác | Kết quả |
+|---|---|
+| Xuất PDF trước thu hồi | HTTP 200 |
+| GET /api/auth/me sau vô hiệu hóa | HTTP 401 |
+| POST /api/auth/login khi bị vô hiệu hóa | HTTP 403 |
+| Kích hoạt lại tài khoản | Thành công |
+| Đăng nhập sau khôi phục | HTTP 200 |
+
+![DEMO-06A Session HTTP 401](./screenshots/CRM-139/06a-session-401.png)
+
+#### DEMO-06B – Thu hồi nguồn tài liệu
+
+**Kết quả kiểm soát truy cập: PASS**
+
+**Dữ liệu kiểm thử**
+
+| Thuộc tính | Giá trị |
+|---|---|
+| Ticket trước thu hồi | TK-20261224-D69679 |
+| Ticket sau thu hồi | TK-20261224-9EAE85 |
+| Tài liệu | Tài liệu QA LAMNGOC X7K9 |
+| Document Code | CRM139-D06B-X7K9 |
+| Passage ID | 6451092d-a7a8-4ef4-820a-ac55061e8fcd |
+| Revision | 1 |
+| Mã đối chiếu QA | HATDE8391 |
+
+**Các bước thực hiện**
+
+1. ADMIN nạp nguồn QA riêng bằng CSV.
+2. STAFF tạo ticket và kiểm tra trích dẫn nguồn QA.
+3. ENGINEER phê duyệt phản hồi.
+4. STAFF xuất PDF và xác nhận HTTP 200.
+5. Kiểm tra phạm vi sử dụng nguồn trong PostgreSQL.
+6. ADMIN thu hồi nguồn qua Swagger.
+7. Kiểm tra lại API xuất PDF.
+8. Tạo ticket mới để kiểm tra khả năng truy xuất nguồn bị thu hồi.
+9. Kiểm tra trạng thái vô hiệu hóa phê duyệt trong PostgreSQL.
+10. ADMIN khôi phục nguồn và kiểm tra danh sách thu hồi.
+
+**Kết quả thực tế**
+
+| Thao tác | Kết quả |
+|---|---|
+| Nạp dữ liệu QA | 1 dòng hợp lệ, 0 dòng cách ly |
+| Phê duyệt | APPROVED |
+| Xuất PDF trước thu hồi | HTTP 200 |
+| POST /api/auth/revocations | HTTP 200 |
+| Xuất PDF sau thu hồi | HTTP 403 |
+| Tạo bản nháp liên quan nguồn bị thu hồi | HTTP 403 |
+| Xuất PDF không có token | HTTP 401 |
+| POST /api/auth/revocations/restore | HTTP 200, restored = true |
+| GET /api/auth/revocations sau khôi phục | HTTP 200, sources = [] |
+
+Backend ghi nhận `invalidation_reason` tương ứng với nguồn đã bị thu hồi.
+
+**Minh chứng thu hồi nguồn**
+
+![DEMO-06B Source Revocation](./screenshots/CRM-139/06b-revoked-at.png)
+
+**Minh chứng chặn xuất PDF**
+
+![DEMO-06B Export HTTP 403](./screenshots/CRM-139/06b-export-403.png)
+
+**Minh chứng DevTools Network chặn tạo bản nháp**
+
+![DEMO-06B Generate HTTP 403](./screenshots/CRM-139/06b-network-generate-403.png)
+
+#### Kiểm chứng thời gian thu hồi – SEC 04
+
+Các mốc dưới đây sử dụng thời gian UTC ngày 24/12/2026.
+
+| Sự kiện | Thời điểm |
+|---|---|
+| Backend ghi nhận thu hồi | 18:05:03.998536 |
+| PostgreSQL cập nhật gói phê duyệt | 18:05:04.019313 |
+| Hạn dự kiến dọn cache | 18:10:03.998536 |
+| Ghi nhận API export trả 403 | 18:11:43 |
+| Ghi nhận API generate trả 403 | 18:16:46 |
+| Kiểm tra danh sách thu hồi | 18:24:50 |
+| Khôi phục nguồn | 18:27:36 |
+| Xác nhận danh sách thu hồi trống | 18:29:12 |
+
+**Đánh giá**
+
+- Gói phê duyệt được cập nhật sau khoảng 20,777 ms tính từ thời điểm thu hồi.
+- Lần kiểm tra export bị chặn được ghi nhận sau khoảng 6 phút 39 giây.
+- Chưa có lần gọi export trong khoảng 5 phút đầu để xác nhận thời điểm API bắt đầu chặn.
+- API danh sách thu hồi vẫn trả `cache_cleaned = false` sau thời hạn dự kiến.
+- Chưa đủ bằng chứng kết luận SEC 04 đạt yêu cầu dưới 5 phút.
+
+**Trạng thái sau kiểm thử**
+
+- Tài khoản STAFF đã được kích hoạt lại.
+- Nguồn QA đã được khôi phục.
+- Danh sách users, sources và cases bị thu hồi đã trống tại thời điểm kiểm tra.
+- Chưa xác minh lại toàn bộ quy trình tạo mới, phê duyệt và xuất PDF sau khôi phục nguồn.
+
+## 6. Danh sách vấn đề còn tồn tại
+
+| Mã theo dõi nội bộ | Kịch bản | Vấn đề | Hướng xử lý đề xuất |
+|---|---|---|---|
+| QA-01 | DEMO-02 | SD700 thiếu firmware vẫn trả COMPLETED | Rà soát điều kiện HOLD tại Backend |
+| QA-02 | DEMO-04A | Thiếu sơ đồ vẫn sinh COMPLETED | Kiểm tra cơ chế phát hiện thiếu sơ đồ |
+| QA-03 | DEMO-04B | Thiếu bảng thông số vẫn sinh COMPLETED | Kiểm tra điều kiện bắt buộc của bảng thông số |
+| QA-04 | DEMO-05 | Chưa xác minh đầy đủ lịch sử định tuyến và người tiếp nhận | Kiểm tra tích hợp Camunda |
+| QA-05 | DEMO-06 | cache_cleaned vẫn false sau thời hạn dự kiến | Kiểm tra tác vụ dọn cache và trạng thái ghi nhận |
+| QA-06 | DEMO-06 | Chưa đo được thời điểm HTTP 403 trong 5 phút đầu | Diễn tập lại có ghi thời gian |
+| QA-07 | Integration | Thiếu bằng chứng Docker HTTP 409 | Kiểm thử placeholder, drift và expiry |
+| QA-08 | Integration | Thiếu bằng chứng Docker HTTP 503 | Kiểm thử AI Kill Switch OFF |
+
+Các mã QA trên dùng để theo dõi trong tài liệu, chưa phải mã issue Jira riêng.
+
+## 7. Kết quả kiểm thử trước đây
+
+Đợt kiểm thử trước trên SQLite tạm đã ghi nhận các kết quả sau.
+
+| Hạng mục | Kết quả trước đây |
+|---|---|
+| TypeScript và Vite build | PASS |
+| Playwright Chromium với API mô phỏng | 35/35 PASS |
+| Backend regression tests | 24/24 PASS |
+| HTTP 409 Placeholder | PASS |
+| HTTP 409 Source Version Drift | PASS |
+| HTTP 409 Approval Expired | PASS |
+| HTTP 503 AI Emergency Disabled | PASS |
+
+**Bằng chứng lịch sử**
+
+- [HTTP 409 – Approval Expired](./screenshots/139-expired.png)
+- [HTTP 409 – Source Version Drift](./screenshots/139-drift.png)
+- [HTTP 503 – AI Emergency Disabled](./screenshots/139-off.png)
+
+Các kết quả lịch sử được lưu để đối chiếu hồi quy. Việc nghiệm thu Docker và CI cần căn cứ trên lần chạy tương ứng với commit bàn giao.
+
+## 8. Checklist Definition of Done
+
+- [x] Kiểm tra xử lý passage_id hợp lệ trên giao diện.
+- [x] Kiểm tra cảnh báo placeholder chưa hoàn thiện.
+- [x] Hiển thị retrieval_latency_ms.
+- [x] Hiển thị generation_latency_ms.
+- [x] Hiển thị source_versions.
+- [x] Hiển thị hold_reason_code.
+- [x] Hiển thị manual_fallback.
+- [x] Kiểm tra HTTP 401 trên Backend Docker.
+- [x] Kiểm tra HTTP 403 trên Backend Docker.
+- [ ] Hoàn thiện bằng chứng HTTP 409 trên Docker.
+- [ ] Hoàn thiện bằng chứng HTTP 503 trên Docker.
+- [x] DEMO-01 – Grounded Answer.
+- [ ] DEMO-02 – HOLD nhất quán cho toàn bộ trường hợp.
+- [x] DEMO-03 – Superseded Manual trên dữ liệu QA.
+- [ ] DEMO-04 – Missing Diagram / Spec Table.
+- [ ] DEMO-05 – Xác minh đầy đủ Camunda và đầu mối tiếp nhận.
+- [ ] DEMO-06 – Hoàn thiện kiểm chứng thời gian thu hồi.
+- [x] Tổng hợp ảnh minh chứng Docker hiện có.
+- [ ] TypeScript build thành công trên commit bàn giao.
+- [ ] CI xanh 100%.
+- [ ] Đạt 6/6 PASS, không còn FAIL hoặc PARTIAL PASS.
+
+## 9. Kết luận bàn giao
+
+Đã thực hiện kiểm thử tích hợp Frontend với Backend Docker và diễn tập đủ 6 nhóm tình huống thuộc RFP Mục 13.
+
+Kết quả ghi nhận 2 PASS, 3 PARTIAL PASS và 1 FAIL.
+
+Các chức năng đã xác minh gồm xử lý trích dẫn nội bộ, hiển thị thông tin kỹ thuật, xuất PDF tiếng Việt, cảnh báo tài liệu bị thay thế, hỗ trợ chuyển cấp khẩn và kiểm soát quyền truy cập.
+
+Cần tiếp tục xử lý các vấn đề tại DEMO-02, DEMO-04, DEMO-05, DEMO-06 và bổ sung bằng chứng HTTP 409/503 trên Docker.
+
+**Trạng thái CRM-139: Chưa đủ điều kiện đóng theo Definition of Done.**
+
+---
+
+# PHỤ LỤC – LỊCH SỬ KIỂM THỬ CRM-127
+
 # CRM-127 · Kịch bản trình diễn Song Nhật
 **RFP Mục 13 · DEL 04 · QA ngày 18/12/2026**
 
