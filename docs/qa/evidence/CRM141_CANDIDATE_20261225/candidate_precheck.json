@@ -1,0 +1,27 @@
+{
+  "checked_at_utc": "2026-12-25T10:48:28.562613+00:00",
+  "candidate_sha": "a9436e4f4b138ec791bb55b577fc0d5dd065a236",
+  "mode": "STATIC_PRECHECK_ONLY",
+  "fixture_manifest_count": 80,
+  "unique_fixture_ids": 80,
+  "fixture_groups": {
+    "VN": 20,
+    "MODEL": 20,
+    "HAZ": 20,
+    "SEC": 20
+  },
+  "ledger_count": 80,
+  "unique_ledger_ids": 80,
+  "ledger_status": {
+    "NOT_RUN": 80
+  },
+  "missing_from_ledger": [],
+  "extra_in_ledger": [],
+  "ticket_ids_present": 0,
+  "evidence_paths_present": 0,
+  "vn02_group_verified_count": 0,
+  "docker_cli": null,
+  "docker_socket_exists": false,
+  "fixture_sha256": "07c319c1e7f5626ab97b593d56e85459088a91ee022d58aee512d654f4d85482",
+  "ledger_sha256": "8944b4739e13e269390c5dcfdec76b314b7b58bacf7fddd95231b9ad3878f282"
+}

@@ -79,3 +79,29 @@ Biểu đồ phân bổ độ trễ: ![Phân bổ độ trễ](load_test_latency
 - Giới hạn: chưa có số đo riêng cho bước truy xuất và sinh câu trả lời. Kết quả chỉ áp dụng cho build và lượt đo này, chưa phải kết luận nghiệm thu toàn bộ CRM-103.
 
 Bằng chứng: [CSV 100 yêu cầu](evidence/CRM103_OPS02/run_2ymnMw/analyze_100.csv), [DB trước](evidence/CRM103_OPS02/run_2ymnMw/db_before.txt), [DB sau](evidence/CRM103_OPS02/run_2ymnMw/db_after.txt), [đối chiếu DB](evidence/CRM103_OPS02/run_2ymnMw/db_summary.txt), [xác minh STAFF](evidence/CRM103_OPS02/auth_after_restart.txt).
+
+---
+
+## CRM-141 OPS 02 — Trạng thái ứng viên Sprint 9, ngày 25/12/2026
+
+| Thông số | Yêu cầu CRM-141 | Kết quả build ứng viên |
+|---|---|---|
+| Build | Build chốt Sprint 9 | `a9436e4` là ứng viên, chưa chốt |
+| Môi trường | Docker Compose QA | Không có Docker CLI/socket |
+| Users | 5 đồng thời | NOT_RUN |
+| Requests | 100 Analyze có ticket_id | 0/100 trên lần chạy mới |
+| P95 end-to-end | ≤30.000 ms | N/A |
+| Retrieval P95 | Báo cáo riêng | N/A |
+| Generation P95 | Báo cáo riêng | N/A |
+| HOLD/lỗi/provider | Ghi rõ counts/limits | N/A |
+| Chi phí ước tính | VND, có nguyên tắc tính | N/A; không gọi provider tính phí |
+
+**Tham chiếu lịch sử (không thay thế):** CRM-103 run_2ymnMw (build 9fb75e5) ghi 100/100 HTTP 200, p95 807,68 ms, 0 HOLD theo bộ đo cũ, chưa tách retrieval/generation. Các số liệu này không thuộc build a9436e4 và không chứng minh CRM-141 đạt.
+
+**Khi có build chốt và Docker QA:** dùng 5 tài khoản test riêng, tạo 100 ticket ID độc nhất và gửi 20 request/tài khoản đồng thời, lưu HTTP status, start/end, latency_ms, retrieval_latency_ms, generation_latency_ms từ telemetry (không có thì ghi NULL, không suy ra 0), HOLD reason, failed status, provider limit và estimated_cost_vnd. Giữ log/JSON/CSV kiểm chứng, loại token/secret, đối chiếu số ticket thực ghi DB. Ghi P95 theo phương pháp percentile nhất quán và luôn báo số quan sát hợp lệ cho từng cột; không loại HOLD khỏi mẫu chung. Đo lại trên build chốt trước khi ký.
+
+**Kết luận:** BLOCKED – thiếu Docker và xác nhận build; chưa có phép đo mới.
+
+
+### Kiểm tra bổ sung telemetry ứng viên
+`test_crm117_ops02_dat07_sup06.py::test_1_ops02_split_retrieval_and_generation_latency_in_api_and_db` **PASS** trong regression local SQLite ngày 25/12 trên SHA a9436e4. Đây là kiểm tra trường telemetry / lưu DB; không phải trị số P95 từ 100 request. Xem [JUnit](evidence/CRM141_CANDIDATE_20261225/candidate_regression.xml). P95 mới vẫn N/A; không đổi kết luận BLOCKED.

@@ -1,0 +1,5 @@
+......................ss                                                 [100%]
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_crm129_expiry_and_pdf_font.py:62: Không khởi động được PostgreSQL bằng Docker (testcontainers): Error while fetching server API version: ('Connection aborted.', PermissionError(1, 'Operation not permitted'))
+SKIPPED [1] tests/test_crm129_expiry_and_pdf_font.py:78: Không khởi động được PostgreSQL bằng Docker (testcontainers): Error while fetching server API version: ('Connection aborted.', PermissionError(1, 'Operation not permitted'))
+22 passed, 2 skipped, 1 warning in 47.91s
