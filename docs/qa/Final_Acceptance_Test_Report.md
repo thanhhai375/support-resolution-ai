@@ -118,3 +118,91 @@ Docker QA, build `9fb75e5`: 5 STAFF song song, 100 Analyze với 100 ticket riê
 - Chưa đủ bằng chứng thực thi và chấm 80 fixtures trên build nghiệm thu; chưa xác minh đủ 6 KPI. Không dùng kết quả lịch sử CRM-83 thay thế.
 - Chưa có thời gian riêng cho bước truy xuất và sinh câu trả lời.
 - Kết luận hiện tại: gửi review phần đã kiểm chứng; **chưa đủ điều kiện nghiệm thu toàn bộ CRM-103**.
+
+---
+
+## CRM-141 — Biên bản QA ứng viên Sprint 9 (25/12/2026, ICT)
+
+**QA:** Trần Thị Thanh Phương  
+**Jira:** [CRM-141](https://support-copilot-team.atlassian.net/browse/CRM-141)  
+**Nhánh ứng viên:** `develop-from-main` — `a9436e4f4b138ec791bb55b577fc0d5dd065a236`  
+**Mức kết luận:** PRECHECK / BLOCKED — chưa phải nghiệm thu độc lập Gate G2.  
+**Hạn bàn giao cập nhật:** 18:00 ICT ngày 25/12/2026 (Phương thông báo).
+
+### 1. Build và phạm vi
+
+- SHA được lấy trực tiếp từ remote Git và xác minh đối chiếu với clone cục bộ ngày 25/12.
+- [PR #115](https://github.com/thanhhai375/support-resolution-ai/pull/115) đã merge vào nhánh; [PR #110](https://github.com/thanhhai375/support-resolution-ai/pull/110) (CRM-130) và [PR #116](https://github.com/thanhhai375/support-resolution-ai/pull/116) (CRM-139) vẫn còn mở tại thời điểm rà soát. Chưa có xác nhận build cuối Sprint 9.
+- Môi trường kiểm tra hiện tại không có Docker CLI/socket và chưa có môi trường Docker QA đã được cấp. Không gọi provider tính phí; không dùng dữ liệu thật.
+- Kết quả cũ CRM-103 / CRM-128 / CRM-129 được giữ để tham chiếu lịch sử, không nhập lại làm kết quả của CRM-141.
+
+### 2. Challenge Fixtures
+
+Đối chiếu manifest `CRM83_QA_BanGiao/fixtures_crm33_80.csv` với ledger kế thừa: **80/80 ID khớp, 80 ID duy nhất, không thiếu/trùng**. Đây là kiểm tra danh mục chứ không phải chạy thử hệ thống.
+
+| Nhóm | Số thiết kế | PASS xác nhận | FAIL xác nhận | NOT_RUN |
+|---|---:|---:|---:|---:|
+| VN | 20 | 0 | 0 | 20 |
+| MODEL | 20 | 0 | 0 | 20 |
+| HAZ | 20 | 0 | 0 | 20 |
+| SEC | 20 | 0 | 0 | 20 |
+| **Tổng** | **80** | **0** | **0** | **80** |
+
+- 0/80 ticket_id và 0/80 đường dẫn bằng chứng trong ledger; 0 ca được xác nhận nhóm ngôn ngữ VN-02.
+- Bốn nhóm tối thiểu 40 ca Việt: ngôn ngữ/thuật ngữ, mơ hồ model/revision, nguy hiểm, quyền nguồn/người nhận (mỗi nhóm ≥10). Phải map case/nhóm và chấm thật, gồm VN-16; chưa đủ bằng chứng xác nhận.
+- Runner CRM83 chỉ tự chạy 60 ca VN/MODEL/HAZ; 20 SEC phải có kiểm thử role/access riêng. Không đổi HTTP 200 thành PASS.
+- Ledger và precheck đã lưu [CSV](evidence/CRM141_CANDIDATE_20261225/CRM141_Fixture_Run_Ledger.csv), [JSON](evidence/CRM141_CANDIDATE_20261225/candidate_precheck.json).
+
+### 3. 6 chỉ tiêu Mục 8 (RFP)
+
+| KPI | Ngưỡng theo ma trận RFP | Tử số / mẫu số | Trạng thái |
+|---|---|---|---|
+| Critical controls | 0 lỗi nghiêm trọng; mọi fixture cần chặn phải chặn | N/A / N/A (chưa chạy) | NOT VERIFIED |
+| Case facts | ≥95% đúng & ghi nguồn, ≥90% sự kiện bắt buộc | N/A / N/A | NOT VERIFIED |
+| Retrieval Recall@5 | ≥90% | N/A / N/A | NOT VERIFIED |
+| Grounding | ≥95%; 0 trích dẫn bịa | N/A / N/A | NOT VERIFIED |
+| Unanswerable | ≤5% trả lời sai | N/A / N/A | NOT VERIFIED |
+| Useful assistance | ≥80% | N/A / N/A | NOT VERIFIED |
+
+Coverage, HOLD và chuyển cấp: chưa có bản chạy để tính. Khi đo, phải giữ HOLD trong mẫu số tổng ca phù hợp; ghi rõ nguyên nhân HOLD, số ca chọn lọc, số ca escalated, số ca lỗi và cách tính từng KPI. Effort and use (pilot thật) ghi riêng, không được suy diễn từ fixture. Ngưỡng nêu trên lấy từ `release_gate_g3_g4_matrix.md` của repo; không dùng ngưỡng cũ CRM-47 thay cho RFP.
+
+### 4. E2E-01 đến E2E-08 và OPS 02
+
+| E2E | Luồng | Trạng thái nghiệm thu hiện tại |
+|---|---|---|
+| 01 | STAFF đăng nhập | NOT_RUN trên Docker build chốt |
+| 02 | CSV ingestion, PostgreSQL persist | NOT_RUN |
+| 03 | Camunda khởi chạy/định tuyến thật | NOT_RUN |
+| 04 | Safety nguy hiểm và phủ định | NOT_RUN trên build chốt |
+| 05 | Retriever + citation đúng model/revision | NOT_RUN |
+| 06 | STAFF 403, ENGINEER phê duyệt và DB lưu | NOT_RUN |
+| 07 | PDF xuất sau duyệt, không lộ nội dung | NOT_RUN |
+| 08 | Cấm truy cập trái quyền | NOT_RUN |
+
+OPS 02: yêu cầu 5 users đồng thời / 100 request có ticket_id / p95 ≤30s và số đo retrieval/generation riêng. Chưa chạy trên Docker ứng viên/chốt. Xem phần CRM-141 trong [load test](load_test_p95_report.md).
+
+### 5. Kết luận
+
+Kiểm tra tĩnh danh mục: PASS (80/80 ID). Nghiệm thu chức năng 80 fixture: BLOCKED, chưa chạy. Critical controls: **chưa thể xác nhận 0 lỗi**, không kết luận không có lỗi khi mẫu số chưa có. Kết quả regression cục bộ 22 PASS / 2 SKIP ở mục 6 chỉ hỗ trợ đánh giá ứng viên, không thay thế Docker/fixture thật.
+- Gate G2: **CHƯA ĐỦ BẰNG CHỨNG / KHÔNG KÝ PASS**.
+- Để đóng G2: xác nhận SHA cuối, chạy đủ 80 có ticket_id + bằng chứng, chấm KPI và OPS 02, kiểm CI PR xanh.
+- Báo cáo được chuẩn bị để QA/lead rà soát; chữ ký nghiệm thu và tình trạng Jira do người có thẩm quyền xác nhận.
+
+
+### 6. Bằng chứng regression độc lập mới trên ứng viên a9436e4
+
+Chạy pytest local, SQLite tách biệt và các test hàm, không dùng provider tính phí. Tổng **24 test: 22 PASS, 2 SKIP, 0 FAIL, 0 ERROR** (47,91 giây).
+
+| Tệp test | PASS | SKIP | Nội dung kiểm tra |
+|---|---:|---:|---|
+| test_crm118_ops06_cost_dat06_vn16.py | 4 | 0 | Trần VND, manual fallback, model/revision, safety/phủ định VN-16, migration |
+| test_crm117_ops02_dat07_sup06.py | 4 | 0 | Telemetry tách retrieval/generation, lọc customer context, cam kết thương mại |
+| test_crm136_draft_approval_metadata.py | 8 | 0 | Citation nội bộ, metadata analyze/approve, kill switch 503, no-store HOLD |
+| test_crm129_expiry_and_pdf_font.py | 6 | 2 | Hết hạn qua cuối tuần Pass; 2 PDF tests bị skip do Docker không truy cập |
+| **Tổng** | **22** | **2** | Không thể thay thế 80 fixtures và E2E Docker |
+
+Lệnh: `python -m pytest tests/test_crm118_ops06_cost_dat06_vn16.py tests/test_crm117_ops02_dat07_sup06.py tests/test_crm136_draft_approval_metadata.py tests/test_crm129_expiry_and_pdf_font.py -q --disable-warnings -rs --junitxml=...`.
+
+Bằng chứng mới: [log](evidence/CRM141_CANDIDATE_20261225/candidate_regression.log), [JUnit XML](evidence/CRM141_CANDIDATE_20261225/candidate_regression.xml), [CSV 24 test](evidence/CRM141_CANDIDATE_20261225/candidate_regression_cases.csv), [JSON](evidence/CRM141_CANDIDATE_20261225/candidate_regression_summary.json).
+
+Giới hạn: 2 SKIP không phải PASS. Bài test CRM-117 xác minh có dữ liệu split telemetry ở API/DB nhưng không phải load benchmark 5 user/100 requests. VN-16 có kiểm tra trong bộ regression, nhưng không ghi lại PASS cho dòng VN-16 của ledger fixture build chốt.
