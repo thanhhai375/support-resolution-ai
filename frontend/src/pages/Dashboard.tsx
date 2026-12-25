@@ -22,6 +22,20 @@ const outcomeLabels: Record<typeof outcomeStatuses[number], [string, string]> = 
   reopened: ['Đã mở lại', 'Reopened'],
 }
 
+function getOutcomeGradient(lifecycle: Record<typeof outcomeStatuses[number], number>, total: number) {
+  let cumulative = 0
+  const stops: string[] = []
+  for (const status of outcomeStatuses) {
+    const value = lifecycle[status]
+    if (!value) continue
+    const start = cumulative / total * 100
+    cumulative += value
+    const color = `var(--outcome-${status})`
+    stops.push(`${color} ${start}%`, `${color} ${cumulative / total * 100}%`)
+  }
+  return `conic-gradient(${stops.join(', ')})`
+}
+
 export default function Dashboard() {
   const t = useTranslate()
   const english = useSettings().language === 'en'
@@ -32,13 +46,45 @@ export default function Dashboard() {
   const loading = summary.status === 'loading'
   const kpis = summary.data?.kpis
   const health = summary.data?.operations_health
-  const lifecycle = summary.data?.outcome_lifecycle
+  const lifecycle = loading ? undefined : summary.data?.outcome_lifecycle
+  const outcomeTotal = lifecycle
+    ? outcomeStatuses.reduce((sum, status) => sum + lifecycle[status], 0)
+    : undefined
+  const outcomeGradient = lifecycle && outcomeTotal ? getOutcomeGradient(lifecycle, outcomeTotal) : undefined
   const numberFormat = new Intl.NumberFormat(english ? 'en-GB' : 'vi-VN')
   const count = (value?: number | null) => value == null ? '—' : numberFormat.format(value)
+  const outcomeLabel = count(outcomeTotal)
   const freshness = summary.batchStatus === 'fresh' ? (english ? 'Fresh' : 'Còn mới')
     : summary.batchStatus === 'stale' ? (english ? 'Stale' : 'Quá hạn') : '—'
   const killSwitch = health?.ai_generation_enabled == null ? '—'
     : health.ai_generation_enabled ? (english ? 'Off' : 'Tắt') : (english ? 'On' : 'Bật')
+
+  function quotaRow(label: string, used?: number | null, cap?: number | null) {
+    const ratio = used != null && used >= 0 && cap != null && cap > 0 ? used / cap : null
+    const overZeroCap = cap === 0 && used != null && used > 0
+    const tone = overZeroCap || (ratio != null && ratio >= 1) ? 'limit'
+      : ratio == null ? undefined : ratio >= 0.8 ? 'warning' : 'normal'
+    const width = overZeroCap ? 100 : Math.min(100, (ratio ?? 0) * 100)
+    const rounded = ratio == null ? null : Math.round(ratio * 1000) / 10
+    const percent = ratio == null || rounded == null ? '—'
+      : rounded === 0 && ratio > 0 ? `<${count(0.1)}%`
+      : rounded === 80 && ratio < 0.8 ? '<80%'
+      : rounded === 100 && ratio < 1 ? '<100%'
+      : rounded === 100 && ratio > 1 ? '>100%'
+      : `${count(rounded)}%`
+
+    return (
+      <div className="dashboard-quota-row" data-tone={tone}>
+        <dt>{label}</dt>
+        <dd>
+          {count(used)} / {count(cap)} <span className="dashboard-quota-percent">{percent}</span>
+          <span className="dashboard-quota-track" aria-hidden="true">
+            <span style={{ width: `${width}%` }} />
+          </span>
+        </dd>
+      </div>
+    )
+  }
 
   return (
     <div className="enterprise-page enterprise-dashboard corporate-dashboard">
@@ -74,11 +120,20 @@ export default function Dashboard() {
         <DashboardPriorityQueue tickets={summary.data?.priority_queue ?? null} loading={loading} />
         <section className="panel dashboard-outcomes" aria-labelledby="dashboard-outcomes-title">
           <h2 id="dashboard-outcomes-title" className="enterprise-icon-title"><PieChart size={21} aria-hidden="true" /> {t("Phân tách kết quả xử lý (REV 05)")}</h2>
-          <div className="dashboard-outcome-content">
-            <div className="dashboard-outcome-ring" aria-hidden="true">{count(kpis?.total_packages)}</div>
+          <div className="dashboard-outcome-content" aria-busy={loading}>
+            <div className="dashboard-outcome-ring">
+              <span aria-hidden="true" style={{ backgroundImage: outcomeGradient }} />
+              <span style={{ fontSize: `min(1em, 110cqi / ${outcomeLabel.length})` }}>{outcomeLabel}</span>
+            </div>
             <dl className="dashboard-details">
               {outcomeStatuses.map(status => (
-                <div key={status}><dt>{outcomeLabels[status][english ? 1 : 0]}</dt><dd>{count(lifecycle?.[status])}</dd></div>
+                <div key={status}>
+                  <dt>
+                    <span className="dashboard-outcome-dot" aria-hidden="true" style={{ backgroundColor: `var(--outcome-${status})` }} />
+                    {outcomeLabels[status][english ? 1 : 0]}
+                  </dt>
+                  <dd>{count(lifecycle?.[status])}</dd>
+                </div>
               ))}
             </dl>
           </div>
@@ -92,7 +147,10 @@ export default function Dashboard() {
           <h2 id="dashboard-batch-title" className="enterprise-icon-title"><BookOpen size={21} aria-hidden="true" /> {t("Batch & Tri thức")}</h2>
           <dl className="dashboard-details">
             <div><dt>{t("Batch gần nhất")}</dt><dd>{t(summary.batchLabel)}</dd></div>
-            <div><dt>{english ? 'Data freshness' : 'Độ tươi dữ liệu'}</dt><dd>{freshness}</dd></div>
+            <div>
+              <dt>{english ? 'Data freshness' : 'Độ tươi dữ liệu'}</dt>
+              <dd><span className="dashboard-freshness" data-status={summary.batchStatus}>{freshness}</span></dd>
+            </div>
             <div><dt>{english ? 'Accepted' : 'Đã tiếp nhận'}</dt><dd>{count(health?.last_batch_accepted)}</dd></div>
             <div><dt>{english ? 'Quarantined' : 'Đã cách ly'}</dt><dd>{count(health?.last_batch_quarantined)}</dd></div>
             <div><dt>{t("Tri thức (đoạn)")}</dt><dd>{count(health?.active_approved_passages)} / {count(health?.passage_cap)}</dd></div>
@@ -104,9 +162,9 @@ export default function Dashboard() {
           <h2 id="dashboard-quota-title" className="enterprise-icon-title"><Database size={21} aria-hidden="true" /> {canViewGovernance ? t("Hạn mức tháng") : english ? 'Operations' : 'Vận hành'}</h2>
           <dl className="dashboard-details">
             {canViewGovernance && <>
-              <div><dt>{t("Gói Copilot")}</dt><dd>{count(health?.monthly_packages_used)} / {count(health?.monthly_package_cap)}</dd></div>
-              <div><dt>{t("Lượt gọi AI")}</dt><dd>{count(health?.monthly_calls_used)} / {count(health?.monthly_call_cap)}</dd></div>
-              <div><dt>{english ? 'Cost (VND)' : 'Chi phí (VND)'}</dt><dd>{count(health?.monthly_cost_vnd)} / {count(health?.monthly_cost_cap_vnd)}</dd></div>
+              {quotaRow(t("Gói Copilot"), health?.monthly_packages_used, health?.monthly_package_cap)}
+              {quotaRow(t("Lượt gọi AI"), health?.monthly_calls_used, health?.monthly_call_cap)}
+              {quotaRow(english ? 'Cost (VND)' : 'Chi phí (VND)', health?.monthly_cost_vnd, health?.monthly_cost_cap_vnd)}
               <div><dt>Kill-Switch</dt><dd>{killSwitch}</dd></div>
             </>}
             <div><dt>{english ? 'Active revocations' : 'Lệnh thu hồi còn hiệu lực'}</dt><dd>{count(health?.active_revocations)}</dd></div>

@@ -50,11 +50,16 @@
 .knowledge-page .kb-card-heading h3 { margin: 3px 0 0; font-size: 17px; line-height: 1.35; color: var(--ui-ink); }
 .knowledge-page .kb-card-code { color: var(--ui-muted); font-size: 12px; font-weight: 650; }
 .knowledge-page .kb-card-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.knowledge-page .kb-outdated { color: #a9253a; background: #fff0f2; }
+.kb-source-meta .enterprise-tag.kb-outdated { color: #a9253a; background: #fff0f2; gap: 5px; white-space: normal; }
+.kb-source-meta .kb-outdated svg { flex: none; }
+.knowledge-page .kb-catalog .field-label { margin-bottom: 14px; }
+.knowledge-page .kb-catalog select { width: 100%; min-width: 0; }
+.knowledge-page .kb-passage-actions { max-width: 195px; overflow-wrap: anywhere; }
+.kb-revision { font-weight: 700; color: var(--primary); }
 .knowledge-page .kb-card-excerpt {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   margin: 0;
   padding-inline-start: 11px;
@@ -126,4 +131,47 @@
 .kb-original-link { display:inline-flex; align-items:center; text-decoration:none; }
 @media(max-width:640px) { .kb-dialog-body { padding:16px; } .kb-dialog-body footer { align-items:start; flex-direction:column; } }
 
-.kb-dialog .kb-dialog-body > :is(.kb-source-meta, .kb-source-warning) { margin: 14px 18px; }
+.kb-dialog .kb-dialog-body > .kb-source-warning {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 14px 0;
+  font-size: 14px;
+}
+.kb-dialog .workspace-source-layout {
+  align-items: start;
+  gap: 12px;
+  padding: 12px 14px;
+}
+@media (min-width: 601px) {
+  .kb-dialog .workspace-source-layout { grid-template-columns: minmax(230px, 34%) minmax(0, 1fr); }
+}
+.kb-dialog .workspace-source-meta { padding: 10px; }
+.kb-dialog .workspace-source-meta .kb-source-meta { gap: 0; }
+.kb-dialog .workspace-source-meta .kb-source-meta > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 8px;
+  padding-block: 6px;
+}
+.kb-dialog .kb-source-meta dd { margin: 0; }
+.kb-dialog .kb-source-meta .enterprise-tag { white-space: normal; }
+.kb-dialog .workspace-source-layout .kb-source-page { width: 100%; padding: 12px; scroll-margin-top: 56px; }
+.kb-dialog .kb-source-page blockquote { margin-top: 8px; padding-left: 10px; }
+.kb-dialog .kb-dialog-body footer { flex-flow: row wrap; align-items: center; gap: 8px; padding: 10px 14px; }
+.kb-dialog .kb-reference { flex-basis: 100%; margin: 0; }
+.kb-copy-reference { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.kb-copy-reference code { user-select: all; white-space: pre-wrap; }
+html[data-theme="dark"] .kb-dialog .kb-source-page mark { background: #705616; color: #fff; }
+html[data-theme="dark"] :is(.kb-dialog .kb-source-warning, .kb-source-meta .kb-outdated) {
+  background: #50242e;
+  color: #ffbec6;
+  border-color: #b65465;
+}
+html[data-theme="dark"] .kb-source-meta .is-success { background: #123b30; color: #86efac; }
+@media (max-width: 1120px) {
+  .knowledge-page .kb-passage-actions { max-width: none; }
+}

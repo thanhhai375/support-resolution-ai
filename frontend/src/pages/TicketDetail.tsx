@@ -1,4 +1,4 @@
-import { useTranslate } from '../preferences/settings'
+import { useSettings, useTranslate } from '../preferences/settings'
 import { Check, ArrowLeft, Bot, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Headset, Info, ListChecks, MessageSquare, Send, ShieldAlert, Sparkles, Ticket as TicketIcon, Trash2, UserRound } from 'lucide-react'
 import WorkspaceState from '../components/WorkspaceState'
 import ReviewApprovalPanel from '../components/ReviewApprovalPanel'
@@ -113,6 +113,7 @@ export default function TicketDetail() {
 
 function TicketDetailContent({ ticketId }: { ticketId?: string }) {
   const t = useTranslate()
+  const english = useSettings().language === 'en'
   const {
     tickets,
     loading,
@@ -380,6 +381,9 @@ return <div className="enterprise-page enterprise-detail workspace-page">
       <ShieldAlert size={18} aria-hidden="true" /> {escalating ? t('Đang chuyển cấp…') : escalationAccepted ? t('Kiểm tra lại chuyển cấp') : t('Chuyển cấp khẩn ngay (không cần đợi AI)')}
     </button>}
     {escalationError && <div role="alert" className="enterprise-notice is-error" style={{ width: '100%' }}><ShieldAlert size={18} aria-hidden="true" /><div>{t(escalationError)} <Link to="/knowledge-base">{t("Mở Kho tri thức tra cứu thủ công")}</Link></div></div>}
+    {!alreadyEscalated && (!ticket.backendId || dataSource !== 'api') && <small className="ticket-action-hint">
+      {english ? 'Emergency escalation requires a ticket connected to the backend.' : 'Cần ticket kết nối với Backend để chuyển cấp khẩn.'}
+    </small>}
     {escalationAccepted && alreadyEscalated && <p role="status" className="enterprise-notice is-success" style={{ width: '100%' }}>{t("Backend đã xác nhận chuyển cấp khẩn và cập nhật mức ưu tiên.")}</p>}
   </section>}
 
@@ -430,7 +434,10 @@ return <div className="enterprise-page enterprise-detail workspace-page">
             maxLength={4000}
             disabled={notePending}
           />
-          <button className="primary-button" disabled={notePending || !reply.trim()}>
+          {(notePending || !reply.trim()) && <small className="ticket-action-hint" id="ticket-note-hint">
+            {notePending ? t('Đang xử lý…') : english ? 'Enter a message to continue.' : 'Nhập nội dung để tiếp tục.'}
+          </small>}
+          <button className="primary-button" aria-describedby={notePending || !reply.trim() ? 'ticket-note-hint' : undefined} disabled={notePending || !reply.trim()}>
             <Send size={16} aria-hidden="true" /> {dataSource === 'mock' ? t('Gửi phản hồi demo') : t('Lưu ghi chú nội bộ')}
           </button>
         </form>
@@ -468,7 +475,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
           <dd>{ticket.serialNumber || t('Chưa cung cấp')}</dd>
 
           <dt>{t("Nhãn an toàn")}</dt>
-          <dd>{ticket.safetyLabel ? t('Có cảnh báo') : t('Không có cảnh báo')}</dd>
+          <dd>{ticket.safetyLabel ? <span className="ticket-badge" data-tone="danger"><ShieldAlert size={14} aria-hidden="true" /> {t('Có cảnh báo')}</span> : t('Không có cảnh báo')}</dd>
 
           <dt>{t("Ngày tiếp nhận")}</dt>
           <dd>{ticket.createdAt ? new Date(ticket.createdAt).toLocaleDateString('vi-VN') : t('Chưa có ngày tiếp nhận')}</dd>
@@ -526,6 +533,9 @@ return <div className="enterprise-page enterprise-detail workspace-page">
             </select>
           </label>
 
+          {escalationPending && <small className="ticket-action-hint">
+            {english ? 'Updates are paused while escalation is verified.' : 'Tạm khóa cập nhật trong khi xác minh chuyển cấp.'}
+          </small>}
           {savingTicket && (
             <p role="status" className="enterprise-feedback">
               {t("Đang lưu thay đổi...")}
@@ -582,6 +592,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
         </ol>
         <button
           className="primary-button"
+          aria-describedby={suggestionBlocked ? 'suggestion-hint' : undefined}
           disabled={suggestionBlocked}
           onClick={() => {
             if (suggestionBlocked) return
@@ -590,6 +601,9 @@ return <div className="enterprise-page enterprise-detail workspace-page">
         >
           <Sparkles size={16} aria-hidden="true" /> {t("Dùng gợi ý")}
         </button>
+        {suggestionBlocked && <small className="ticket-action-hint" id="suggestion-hint">
+          {english ? 'Suggestions are unavailable. Check the Copilot status and safety notices.' : 'Chưa thể dùng gợi ý. Xem trạng thái và cảnh báo an toàn trong phần Copilot.'}
+        </small>}
         <small>{t("Gợi ý minh họa • Nhân viên cần kiểm tra trước khi gửi.")}</small>
       </section>
     </TicketRecordContext>

@@ -1,6 +1,6 @@
 import { useSettings, useTranslate } from '../preferences/settings'
 import { useEffect, useState, type FormEvent } from 'react'
-import { Database, FileSpreadsheet, Upload } from 'lucide-react'
+import { CheckCircle2, Database, FileSpreadsheet, TriangleAlert, Upload } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
 import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import { useDashboardSummary } from '../context/DashboardSummaryProvider'
@@ -106,14 +106,21 @@ function IssueDetail({ issue, english }: { issue: IngestionIssue | string; engli
   const item = typeof issue === 'string' ? { message: issue } : issue
   const message = item.msg ?? item.message ?? ''
   const field = item.field || item.loc?.join('.')
-  const code = [item.code ?? item.error_code, item.type, /^[A-Z][A-Z0-9_]+$/.test(message) ? message : null]
+  const code = [item.code ?? item.error_code, item.type, !english && message.length <= 120 && /^[A-Z][A-Z0-9_]+$/.test(message) ? message : null]
     .filter(value => value != null).join(' · ')
   const translated = english ? message : vietnameseDetail(message, item.type)
+  const description = translated || (english ? 'Unable to process the data.' : 'Không thể xử lý dữ liệu.')
+  const long = description.length > 120
+  const showOriginal = message && message !== translated && code !== message
   return <>
     {field && <code>{field} </code>}
-    {translated || (english ? 'Unable to process the data.' : 'Không thể xử lý dữ liệu.')}
+    {long ? `${Array.from(description).slice(0, 100).join('')}…` : description}
     {code && <code> [{code}]</code>}
-    {!translated && message && code !== message && <details><summary>Chi tiết kỹ thuật</summary>{message}</details>}
+    {(long || showOriginal) && <details>
+      <summary>{english ? 'Technical details' : 'Chi tiết kỹ thuật'}</summary>
+      {long && <div className="ingestion-detail">{description}</div>}
+      {showOriginal && <div className="ingestion-detail">{message}</div>}
+    </details>}
   </>
 }
 
@@ -159,6 +166,7 @@ function IngestionWorkspace({ token }: { token: string }) {
   const [selectedFileName, setSelectedFileName] = useState('')
   const [tombstoneError, setTombstoneError] = useState<PageError>('')
   const [report, setReport] = useState<UploadReport>()
+  const hasWriteErrors = report?.message?.includes('DB write errors:')
   const [tombstone, setTombstone] = useState<TombstoneResult>()
 
   useEffect(() => {
@@ -255,7 +263,7 @@ function IngestionWorkspace({ token }: { token: string }) {
       />
       <section className="panel workspace-filter-panel" aria-labelledby="upload-heading">
         <h2 id="upload-heading">{t("Nạp dữ liệu theo lô")}</h2>
-        <form className="enterprise-form-grid workspace-filter-grid" onSubmit={upload}>
+        <form className="enterprise-form-grid workspace-filter-grid" onSubmit={upload} aria-busy={pending === 'upload'}>
           <div className="ingestion-file-field ticket-field-full">
             <label className="field-label" id="ingestion-file-label" htmlFor="ingestion-file">{t("Tệp CSV")}</label>
             <div className="ingestion-file-picker">
@@ -296,6 +304,7 @@ function IngestionWorkspace({ token }: { token: string }) {
           </label>
           <div><button className="primary-button" disabled={pending !== null}>{pending === 'upload' ? t('Đang nạp…') : t('Nạp CSV')}</button></div>
         </form>
+        {pending === 'upload' && <p className="ingestion-notice" role="status">{t('Đang nạp…')} {selectedFileName}</p>}
         {uploadError && <ErrorNotice error={uploadError} />}
       </section>
 
@@ -305,27 +314,43 @@ function IngestionWorkspace({ token }: { token: string }) {
             <h2 id="report-heading">{t("Báo cáo đối soát")}</h2>
             <p className="subtitle">{report.source_file} {t("· Lô")} <strong>{report.batch_id}</strong> · {report.import_type}</p>
           </header>
+          <dl className="workspace-metric-grid ingestion-metrics" aria-labelledby="report-heading">
+            <div className="panel workspace-metric">
+              <dt><span className="enterprise-icon"><FileSpreadsheet size={20} aria-hidden /></span>{english ? 'Total rows' : 'Tổng dòng'}</dt>
+              <dd>{report.total_rows}</dd>
+            </div>
+            <div className="panel workspace-metric">
+              <dt><span className="enterprise-icon ingestion-valid"><CheckCircle2 size={20} aria-hidden /></span>{t("Hợp lệ")}</dt>
+              <dd>{report.accepted}</dd>
+            </div>
+            <div className="panel workspace-metric">
+              <dt><span className="enterprise-icon ingestion-quarantined"><TriangleAlert size={20} aria-hidden /></span>{t("Cách ly")}</dt>
+              <dd>{report.quarantined}</dd>
+            </div>
+          </dl>
             <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="report-heading">
               <table className="enterprise-table" aria-labelledby="report-heading">
                 <thead><tr><th>{t("Tổng số dòng")}</th><th>{t("Hợp lệ")}</th><th>{english ? t("Đã ghi DB") : "Đã ghi vào CSDL"}</th><th>{t("Cách ly")}</th><th>{english ? t("Cách ly đã ghi DB") : "Dòng cách ly đã ghi vào CSDL"}</th><th>{t("Đối soát")}</th></tr></thead>
                 <tbody><tr>
                   <td>{report.total_rows}</td><td>{report.accepted}</td><td>{report.inserted_rows}</td>
                   <td>{report.quarantined}</td><td>{report.quarantined_rows}</td>
-                  <td><span className={`enterprise-tag ${report.reconciliation_ok ? 'is-success' : 'kb-outdated'}`}>{report.reconciliation_ok ? t('Đạt') : t('Không đạt')}</span></td>
+                  <td><span className={`enterprise-tag ${report.reconciliation_ok ? 'ingestion-valid' : 'ingestion-failed'}`}>{report.reconciliation_ok ? t('Đạt') : t('Không đạt')}</span></td>
                 </tr></tbody>
               </table>
             </div>
-          <div className="workspace-card-heading">
+          <div className="ingestion-feedback">
+            <p className="ingestion-notice" data-success={report.db_available && report.reconciliation_ok && !hasWriteErrors}>
+              {uploadMessage(report, english)}
+            </p>
             {!report.db_available && <p role="alert">{t("Cơ sở dữ liệu không khả dụng khi nạp.")}</p>}
-            <p className="subtitle">{uploadMessage(report, english)}</p>
+            {!report.reconciliation_ok && <p role="alert">{english ? 'Reconciliation failed (DAT 02).' : 'Đối soát không đạt (DAT 02).'}</p>}
+            {hasWriteErrors && (
+              <details className="ingestion-failed">
+                <summary>{english ? 'Database write errors' : 'Lỗi ghi vào CSDL'}</summary>
+                <div className="ingestion-detail">{report.message.split('DB write errors:').slice(1).join('DB write errors:')}</div>
+              </details>
+            )}
           </div>
-          {!report.reconciliation_ok && <p role="alert">{english ? 'Reconciliation failed (DAT 02).' : 'Đối soát không đạt (DAT 02).'}</p>}
-          {report.message?.includes('DB write errors:') && (
-            <details>
-              <summary>{english ? 'Database write errors' : 'Lỗi ghi vào CSDL'}</summary>
-              {report.message.split('DB write errors:').slice(1).join('DB write errors:')}
-            </details>
-          )}
         </section>
       )}
 
@@ -347,12 +372,12 @@ function IngestionWorkspace({ token }: { token: string }) {
             </select>
           </label>
         </div>
-        {loading ? <p className="workspace-card-heading" role="status">{t("Đang tải nhật ký…")}</p> : listError ? <div className="workspace-card-heading"><ErrorNotice error={listError} /></div> : (
+        {loading ? <div className="ingestion-feedback"><p className="ingestion-notice" role="status">{t("Đang tải nhật ký…")}</p></div> : listError ? <div className="ingestion-feedback"><ErrorNotice error={listError} /></div> : (
           <>
             <p className="workspace-card-heading" role="status">{t("Hiển thị")} {rows.length} {t("bản ghi · Tổng theo tệp")} {total}</p>
             {rows.length > 0 && (
                 <div className="table-scroll" tabIndex={0} role="region" aria-labelledby="quarantine-heading">
-                  <table className="enterprise-table" aria-labelledby="quarantine-heading">
+                  <table className="enterprise-table ingestion-log" aria-labelledby="quarantine-heading">
                     <thead><tr><th>{t("Thời điểm")}</th><th>{t("Mã lô")}</th><th>{t("Dòng CSV")}</th><th>{t("Khóa nguồn")}</th><th>{t("Mã lý do")}</th><th>{t("Chi tiết")}</th></tr></thead>
                     <tbody>{rows.map((row, index) => (
                       <tr key={`${row.batch_id}-${row.row_index}-${index}`}>
@@ -360,7 +385,9 @@ function IngestionWorkspace({ token }: { token: string }) {
                         <td>{row.batch_id}</td><td>{row.quarantine_reason === 'TOMBSTONE' ? '—' : row.row_index ?? '—'}</td>
                         <td>{row.source_key || '—'}</td><td>{t(Object.prototype.hasOwnProperty.call(reasons, row.quarantine_reason)
                           ? reasons[row.quarantine_reason as keyof typeof reasons] : reasons.UNKNOWN)} ({row.quarantine_reason})</td>
-                        <td>{row.tombstone_reason || (row.errors?.length
+                        <td>{row.tombstone_reason ? (row.tombstone_reason.length > 120
+                          ? <details><summary>{t("Chi tiết")}</summary><div className="ingestion-detail">{row.tombstone_reason}</div></details>
+                          : row.tombstone_reason) : (row.errors?.length
                           ? row.errors.map((issue, index) => <div key={index}><IssueDetail issue={issue} english={english} /></div>)
                           : '—')}
                           {row.authorized_by && <div>{t("Phê duyệt bởi")} {row.authorized_by}</div>}</td>
@@ -383,8 +410,9 @@ function IngestionWorkspace({ token }: { token: string }) {
           <label className="field-label ticket-field-full">{t("Lý do xóa")}<textarea name="reason" required disabled={pending !== null} /></label>
           <div><button className="primary-button" disabled={pending !== null}>{pending === 'tombstone' ? t('Đang ghi nhận…') : english ? 'Record tombstone' : 'Ghi nhận đánh dấu xóa'}</button></div>
         </form>
+        {pending === 'tombstone' && <p className="ingestion-notice" role="status">{t('Đang ghi nhận…')}</p>}
         {tombstoneError && <ErrorNotice error={tombstoneError} />}
-        {tombstone && <p role="status">
+        {tombstone && <p className="ingestion-notice" data-success={tombstone.db_persisted} role="status">
           {english ? 'Tombstone recorded for' : 'Đã ghi nhận đánh dấu xóa cho'} <strong>{tombstone.source_key}</strong> {t("trong lô")} {tombstone.batch_id}.
           {' '}{tombstone.db_persisted
             ? `${english ? 'Records deactivated in the database' : 'Số bản ghi đã vô hiệu hóa trong CSDL'}: ${tombstone.deactivated_rows}.`

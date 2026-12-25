@@ -280,7 +280,7 @@
 }
 
 .auth-input-wrap input::placeholder {
-  color: #8494aa;
+  color: var(--auth-muted);
 }
 
 .auth-workspace .auth-input-wrap input:focus {

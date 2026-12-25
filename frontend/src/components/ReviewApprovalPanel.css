@@ -3,7 +3,7 @@
 .crm30-review .crm30-header h2 { font-size: 19px !important; margin: 4px 0 0; }
 .crm30-kicker { color: #5969c7; font-size: 11px; font-weight: 750; letter-spacing: .02em; }
 .crm30-status { display: inline-block; border-radius: 100px; padding: 5px 9px; font-size: 11px; font-weight: 700; }
-.crm30-status-pending { color: #9d6d19; background: #fff5df; }
+.crm30-status-pending { color: #86560d; background: #fff5df; }
 .crm30-status-approved { color: #12754c; background: #e7f8ee; }
 .crm30-status-rejected { color: #a93030; background: #fff0f0; }
 .crm30-label { display: block; font-size: 12px; font-weight: 700; color: #35445f; }

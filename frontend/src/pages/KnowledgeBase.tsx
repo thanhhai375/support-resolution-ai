@@ -1,9 +1,9 @@
-import { useTranslate } from '../preferences/settings'
+import { useSettings, useTranslate } from '../preferences/settings'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { BookOpen, ChevronLeft, ChevronRight, Cpu, FileText, FolderOpen, Info, RotateCcw, Search, Settings } from 'lucide-react'
 import { knowledgeExcerpts, normalizeSearch } from '../data/knowledge'
-import SourceViewer, { DocumentVersion, DocumentVersionLabel, SourceFreshness, type DatedKnowledgeExcerpt } from '../components/SourceViewer'
+import SourceViewer, { DocumentVersion, DocumentVersionLabel, SourceFreshness, sourceValidity, validityLabels, type DatedKnowledgeExcerpt } from '../components/SourceViewer'
 import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import WorkspaceState from '../components/WorkspaceState'
 import { animateEntrance } from '../components/motionEntrance'
@@ -69,6 +69,27 @@ async function fetchPassages(search: URLSearchParams, token: string, signal: Abo
   return data
 }
 
+// The API paginates before the client can inspect source validity.
+async function fetchCatalog(search: URLSearchParams, token: string, signal: AbortSignal, scanAll: boolean) {
+  if (!scanAll) return fetchPassages(search, token, signal)
+  const size = 100
+  search.set('size', String(size))
+  const items: Awaited<ReturnType<typeof fetchPassages>>['items'] = []
+  const seen = new Set<string>()
+  let total: number | undefined
+  for (let page = 0; ; page++) {
+    search.set('page', String(page))
+    const next = await fetchPassages(search, token, signal)
+    total ??= next.total
+    for (const item of next.items) seen.add(item.id)
+    items.push(...next.items)
+    if (next.total !== total || seen.size !== items.length || items.length !== Math.min((page + 1) * size, total)) {
+      throw new Error('INCOMPLETE_CATALOG')
+    }
+    if (items.length === total) return { items, total }
+  }
+}
+
 async function fetchReplacement(reference: string, requestedPage: number, token: string, signal: AbortSignal) {
   // The catalog's text search does not index the passage_key stored in metadata.
   const size = 100
@@ -97,19 +118,27 @@ export default function KnowledgeBase() {
 
 function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean }) {
   const t = useTranslate()
+  const english = useSettings().language === 'en'
   const [params, setParams] = useSearchParams()
   const reference = params.get('ref')
   const query = reference ?? params.get('search') ?? ''
   const product = productFilters.find(filter => filter === params.get('product')) ?? 'all'
   const requestedPage = Number(params.get('page') ?? 1)
   const page = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1
-  function setQuery(value: string) { setParams({ search: value, product }, { replace: true }) }
-  function setProduct(value: string) { setParams({ search: query, product: value }) }
+  const validity = params.get('validity') ?? ''
+  const scanAll = !demo && !reference && Object.prototype.hasOwnProperty.call(validityLabels, validity)
+  const requestPage = scanAll ? 1 : page
+  const filters = new URLSearchParams({ search: query, product })
+  if (scanAll) filters.set('validity', validity)
+  function setQuery(value: string) { filters.set('search', value); setParams(filters, { replace: true }) }
+  function setProduct(value: string) { filters.set('product', value); setParams(filters) }
   function setPage(value: number) {
-    setParams(reference ? { ref: reference, page: String(value) } : { search: query, product, page: String(value) })
+    filters.set('page', String(value))
+    setParams(reference ? { ref: reference, page: String(value) } : filters)
   }
   const [selected, setSelected] = useState<DatedKnowledgeExcerpt | null>(null)
-  const [remote, setRemote] = useState<{ items: Passage[]; total: number } | null>(null)
+  const [catalog, setCatalog] = useState<{ items: Passage[]; total: number; scanAll: boolean } | null>(null)
+  const remote = catalog?.scanAll === scanAll ? catalog : null
   const [error, setError] = useState('')
   const [catalogSeed, setCatalogSeed] = useState<PassageCounts | null>(null)
   const [catalogCounts, setCatalogCounts] = useState<PassageCounts | null>(null)
@@ -117,15 +146,15 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
   useEffect(() => {
     if (demo || !token) return
     const controller = new AbortController()
-    setRemote(null)
+    setCatalog(null)
     setError('')
     setSelected(null)
-    const search = new URLSearchParams({ page: String(page - 1), size: String(PAGE_SIZE) })
+    const search = new URLSearchParams({ page: String(requestPage - 1), size: String(PAGE_SIZE) })
     if (query.trim()) search.set('q', query.trim())
     if (product !== 'all') search.set('product', product)
     const request = reference
-      ? fetchReplacement(reference, page, token, controller.signal)
-      : fetchPassages(search, token, controller.signal)
+      ? fetchReplacement(reference, requestPage, token, controller.signal)
+      : fetchCatalog(search, token, controller.signal, scanAll)
     request.then(data => {
       if (controller.signal.aborted) return
       const items: Passage[] = data.items.map(({ id, citation, product_code, passage_content, is_approved, metadata }) => ({
@@ -139,13 +168,13 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
         productLine: product_code?.toUpperCase() === 'MOTORS' ? 'Motors' : product_code?.toUpperCase() === 'DRIVES' ? 'Drives' : 'Chưa xác định',
         approved: is_approved,
       }))
-      setRemote({ items, total: data.total })
+      setCatalog({ items, total: data.total, scanAll })
       setCatalogSeed(current => current ?? (query.trim() ? {} : { [product]: data.total }))
     }).catch((cause: unknown) => {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Không thể tải kho tri thức.')
     })
     return () => controller.abort()
-  }, [demo, token, page, query, product, reference])
+  }, [demo, token, requestPage, query, product, reference, scanAll])
 
   useEffect(() => {
     if (demo || !token || !catalogSeed) return
@@ -172,11 +201,15 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
     const terms = normalizeSearch(query).trim().split(/\s+/).filter(Boolean)
     return knowledgeExcerpts.filter(item => (product === 'all' || item.productLine === product) && terms.every(term => normalizeSearch(`${item.id} ${item.title} ${item.document} ${item.content}`).includes(term)))
   }, [query, product])
-  const total = demo ? results.length : remote?.total ?? 0
+  const matching = useMemo(() => scanAll && remote
+    ? remote.items.filter(item => sourceValidity(item.status) === validity)
+    : undefined, [scanAll, remote, validity])
+  const total = demo ? results.length : matching?.length ?? remote?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const currentPage = Math.min(page, pages)
   const start = (currentPage - 1) * PAGE_SIZE
-  const visibleItems: Passage[] = demo ? results.slice(start, start + PAGE_SIZE) : remote?.items ?? []
+  const visibleItems: Passage[] = demo ? results.slice(start, start + PAGE_SIZE)
+    : matching?.slice(start, start + PAGE_SIZE) ?? remote?.items ?? []
   const grid = useRef<HTMLDivElement>(null)
   const cardsEntered = useRef(false)
   const hasCards = visibleItems.length > 0
@@ -226,7 +259,18 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
               </button>
             })}
           </div>
-          <button type="button" className="secondary-button" disabled={!query && product === 'all' && page === 1} onClick={() => setParams({})}>
+          {!demo && !reference && <label className="field-label">
+            {t('Hiệu lực nguồn')}
+            <select value={scanAll ? validity : ''} onChange={event => {
+              if (event.target.value) filters.set('validity', event.target.value)
+              else filters.delete('validity')
+              setParams(filters)
+            }}>
+              <option value="">{english ? 'All statuses' : 'Tất cả trạng thái'}</option>
+              {Object.entries(validityLabels).map(([key, labels]) => <option key={key} value={key}>{labels[english ? 1 : 0]}</option>)}
+            </select>
+          </label>}
+          <button type="button" className="secondary-button" disabled={!query && product === 'all' && page === 1 && !scanAll} onClick={() => setParams({})}>
             <RotateCcw size={16} aria-hidden="true" /> {t("Xóa bộ lọc")}
           </button>
         </aside>
@@ -238,7 +282,9 @@ function KnowledgeLibrary({ token, demo }: { token: string | null; demo: boolean
               <p role="status" className="subtitle">{total} {t("đoạn trích · Hiển thị")} {total ? `${start + 1}–${Math.min(start + PAGE_SIZE, total)}` : '0'} / {total}</p>
             )}
           </div>
-          {error && <WorkspaceState status="error" title={t("Không tải được kho tri thức")} description={t(error)} />}
+          {error && <WorkspaceState status="error" title={t("Không tải được kho tri thức")} description={error === 'INCOMPLETE_CATALOG'
+            ? (english ? 'The catalog changed or is incomplete. Reload to retry.' : 'Danh mục đã thay đổi hoặc chưa tải đủ. Hãy tải lại trang.')
+            : t(error)} />}
           {!demo && !remote && !error && <WorkspaceState status="loading" title={t("Đang tải kho tri thức…")} />}
           {visibleItems.length > 0 && (
             <div ref={grid} className="kb-passage-list">
@@ -295,7 +341,7 @@ function PassageCard({ item, demo, onOpen }: { item: Passage; demo: boolean; onO
         <SourceFreshness excerpt={item} />
       </div>
       <footer className="kb-passage-actions">
-        <p className="subtitle">{t("Trang")} {item.page} · <DocumentVersionLabel /> · <DocumentVersion value={item.revision} /></p>
+        <p className="subtitle">{t("Trang")} {item.page} · <DocumentVersionLabel /> <strong className="kb-revision"><DocumentVersion value={item.revision} /></strong></p>
         <button type="button" className="secondary-button" aria-label={t(`Xem nguồn ${demo ? item.id : item.documentCode || item.title}`)} onClick={onOpen}>
           <BookOpen size={16} aria-hidden="true" /> {t("Xem nguồn")}
         </button>
