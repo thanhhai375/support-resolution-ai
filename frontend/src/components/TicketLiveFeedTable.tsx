@@ -1,5 +1,5 @@
-import { useTranslate } from '../preferences/settings'
-import { useMemo, useState } from 'react'
+import { useSettings, useTranslate } from '../preferences/settings'
+import { useMemo, useState, type SyntheticEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { Ticket, TicketStatus } from '../types/ticket'
 import { isEscalatedStatus, isResolvedStatus, ticketPriorityLabels, ticketStatusLabels } from '../types/ticket'
@@ -10,10 +10,17 @@ import { TicketPriorityBadge, TicketStatusBadge } from './TicketBadge'
 import { useTickets } from '../context/TicketsProvider'
 
 const filterStatuses: TicketStatus[] = ['PENDING_REVIEW', 'PROCESSING', 'HAZARD_ESCALATED', 'RESOLVED', 'CLOSED']
-const PAGE_SIZE = 7
+const pageSizes = [7, 15, 25]
+
+function updateTitleTooltip({ currentTarget }: SyntheticEvent<HTMLButtonElement>) {
+  const text = currentTarget.querySelector('span')
+  if (text && text.scrollHeight > text.clientHeight) currentTarget.title = text.textContent ?? ''
+  else currentTarget.removeAttribute('title')
+}
 
 export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSelect }: { tickets: Ticket[]; loading: boolean; loadFailed: boolean; onSelect: (ticket: Ticket) => void }) {
   const t = useTranslate()
+  const english = useSettings().language === 'en'
   const { demo, ticketOptions, optionsLoading, optionsError, reloadTicketOptions, getDeviceLabel } = useTickets()
   const [params, setParams] = useSearchParams()
   const keyword = params.get('search') ?? ''
@@ -24,6 +31,7 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
   const [priority, setPriority] = useState('ALL')
   const [device, setDevice] = useState('ALL')
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(pageSizes[0])
 
   const filtered = useMemo(() => tickets.filter(ticket => {
     const text = `${ticket.id} ${ticket.title} ${ticket.customerName} ${ticket.device}`.toLocaleLowerCase('vi')
@@ -37,9 +45,9 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
       && (device === 'ALL' || (demo ? ticket.device : ticket.productId) === device)
   }), [tickets, keyword, status, priority, device, demo])
 
-  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
   const currentPage = Math.min(page, pageCount)
-  const start = (currentPage - 1) * PAGE_SIZE
+  const start = (currentPage - 1) * pageSize
   const devices = demo
     ? [...new Set(tickets.map(ticket => ticket.device).filter(Boolean))].map(name => ({ id: name, name }))
     : ticketOptions?.products ?? []
@@ -141,7 +149,7 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
 
     {(loading || (!loadFailed && filtered.length > 0)) && <>
       <p className="enterprise-table-hint">{t("Cuộn ngang để xem tất cả cột.")}</p>
-      <div className="table-scroll" role="region" aria-label={t("Bảng ticket")} tabIndex={0}>
+      <div className="table-scroll" key={`${currentPage}-${pageSize}`} role="region" aria-label={t("Bảng ticket")} tabIndex={0}>
         <table className="crm22-ticket-table">
           <thead>
             <tr>
@@ -159,10 +167,13 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
           <tbody>
             {loading
               ? Array.from({ length: 5 }, (_, index) => <tr key={index} aria-hidden="true">{Array.from({ length: 8 }, (_, cell) => <td key={cell}><span className="skeleton" /></td>)}</tr>)
-              : filtered.slice(start, start + PAGE_SIZE).map(ticket => <tr key={ticket.id} className={ticket.safetyLabel ? 'ticket-row-danger' : undefined}>
+              : filtered.slice(start, start + pageSize).map(ticket => <tr key={ticket.id} className={ticket.safetyLabel ? 'ticket-row-danger' : undefined}>
                   <td><button className="ticket-id ticket-id-button" onClick={() => onSelect(ticket)}>{ticket.id}</button></td>
                   <td className="ticket-title">
-                    <button className="ticket-open-link" onClick={() => onSelect(ticket)}>{ticket.title}</button>
+                    <button className="ticket-open-link" onClick={() => onSelect(ticket)}
+                      onMouseEnter={updateTitleTooltip} onFocus={updateTitleTooltip}>
+                      <span>{ticket.title}</span>
+                    </button>
                     <small className="crm22-customer">{ticket.customerName}</small>
                   </td>
                   <td>{getDeviceLabel(ticket)}</td>
@@ -185,7 +196,16 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
       </div>
 
       <div className="table-footer">
-        <span aria-live="polite">{loading ? t('Đang tải…') : <>{t("Hiển thị")} {filtered.length ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, filtered.length)} {t("trên")} {filtered.length} ticket</>}</span>
+        <span aria-live="polite">{loading ? t('Đang tải…') : <>{t("Hiển thị")} {filtered.length ? start + 1 : 0}–{Math.min(start + pageSize, filtered.length)} {t("trên")} {filtered.length} ticket</>}</span>
+        <label className="ticket-page-size">
+          {english ? 'Rows per page' : 'Số dòng mỗi trang'}
+          <select value={pageSize} disabled={loading} onChange={event => {
+            setPageSize(Number(event.target.value))
+            setPage(1)
+          }}>
+            {pageSizes.map(size => <option key={size} value={size}>{size}</option>)}
+          </select>
+        </label>
         <nav className="pagination" aria-label={t("Phân trang ticket")}><button aria-label={t("Trang trước")} disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} aria-hidden="true" /></button><span aria-current="page">{t("Trang")} {currentPage} / {pageCount}</span><button aria-label={t("Trang sau")} disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} aria-hidden="true" /></button></nav>
       </div>
     </>}

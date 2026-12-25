@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Menu, Moon, Sun } from 'lucide-react'
 import { updateSettings, useSettings } from './settings'
 
@@ -9,9 +9,15 @@ export default function AccountMenu({ children }: { children: ReactNode }) {
   const container = useRef<HTMLDivElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
 
+  useLayoutEffect(() => {
+    if (open) container.current?.scrollIntoView({ block: 'nearest' })
+  }, [open])
+
   useEffect(() => {
     if (!open) return
     function outside(event: Event) {
+      // Collapsing the sidebar content before click can move the link under the pointer.
+      if (event.type !== 'click' && event.target instanceof Element && event.target.closest('.sidebar .nav-item')) return
       if (event.target instanceof Node && !container.current?.contains(event.target)) setOpen(false)
     }
     function escape(event: KeyboardEvent) {
@@ -22,10 +28,12 @@ export default function AccountMenu({ children }: { children: ReactNode }) {
     }
     document.addEventListener('keydown', escape)
     document.addEventListener('pointerdown', outside)
+    document.addEventListener('click', outside)
     document.addEventListener('focusin', outside)
     return () => {
       document.removeEventListener('keydown', escape)
       document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('click', outside)
       document.removeEventListener('focusin', outside)
     }
   }, [open])

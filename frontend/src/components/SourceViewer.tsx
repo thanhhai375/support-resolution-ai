@@ -1,9 +1,9 @@
 import { useSettings, useTranslate } from '../preferences/settings'
-import { BookOpen, X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { BookOpen, Copy, ShieldAlert, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link } from 'react-router-dom'
-import { isOutdatedSource, type KnowledgeExcerpt } from '../data/knowledge'
+import type { KnowledgeExcerpt } from '../data/knowledge'
 import WorkspaceDialog from './WorkspaceDialog'
 import '../knowledge.css'
 
@@ -49,15 +49,27 @@ function SupersessionLink({ reference, onFollow }: { reference: string; onFollow
   return <Link className="text-link" to={`/knowledge-base?${new URLSearchParams({ ref })}`} onClick={onFollow}>{ref}</Link>
 }
 
+export const validityLabels = {
+  current: ['Còn hiệu lực', 'Current'],
+  superseded: ['Đã bị thay thế', 'Superseded'],
+  withdrawn: ['Đã thu hồi', 'Withdrawn'],
+  draft: ['Bản nháp', 'Draft'],
+  unknown: ['Chưa rõ hiệu lực', 'Validity unknown'],
+} as const
+
+export function sourceValidity(value?: string) {
+  const status = value?.trim().toLowerCase()
+  return status === 'current' || status === 'superseded' || status === 'withdrawn' || status === 'draft' ? status : 'unknown'
+}
+
 export function SourceFreshness({ excerpt, onFollow }: { excerpt: DatedKnowledgeExcerpt; onFollow?: () => void }) {
   const t = useTranslate()
-  const status = excerpt.status?.trim().toLowerCase()
-  const label = status === 'current' ? 'Current' : status === 'superseded' ? 'Superseded'
-    : status === 'withdrawn' ? 'Withdrawn' : 'Chưa rõ hiệu lực'
+  const status = sourceValidity(excerpt.status)
+  const label = validityLabels[status][useSettings().language === 'en' ? 1 : 0]
   const tone = status === 'current' ? 'is-success' : status === 'superseded' || status === 'withdrawn' ? 'kb-outdated' : ''
   return (
     <dl className="kb-source-meta">
-      <div><dt>{t("Hiệu lực nguồn")}</dt><dd><span className={`enterprise-tag ${tone}`}>{t(label)}</span></dd></div>
+      <div><dt>{t("Hiệu lực nguồn")}</dt><dd><span className={`enterprise-tag ${tone}`}>{tone === 'kb-outdated' && <ShieldAlert size={14} aria-hidden />}{label}</span></dd></div>
       <SourceDate label={t("Ngày trích xuất")} value={excerpt.extractedAt} />
       <SourceDate label={t("Ngày cập nhật nguồn")} value={excerpt.sourceUpdatedAt} />
       {excerpt.supersessionRef?.trim() && (
@@ -79,6 +91,28 @@ function originalDocumentUrl(excerpt: KnowledgeExcerpt) {
   }
 }
 
+function CopyReference({ value }: { value: string }) {
+  const english = useSettings().language === 'en'
+  const [result, setResult] = useState<'copied' | 'failed'>()
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value)
+      setResult('copied')
+    } catch {
+      setResult('failed')
+    }
+  }
+  return <div className="kb-copy-reference">
+    <button type="button" className="secondary-button" onClick={copy} title={value}>
+      <Copy size={16} aria-hidden /> {english ? 'Copy reference' : 'Sao chép tham chiếu'}
+    </button>
+    {result === 'copied' && <span role="status">{english ? 'Copied' : 'Đã sao chép'}</span>}
+    {result === 'failed' && <span role="alert">
+      {english ? 'Select and copy manually.' : 'Chọn và sao chép thủ công.'} <code>{value}</code>
+    </span>}
+  </div>
+}
+
 export default function SourceViewer({ excerpt, onClose, illustrative = true, focusExcerpt = false }: {
   excerpt: DatedKnowledgeExcerpt | null
   onClose: () => void
@@ -95,6 +129,8 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
   }, [excerpt, focusExcerpt])
 
   const originalUrl = excerpt ? originalDocumentUrl(excerpt) : undefined
+  const reference = excerpt?.stableRef?.trim() ? excerpt.stableRef : originalUrl ?? excerpt?.id
+  const status = sourceValidity(excerpt?.status)
 
   return createPortal(
     <WorkspaceDialog open={excerpt !== null} labelledBy="source-title" variant="source" onClose={onClose}>
@@ -111,8 +147,9 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
             </button>
           </header>
           {illustrative && <p className="kb-demo">{t("Dữ liệu minh họa — không phải tài liệu kỹ thuật đã phê duyệt thực tế.")}</p>}
-          {isOutdatedSource(excerpt) && (
-            <p className="kb-source-warning">
+          {(status === 'superseded' || status === 'withdrawn') && (
+            <p className="kb-source-warning" role="alert">
+              <ShieldAlert size={17} aria-hidden />
               <strong>{t("Tài liệu đã hết hiệu lực")}</strong>
             </p>
           )}
@@ -127,7 +164,7 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
                 <div><dt>{t("Mã hiệu")}</dt><dd>{excerpt.documentCode ?? t('Chưa có thông tin')}</dd></div>
                 <div><dt>{t("Số trang")}</dt><dd>{t("Trang")} {excerpt.page}</dd></div>
                 <div><dt>{t("Chương mục")}</dt><dd>{excerpt.section ?? t('Chưa có thông tin')}</dd></div>
-                <div><dt><DocumentVersionLabel /></dt><dd><DocumentVersion value={excerpt.revision} /></dd></div>
+                <div><dt><DocumentVersionLabel /></dt><dd className="kb-revision"><DocumentVersion value={excerpt.revision} /></dd></div>
               </dl>
             </aside>
             <section ref={passage} tabIndex={focusExcerpt ? -1 : undefined} data-initial-focus={focusExcerpt || undefined} className="kb-source-page" aria-label={t("Đoạn trích nguồn")}>
@@ -136,9 +173,10 @@ export default function SourceViewer({ excerpt, onClose, illustrative = true, fo
             </section>
           </div>
           <footer>
-            {originalUrl
-              ? <a className="primary-button kb-original-link" href={originalUrl} target="_blank" rel="noopener noreferrer">{t("Mở tài liệu gốc")}</a>
-              : <span className="subtitle">{excerpt.stableRef ? t(`Tham chiếu tra cứu: ${excerpt.stableRef}`) : t('Chưa có liên kết tài liệu gốc.')}</span>}
+            {excerpt.stableRef?.trim() && <span className="subtitle kb-reference">{t(`Tham chiếu tra cứu: ${excerpt.stableRef}`)}</span>}
+            {originalUrl && <a className="primary-button kb-original-link" href={originalUrl} target="_blank" rel="noopener noreferrer">{t("Mở tài liệu gốc")}</a>}
+            {!originalUrl && !excerpt.stableRef && <span className="subtitle">{t('Chưa có liên kết tài liệu gốc.')}</span>}
+            {reference && <CopyReference key={reference} value={reference} />}
             <button type="button" className="secondary-button" onClick={onClose}>{t("Đóng")}</button>
           </footer>
         </div>

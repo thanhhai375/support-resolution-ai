@@ -75,7 +75,7 @@
 }
 .enterprise-page :is(.primary-button, .secondary-button, .danger-button, .danger-ghost),
 .enterprise-dialog :is(.primary-button, .secondary-button, .user-confirm-button),
-.kb-dialog .primary-button {
+.kb-dialog :is(.primary-button, .secondary-button) {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -246,6 +246,76 @@
 .enterprise-table-card :is(.table-scroll, .user-table-wrapper) { min-height: 0; overflow-x: auto; border: 0; border-radius: 0; }
 .enterprise-table-card :is(.table-scroll, .user-table-wrapper):focus-visible { outline-offset: -2px; }
 .enterprise-table-card table { width: 100%; }
+.ingestion-page {
+  --ingest-ok: #12624b;
+  --ingest-warning: #984700;
+  --ingest-error: #a9253a;
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-theme="dark"] .ingestion-page {
+  --ingest-ok: #86efac;
+  --ingest-warning: #fdba74;
+  --ingest-error: #fda4af;
+}
+.ingestion-page .ingestion-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+  padding: 0 var(--page-card-padding) 16px;
+}
+.ingestion-page .workspace-metric { overflow-wrap: anywhere; box-shadow: none; }
+.ingestion-page .ingestion-feedback {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 15px var(--page-card-padding);
+}
+.ingestion-page :is(.ingestion-notice, [role="alert"], :where(details).ingestion-failed) {
+  margin: 0;
+  padding: 10px 13px;
+  border-inline-start: 3px solid currentColor;
+  border-radius: 6px;
+  background: var(--ui-accent);
+  color: var(--primary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.ingestion-page :is(.ingestion-valid, [data-success="true"]) {
+  color: var(--ingest-ok);
+  background: color-mix(in srgb, var(--ingest-ok) 10%, var(--surface));
+}
+.ingestion-page .ingestion-quarantined {
+  color: var(--ingest-warning);
+  background: color-mix(in srgb, var(--ingest-warning) 10%, var(--surface));
+}
+.ingestion-page :is(.ingestion-failed, [role="alert"]) {
+  color: var(--ingest-error);
+  background: color-mix(in srgb, var(--ingest-error) 10%, var(--surface));
+}
+.ingestion-page :is(.workspace-card-heading, .ingestion-notice, [role="alert"], details, code) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ingestion-page .ingestion-log { table-layout: fixed; }
+.ingestion-page .ingestion-log :is(th, td) {
+  vertical-align: top;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.ingestion-log th:nth-child(3) { width: 10%; }
+.ingestion-log th:nth-child(5) { width: 21%; }
+.ingestion-log th:last-child { width: 29%; }
+.ingestion-page summary { cursor: pointer; font-weight: 650; }
+.ingestion-page .ingestion-log summary { color: var(--primary); }
+.ingestion-page .ingestion-detail {
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--ui-soft);
+  color: var(--ui-ink);
+  white-space: pre-wrap;
+  font: 12px/1.5 ui-monospace, monospace;
+}
+.ingestion-log td > div + div { margin-top: 8px; }
 .enterprise-tickets .enterprise-table-card table { min-width: 850px; }
 .enterprise-table-card thead { background: var(--ui-soft); }
 .enterprise-table-card :is(th, td) { padding: 12px 15px; text-align: left; vertical-align: middle; }
@@ -468,6 +538,8 @@
 .enterprise-detail .crm30-approve { display: inline-flex; justify-content: center; align-items: center; gap: 7px; border-color: var(--primary); background: var(--primary); }
 .enterprise-detail .crm30-approve:hover:not(:disabled) { background: var(--primary-dark); }
 .kb-dialog .kb-dialog-body { padding: 0; }
+.kb-dialog .kb-dialog-body footer .subtitle { color: var(--ui-muted); }
+.kb-dialog .secondary-button { color: var(--primary); }
 .kb-dialog .kb-dialog-body .enterprise-dialog-heading { display: grid; }
 .kb-dialog .enterprise-dialog-heading small { color: var(--ui-muted); }
 .kb-dialog .enterprise-dialog-heading h2 { margin: 3px 0 0; font-size: 18px; }
@@ -639,7 +711,7 @@
 .crm-shell .top-search { width: 100%; height: 37px; margin: 0; border-radius: 8px; box-shadow: none; }
 .crm-shell .top-search > svg { flex-shrink: 0; color: var(--ui-muted); }
 .crm-shell .top-search input { font-size: 13px; }
-.crm-shell .top-search input::placeholder { color: #697991; }
+.crm-shell .top-search input::placeholder { color: var(--ui-muted); }
 .crm-shell .top-actions { gap: 10px; }
 .crm-shell .header-link {
   display: inline-flex;
@@ -688,7 +760,7 @@
 .enterprise-page .subtitle,
 .enterprise-dialog .subtitle { font-size: 14px; }
 .enterprise-page :is(input, select, textarea)::placeholder,
-.enterprise-dialog :is(input, textarea)::placeholder { color: #697991; }
+.enterprise-dialog :is(input, textarea)::placeholder { color: var(--ui-muted); }
 .enterprise-page :is(input, select, textarea):focus-visible,
 .enterprise-dialog :is(input, select, textarea):focus-visible { outline-offset: 1px; }
 .enterprise-page :is(button, a) > svg,
@@ -816,7 +888,20 @@
 .ticket-badge[data-tone="escalated"] { --badge-bg: #edf3fa; --badge-ink: #445a78; }
 .ticket-badge[data-tone="resolved"] { --badge-bg: #eaf7ee; --badge-ink: #12624b; }
 .ticket-badge[data-tone="closed"] { --badge-bg: #f1f3f6; --badge-ink: #4b5c74; }
+.enterprise-dashboard {
+  --chart-green: #22c55e;
+  --chart-orange: #f97316;
+}
 .dashboard-outcome-content {
+  --outcome-draft: #3b82f6;
+  --outcome-approved: var(--chart-green);
+  --outcome-exported: #9454e8;
+  --outcome-action_reported: var(--chart-orange);
+  --outcome-action_verified: #14b8a6;
+  --outcome-awaiting_customer: #eab308;
+  --outcome-customer_confirmed_resolved: #15803d;
+  --outcome-administratively_closed: #8793a4;
+  --outcome-reopened: #ef4444;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -824,14 +909,34 @@
   margin-block: 13px;
 }
 .dashboard-outcome-ring {
+  position: relative;
+  container-type: inline-size;
   display: grid;
   place-items: center;
   width: clamp(76px, 8vw, 135px);
   aspect-ratio: 1;
-  border: clamp(9px, 1.2vw, 19px) solid var(--ui-accent);
-  border-radius: 50%;
   color: var(--ui-muted);
   font-size: 24px;
+}
+.dashboard-outcome-ring > span[aria-hidden="true"] {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background-color: var(--border);
+  --inner-radius: calc(100% - clamp(9px, 1.2vw, 19px));
+  mask: radial-gradient(closest-side, transparent calc(var(--inner-radius) - .5px), #000 var(--inner-radius));
+}
+.dashboard-outcome-content .dashboard-details dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 1;
+}
+.dashboard-outcome-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
 }
 .dashboard-details { margin: 9px 0 0; font-size: 13px; }
 .dashboard-outcome-content .dashboard-details { flex: 1 1 160px; margin: 0; }
@@ -839,6 +944,62 @@
 .dashboard-details dd { margin: 0; color: var(--ui-muted); text-align: right; overflow-wrap: anywhere; }
 .dashboard-details dt { flex-shrink: 0; font-weight: 600; }
 .dashboard-details + .secondary-button { margin-top: 9px; }
+
+.dashboard-operations, .enterprise-settings {
+  --dashboard-ok: #15803d;
+  --dashboard-warning: #b45309;
+  --dashboard-limit: #c62828;
+}
+html[data-theme="dark"] :is(.dashboard-operations, .enterprise-settings) {
+  --dashboard-ok: #4ade80;
+  --dashboard-warning: #fb923c;
+  --dashboard-limit: #f87171;
+}
+.dashboard-freshness[data-status="fresh"] { color: var(--dashboard-ok); font-weight: 600; }
+.dashboard-freshness[data-status="stale"] { color: var(--dashboard-limit); font-weight: 600; }
+.dashboard-quota-row { position: relative; }
+.dashboard-quota-row[data-tone="normal"] { --quota-color: var(--dashboard-ok); }
+.dashboard-quota-row[data-tone="warning"] { --quota-color: var(--dashboard-warning); }
+.dashboard-quota-row[data-tone="limit"] { --quota-color: var(--dashboard-limit); }
+.dashboard-quota-percent {
+  margin-inline-start: 4px;
+  color: var(--quota-color, var(--ui-muted));
+  font-weight: 600;
+  white-space: nowrap;
+}
+.dashboard-quota-track {
+  position: absolute;
+  inset: auto 0 2px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--border);
+}
+.dashboard-quota-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--quota-color);
+}
+.enterprise-settings .ai-policy-values .dashboard-quota-row { padding-bottom: 22px; }
+.enterprise-settings .dashboard-quota-track { bottom: 9px; height: 6px; }
+.enterprise-settings .dashboard-quota-percent { display: inline-block; font-size: 13px; }
+.enterprise-settings .ai-generation { --generation-color: var(--dashboard-limit); overflow-wrap: anywhere; }
+.enterprise-settings .ai-generation[data-enabled="true"] { --generation-color: var(--dashboard-ok); }
+.ai-generation .ai-generation-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.5;
+  color: var(--generation-color);
+  background: color-mix(in srgb, var(--generation-color) 8%, var(--surface));
+}
+.ai-generation-status svg { flex: none; }
+.ai-generation .enterprise-switch input:checked + .enterprise-switch-track { background: #15803d; }
 
 .crm-shell .trend-panel .trend-total { margin: 12px 0 10px; }
 .trend-total strong { margin-right: 4px; font-size: 26px; }
@@ -973,6 +1134,80 @@
 .enterprise-table-card .user-action-button.disable:hover { background: #fff1f3; }
 .enterprise-table-card .user-action-button.enable:hover { background: #eaf8ef; }
 
+.enterprise-tickets .ticket-feed .table-scroll {
+  max-height: max(280px, 65vh);
+  overflow: auto;
+  scroll-padding-top: 48px;
+}
+.ticket-feed .crm22-ticket-table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.ticket-feed .crm22-ticket-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--field, var(--ui-accent));
+  /* Cover fractional pixels at the scroll edge when the browser is zoomed. */
+  box-shadow: 0 -1px var(--border);
+}
+.ticket-feed .ticket-title .ticket-open-link {
+  display: block;
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ticket-feed .ticket-open-link > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.ticket-feed .ticket-page-size,
+.user-table-panel :is(.user-table-footer, .pagination) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ticket-page-size select {
+  min-height: 34px;
+  padding-inline: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ui-ink);
+  font: inherit;
+}
+.enterprise-tickets .ticket-feed .table-footer { background: var(--surface); }
+.user-table-panel .user-table-footer {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.user-table-panel .pagination button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  cursor: pointer;
+}
+.user-table-panel .pagination button:disabled { cursor: not-allowed; opacity: .45; }
+.user-row-actions > span { display: inline-flex; }
+.user-row-actions > span:has(:disabled) { cursor: not-allowed; }
+.user-table-panel .user-row-actions .user-action-button:disabled {
+  pointer-events: none;
+  border: 1px dashed var(--ui-muted);
+  background: var(--ui-soft);
+  color: var(--ui-muted);
+  opacity: .65;
+}
+html[data-theme="dark"] .user-table-panel .user-action-button:enabled {
+  background: var(--field);
+  color: var(--primary);
+}
+html[data-theme="dark"] .user-table-panel .user-action-button.disable { color: #fda4af; }
+html[data-theme="dark"] .user-table-panel .user-action-button.enable { color: #86efac; }
+
 /* Ticket workspace and Copilot */
 .enterprise-detail .ticket-detail-heading { padding: clamp(16px, 2.1vw, 27px); }
 .enterprise-detail .ticket-detail-heading h1 { margin-bottom: 12px; font-size: clamp(23px, 2.65vw, 37px); overflow-wrap: anywhere; }
@@ -1000,6 +1235,68 @@
 .enterprise-detail .evidence-source-button small { font-size: 12px; }
 .enterprise-detail .evidence-source-button > svg:last-child { opacity: .7; }
 .enterprise-detail .evidence-source-button:hover > svg:last-child { opacity: 1; }
+.ticket-record-layout .ticket-conversation { border-top: 3px solid var(--primary); }
+.ticket-record-layout .ticket-properties > h2 {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.ticket-record-layout .ticket-properties .ticket-badge { white-space: normal; }
+.enterprise-detail .ticket-action-hint {
+  display: block;
+  color: var(--ui-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.enterprise-detail .copilot-technical summary {
+  cursor: pointer;
+  color: var(--primary);
+}
+.enterprise-detail .copilot-technical summary h3 { display: inline; font-size: 15px; }
+.enterprise-detail .copilot-technical > :not(summary) { margin-top: 12px; }
+.enterprise-detail .copilot-draft-heading,
+.enterprise-detail .copilot-action-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--ui-ink);
+  font-size: 15px;
+  font-weight: 700;
+}
+.enterprise-detail .copilot-draft-heading {
+  padding-top: 15px;
+  border-top: 1px solid var(--border);
+}
+.enterprise-detail :is(.copilot-draft-heading, .copilot-action-group h3) svg { color: var(--primary); }
+.enterprise-detail .copilot-citations { grid-template-columns: minmax(0, 1fr); }
+.enterprise-detail .copilot-citations .enterprise-section-heading { flex-wrap: wrap; gap: 8px; }
+.enterprise-detail .copilot-citations .evidence-source-button:has(.kb-source-warning) {
+  border-inline-start: 4px solid #dc3545;
+}
+.enterprise-detail .copilot-citations .kb-source-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: normal;
+  font-weight: 700;
+}
+.enterprise-detail :is(.safety-alert-panel, .enterprise-notice, .copilot-hold-alert, .kb-source-warning) {
+  overflow-wrap: anywhere;
+}
+.enterprise-detail :is(.enterprise-notice, .kb-source-warning) > svg { flex: none; }
+.enterprise-detail .copilot-action-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--ui-soft);
+  overflow-wrap: anywhere;
+}
+.enterprise-detail .copilot-action-group .crm30-helper { border-inline-start: 3px solid var(--primary); padding-inline-start: 9px; }
+.enterprise-detail .copilot-action-group .primary-button { justify-self: start; }
 .enterprise-detail .copilot-reject-dialog { border: 1px solid var(--border); color: var(--ui-ink); }
 .kb-dialog .kb-dialog-body .kb-source-page { background: var(--ui-soft); }
 .kb-dialog .kb-source-page blockquote { color: var(--ui-ink); font-size: 14px; }

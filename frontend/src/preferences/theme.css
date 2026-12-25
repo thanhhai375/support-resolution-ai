@@ -1,3 +1,33 @@
+.crm-shell .batch-status {
+  position: relative;
+  color: var(--ui-muted);
+  background: var(--ui-soft);
+  cursor: help;
+}
+.crm-shell .batch-status svg { color: currentColor; }
+.crm-shell .batch-status[data-status="fresh"] { color: #166534; background: #dcfce7; border-color: #86efac; }
+.crm-shell .batch-status[data-status="stale"] { color: #9a4109; background: #ffedd5; border-color: #fdba74; }
+html[data-theme="dark"] .batch-status[data-status="fresh"] { color: #86efac; background: #123b30; border-color: #237552; }
+html[data-theme="dark"] .batch-status[data-status="stale"] { color: #fdba74; background: #442916; border-color: #985322; }
+#batch-tooltip {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: max-content;
+  max-width: min(260px, 80vw);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ui-ink);
+  box-shadow: var(--ui-elevation);
+  white-space: normal;
+  font-weight: 500;
+  visibility: hidden;
+  pointer-events: none;
+}
+.batch-status:is(:hover, :focus) #batch-tooltip { visibility: visible; }
+
 .crm-shell .sidebar-account {
   grid-template-columns: minmax(0, 1fr) 40px;
   column-gap: 8px;
@@ -5,8 +35,7 @@
 }
 .sidebar-account .sidebar-staff, #account-options { grid-column: 1 / -1; }
 .crm-shell .sidebar-account .account-toggle { padding: 0; }
-.crm-shell .sidebar:has(.account-toggle[aria-expanded=true]) .navigation { min-height: 48px; overflow-y: auto; flex-shrink: 1; }
-.crm-shell .sidebar-heading { flex-shrink: 0; }
+.crm-shell .sidebar-heading, .crm-shell .sidebar .navigation { flex-shrink: 0; }
 #account-options fieldset { margin: 0; padding: 0; border: 0; }
 #account-options fieldset + fieldset { margin-top: 10px; }
 #account-options legend { margin-bottom: 4px; font-size: 13px; font-weight: 650; }
@@ -27,10 +56,6 @@
 #account-options button[aria-pressed=true], .crm-shell .account-toggle[aria-expanded=true] {
   background: #1f419b;
   color: white;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .sidebar-account:has(.account-toggle[aria-expanded=true]) { animation: account-rise 220ms ease-out; }
-  @keyframes account-rise { from { transform: translateY(135px); } }
 }
 
 html[data-theme="dark"] {
@@ -99,6 +124,18 @@ html[data-theme="dark"] :is(.ticket-id, .auth-text-button, .auth-password-toggle
 html[data-theme="dark"] :is(.workspace-logo, .songnhat-flush-logo) { background: #e8f1ff; border-radius: 6px; }
 html[data-theme="dark"] .auth-hero-veil { background: rgb(8 20 39 / 80%); }
 html[data-theme="dark"] :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
+html[data-theme="dark"] .auth-workspace .auth-input-wrap input:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+html[data-theme="dark"] .auth-input-wrap:focus-within .auth-input-icon,
+html[data-theme="dark"] .auth-card .auth-switch a { color: var(--songnhat-accent); }
+html[data-theme="dark"] .auth-card .auth-switch {
+  color: var(--songnhat-muted);
+  border-color: var(--songnhat-line);
+}
+html[data-theme="dark"] .user-dialog-identity .user-account strong { color: var(--songnhat-ink); }
+html[data-theme="dark"] .ticket-trend-tooltip { color: var(--field); }
 html[data-theme="dark"] .workspace-page-header {
   background: linear-gradient(115deg, #203852, #192b43) !important;
   border-color: var(--songnhat-line);

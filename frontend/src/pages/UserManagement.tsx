@@ -1,4 +1,4 @@
-import { useTranslate } from '../preferences/settings'
+import { useSettings, useTranslate } from '../preferences/settings'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   createUser, getUsers, getRevokedUsers, restoreUserAccess, revokeUserAccess,
@@ -13,6 +13,8 @@ import {
   Search,
   Pencil,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   Info,
   Plus,
   RotateCcw,
@@ -93,6 +95,7 @@ function AccountStatus({ active }: { active: boolean }) {
 }
 
 type AccountList = { users: ManagedUser[] } | { error: string }
+const USERS_PER_PAGE = 10
 
 function normalizeEmail(email: string) {
   return email.trim().toLowerCase()
@@ -100,6 +103,8 @@ function normalizeEmail(email: string) {
 
 function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string | null }) {
   const t = useTranslate()
+  const english = useSettings().language === 'en'
+  const [page, setPage] = useState(1)
   const currentEmail = normalizeEmail(readClaims(token)?.sub ?? '')
   const [search, setSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState('ALL')
@@ -157,6 +162,12 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
     (statusFilter === 'ALL' || user.isActive === (statusFilter === 'ACTIVE')),
   )
 
+  const pageCount = Math.max(1, Math.ceil(filteredUsers.length / USERS_PER_PAGE))
+  const currentPage = Math.min(page, pageCount)
+  const start = (currentPage - 1) * USERS_PER_PAGE
+  const visibleUsers = filteredUsers.slice(start, start + USERS_PER_PAGE)
+  const roleTooltip = demo ? t('Thay đổi vai trò') : t('Đổi vai trò chưa được tích hợp trên màn hình này')
+
   function isProtected(user: ManagedUser) {
     return demo ? user.id === '1' : normalizeEmail(user.email) === currentEmail
   }
@@ -174,6 +185,7 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
   }
 
   function resetFilters() {
+    setPage(1)
     setSearch('')
     setRoleFilter('ALL')
     setStatusFilter('ALL')
@@ -299,17 +311,17 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
             <label className="field-label">{t("Tìm kiếm")}
               <span className="workspace-search">
                 <Search size={17} aria-hidden="true" />
-                <input type="search" placeholder={t("Tìm tên hoặc email…")} aria-label={t("Tìm kiếm người dùng")} value={search} onChange={event => setSearch(event.target.value)} />
+                <input type="search" placeholder={t("Tìm tên hoặc email…")} aria-label={t("Tìm kiếm người dùng")} value={search} onChange={event => { setSearch(event.target.value); setPage(1) }} />
               </span>
             </label>
             <label className="field-label">{t("Vai trò")}
-              <select aria-label={t("Lọc theo vai trò")} value={roleFilter} onChange={event => setRoleFilter(event.target.value)}>
+              <select aria-label={t("Lọc theo vai trò")} value={roleFilter} onChange={event => { setRoleFilter(event.target.value); setPage(1) }}>
                 <option value="ALL">{t("Tất cả vai trò")}</option>
                 {Object.entries(roleLabels).map(([role, label]) => <option key={role} value={role}>{t(label)}</option>)}
               </select>
             </label>
             <label className="field-label">{t("Trạng thái")}
-              <select aria-label={t("Lọc theo trạng thái")} value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
+              <select aria-label={t("Lọc theo trạng thái")} value={statusFilter} onChange={event => { setStatusFilter(event.target.value); setPage(1) }}>
                 <option value="ALL">{t("Tất cả trạng thái")}</option>
                 <option value="ACTIVE">{t("Đang hoạt động")}</option>
                 <option value="INACTIVE">{t("Đã vô hiệu hóa")}</option>
@@ -337,8 +349,9 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
                   <th scope="col">{t("Người dùng")}</th><th scope="col">{t("Vai trò")}</th><th scope="col">{t("Trạng thái")}</th><th scope="col">{t("Thao tác")}</th>
                 </tr></thead>
                 <tbody>
-                  {filteredUsers.map(user => {
-                    const statusAction = user.isActive ? 'Vô hiệu hóa tài khoản' : 'Kích hoạt tài khoản'
+                  {visibleUsers.map(user => {
+                    const statusAction = user.isActive ? t('Vô hiệu hóa tài khoản') : t('Kích hoạt tài khoản')
+                    const statusTooltip = busy ? t('Đang xử lý…') : statusAction
                     return (
                       <tr key={user.id}>
                         <td><UserIdentity user={user} /></td>
@@ -349,10 +362,18 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
                             <span className="user-protected-label enterprise-inline"><ShieldCheck size={16} aria-hidden="true" /> {t("Được bảo vệ")}</span>
                           ) : (
                             <div className="user-row-actions">
-                              <button type="button" disabled={!demo} className="user-action-button edit" title={demo ? t('Thay đổi vai trò') : t('Đổi vai trò chưa được tích hợp trên màn hình này')} aria-label={t(`Thay đổi vai trò của ${user.fullName}`)} onClick={() => openRoleModal(user)}><Pencil size={16} aria-hidden="true" /></button>
-                              <button type="button" className={`user-action-button ${user.isActive ? 'disable' : 'enable'}`} title={statusAction} aria-label={`${statusAction} ${user.fullName}`} onClick={() => setStatusUser(user)} disabled={busy}>
-                                {user.isActive ? <UserX size={17} aria-hidden="true" /> : <UserCheck size={17} aria-hidden="true" />}
-                              </button>
+                              <span title={roleTooltip}>
+                                <button type="button" disabled={!demo} className="user-action-button edit" title={roleTooltip}
+                                  aria-label={t(`Thay đổi vai trò của ${user.fullName}`)} onClick={() => openRoleModal(user)}>
+                                  <Pencil size={17} aria-hidden="true" />
+                                </button>
+                              </span>
+                              <span title={statusTooltip}>
+                                <button type="button" className={`user-action-button ${user.isActive ? 'disable' : 'enable'}`} title={statusTooltip}
+                                  aria-label={`${statusAction} ${user.fullName}`} onClick={() => setStatusUser(user)} disabled={busy}>
+                                  {user.isActive ? <UserX size={17} aria-hidden="true" /> : <UserCheck size={17} aria-hidden="true" />}
+                                </button>
+                              </span>
                             </div>
                           )}
                         </td>
@@ -363,7 +384,20 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
               </table>
             </div>
           </>}
-          {users && <div className="user-table-footer" role="status">{t("Hiển thị")} {filteredUsers.length}/{totalUsers} {t("tài khoản")}</div>}
+          {users && <div className="user-table-footer">
+            <span role="status">{t("Hiển thị")} {pageCount > 1
+              ? `${start + 1}–${start + visibleUsers.length} ${t("trên")} ${filteredUsers.length}`
+              : `${filteredUsers.length}/${totalUsers}`} {t("tài khoản")}</span>
+            {pageCount > 1 && <nav className="pagination" aria-label={english ? 'Account pagination' : 'Phân trang tài khoản'}>
+              <button type="button" aria-label={t("Trang trước")} disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>
+                <ChevronLeft size={17} aria-hidden="true" />
+              </button>
+              <span aria-current="page">{t("Trang")} {currentPage} / {pageCount}</span>
+              <button type="button" aria-label={t("Trang sau")} disabled={currentPage === pageCount} onClick={() => setPage(currentPage + 1)}>
+                <ChevronRight size={17} aria-hidden="true" />
+              </button>
+            </nav>}
+          </div>}
         </section>
         <aside className="panel user-role-summary" aria-labelledby="user-role-summary-title">
           <h2 id="user-role-summary-title" className="enterprise-icon-title"><ShieldCheck size={19} aria-hidden="true" /> {t("Vai trò trong hệ thống")}</h2>

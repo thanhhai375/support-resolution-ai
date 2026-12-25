@@ -1,4 +1,4 @@
-import { useTranslate } from '../preferences/settings'
+import { useSettings, useTranslate } from '../preferences/settings'
 import { useCallback, useEffect, useState } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router-dom'
 import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, Bot, CheckCircle2, Gauge, Info, LockKeyhole, RotateCcw, Save, ShieldCheck, Sparkles, Tags } from 'lucide-react'
@@ -183,6 +183,27 @@ function errorMessage(cause: unknown) {
   return cause instanceof Error ? cause.message : 'Không thể hoàn tất yêu cầu.'
 }
 
+function BudgetUsage({ label, used, cap }: { label: string; used: number; cap: number }) {
+  const locale = useSettings().language === 'en' ? 'en-GB' : 'vi-VN'
+  const ratio = cap > 0 ? used / cap : null
+  const tone = cap === 0 ? (used > 0 ? 'limit' : undefined)
+    : used >= cap ? 'limit' : used / cap >= 0.8 ? 'warning' : 'normal'
+  const width = ratio === null ? (used > 0 ? 100 : 0) : Math.min(100, ratio * 100)
+  const rounded = ratio === null ? null : Math.round(ratio * 1000) / 10
+  const percent = rounded === null ? '—'
+    : rounded === 0 && used > 0 ? `<${(0.1).toLocaleString(locale)}%`
+    : rounded === 80 && tone === 'normal' ? '<80%'
+    : rounded === 100 && used !== cap ? (used < cap ? '<100%' : '>100%')
+    : `${rounded.toLocaleString(locale)}%`
+  return <div className="dashboard-quota-row" data-tone={tone}>
+    <dt>{label}</dt>
+    <dd>
+      {used.toLocaleString(locale)} / {cap.toLocaleString(locale)} <span className="dashboard-quota-percent">{percent}</span>
+      <span className="dashboard-quota-track" aria-hidden="true"><span style={{ width: `${width}%` }} /></span>
+    </dd>
+  </div>
+}
+
 function BudgetPanel({ token }: { token: string }) {
   const t = useTranslate()
   const [budget, setBudget] = useState<CopilotBudget | null>(null)
@@ -205,8 +226,8 @@ function BudgetPanel({ token }: { token: string }) {
       {budget ? <>
         <p className="subtitle">{t("Tháng")} {budget.year_month}</p>
         <dl className="ai-policy-values">
-          <div><dt>{t("Gói đã dùng / hạn mức")}</dt><dd>{formatTokenLimit(budget.package_count)} / {formatTokenLimit(budget.max_monthly_packages)}</dd></div>
-          <div><dt>{t("Lượt gọi AI / hạn mức")}</dt><dd>{formatTokenLimit(budget.total_calls)} / {formatTokenLimit(budget.max_monthly_calls)}</dd></div>
+          <BudgetUsage label={t("Gói đã dùng / hạn mức")} used={budget.package_count} cap={budget.max_monthly_packages} />
+          <BudgetUsage label={t("Lượt gọi AI / hạn mức")} used={budget.total_calls} cap={budget.max_monthly_calls} />
           <div><dt>{t("Chi phí dự toán / trần tháng (500 VND/gói)")}</dt><dd>{formatTokenLimit(budget.package_count * vndPerPackage)} / {formatTokenLimit(budget.max_monthly_packages * vndPerPackage)} VND</dd></div>
         </dl>
       </> : error ? <WorkspaceState status="error" title={t("Không tải được hạn mức")} description={t(error)} compact>
@@ -218,6 +239,7 @@ function BudgetPanel({ token }: { token: string }) {
 
 function KillSwitchPanel({ token, isAdmin }: { token: string; isAdmin: boolean }) {
   const t = useTranslate()
+  const english = useSettings().language === 'en'
   const [state, setState] = useState<AiKillSwitchState | null>(null)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -257,7 +279,13 @@ function KillSwitchPanel({ token, isAdmin }: { token: string; isAdmin: boolean }
         <span className="enterprise-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
         <h2 id="kill-switch-title">{t("Kiểm soát khẩn cấp AI")}</h2>
       </div>
-      {state && <div className="enterprise-setting">
+      {state && <div className="enterprise-setting ai-generation" data-enabled={state.enabled}>
+        <p className="ai-generation-status" role="status">
+          {state.enabled ? <CheckCircle2 size={17} aria-hidden /> : <AlertCircle size={17} aria-hidden />}
+          {state.enabled
+            ? (english ? 'Kill-Switch off · AI generation enabled' : 'Kill-Switch tắt · Cho phép sinh AI')
+            : (english ? 'Kill-Switch on · AI generation blocked' : 'Kill-Switch bật · Đã chặn sinh AI')}
+        </p>
         <label className="enterprise-switch">
           <span><strong>{t("Chức năng sinh AI")}</strong><small>{state.enabled ? t('Đang bật') : t('Đang tắt')}</small></span>
           <input type="checkbox" role="switch" aria-label={t("Chức năng sinh AI")} checked={state.enabled}

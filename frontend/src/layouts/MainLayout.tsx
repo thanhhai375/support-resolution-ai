@@ -1,6 +1,6 @@
-import { useTranslate } from '../preferences/settings'
+import { useSettings, useTranslate } from '../preferences/settings'
 import AccountMenu from '../preferences/AccountMenu'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { CircleHelp, Database, BookOpen, House, BarChart3, Cpu, Layers3, Users, LogOut, Menu, Search, Ticket as TicketIcon, X } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
@@ -87,11 +87,26 @@ const routeMotionGroups = [
   '.enterprise-detail > .ticket-detail-heading.detail-skeleton',
 ].join(', ')
 
+function finishSearch(event: ReactKeyboardEvent<HTMLDivElement>) {
+  if (event.key !== 'Enter' || event.defaultPrevented || event.nativeEvent.isComposing ||
+    event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  const input = event.target
+  if (input instanceof HTMLInputElement && input.matches('.workspace-search > input, .top-search > input')) {
+    input.blur()
+  }
+}
+
 export default function MainLayout() {
   const t = useTranslate()
   const { displayName, role, signOut } = useAuth()
-  const { batchLabel, status: summaryStatus } = useDashboardSummary()
-  const topbarBatchLabel = summaryStatus === 'unauthorized' ? 'Phiên đăng nhập hết hiệu lực' : batchLabel
+  const { batchLabel, batchStatus } = useDashboardSummary()
+  const english = useSettings().language === 'en'
+  const topbarBatchLabel = t(batchStatus === 'unauthorized' ? 'Phiên đăng nhập hết hiệu lực' : batchLabel)
+  const batchTooltip = batchStatus === 'fresh'
+    ? (english ? 'The latest batch is up to date.' : 'Dữ liệu Batch gần nhất còn mới.')
+    : batchStatus === 'stale'
+      ? (english ? 'The latest batch is overdue for an update.' : 'Batch gần nhất đã quá hạn cập nhật.')
+      : topbarBatchLabel
   const { tickets, errorMessage, dataSource, loading, ticketLoadFailed, notice, setNotice } = useTickets()
   const navigate = useNavigate()
   const location = useLocation()
@@ -128,8 +143,16 @@ export default function MainLayout() {
     function dismissOutside(event: PointerEvent) {
       if (event.target instanceof Node && !searchWrap.current?.contains(event.target)) setSearch('')
     }
+    // Enter leaves the results open with focus on the document.
+    function dismissAfterEnter(event: KeyboardEvent) {
+      if (event.key === 'Escape' && event.target === document.body) closeSearch()
+    }
     document.addEventListener('pointerdown', dismissOutside)
-    return () => document.removeEventListener('pointerdown', dismissOutside)
+    document.addEventListener('keydown', dismissAfterEnter)
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside)
+      document.removeEventListener('keydown', dismissAfterEnter)
+    }
   }, [searchOpen])
 
   function closeSearch() {
@@ -206,7 +229,7 @@ export default function MainLayout() {
     setNotice,
   ])
 
-  return <div className={`app-shell crm-shell ${menuOpen ? 'menu-open' : ''}`}>
+  return <div className={`app-shell crm-shell ${menuOpen ? 'menu-open' : ''}`} onKeyDown={finishSearch}>
     <a className="skip-link" href="#main-content">{t("Bỏ qua điều hướng")}</a>
     <header className="topbar">
       <button ref={menuButtonRef} className="mobile-menu-button" onClick={() => setMenuOpen(true)} aria-label={t("Mở menu điều hướng")} aria-controls="main-sidebar" aria-expanded={menuOpen}><Menu size={21} aria-hidden="true" /></button>
@@ -222,7 +245,11 @@ export default function MainLayout() {
       </div>
       <div className="top-actions">
         <button className="header-link" type="button" title={t("Trợ giúp")} aria-label={t("Trợ giúp")} onClick={() => setShowHelp(true)}><CircleHelp size={18} aria-hidden="true" /></button>
-        <span className="batch-status" data-status={summaryStatus} role="status"><Layers3 size={16} aria-hidden="true" /><span>{t(topbarBatchLabel)}</span></span>
+        <span className="batch-status" data-status={batchStatus} role="status" tabIndex={0}
+          aria-describedby="batch-tooltip">
+          <Layers3 size={16} aria-hidden="true" /><span>{topbarBatchLabel}</span>
+          <span id="batch-tooltip" role="tooltip">{batchTooltip}</span>
+        </span>
       </div>
     </header>
     {menuOpen && <div className="sidebar-backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />}

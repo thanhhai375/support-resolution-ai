@@ -1,4 +1,4 @@
-import { useTranslate } from '../preferences/settings'
+import { useSettings, useTranslate } from '../preferences/settings'
 import { useEffect, useState } from 'react'
 import { ChartNoAxesCombined, CheckCircle2, Clock3, ListFilter, ShieldAlert, Sparkles, Ticket } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
@@ -13,13 +13,25 @@ import { useTickets } from '../context/TicketsProvider'
 import { getTicketOptions } from '../services/ticketService'
 import './analytics.css'
 
-const formatCount = (count: number) => count.toLocaleString('vi-VN')
+function useReportNumbers() {
+  const locale = useSettings().language === 'en' ? 'en-GB' : 'vi-VN'
+  const numbers = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 })
+  function share(count: number, total: number) {
+    if (!total) return '—'
+    const percent = count / total * 100
+    if (percent > 0 && percent < 0.1) return `<${numbers.format(0.1)}%`
+    if (percent > 99.9 && percent < 100) return `>${numbers.format(99.9)}%`
+    return `${numbers.format(percent)}%`
+  }
+  return { formatCount: numbers.format, share }
+}
 
 type CategoryCount = { id: string; name: string; count: number }
 type CategoryReport = { categories: CategoryCount[] } | { error: true }
 
 function CategoryRanking({ token, total }: { token: string; total: number }) {
   const t = useTranslate()
+  const { formatCount, share } = useReportNumbers()
   const [report, setReport] = useState<CategoryReport | null>(null)
 
   useEffect(() => {
@@ -72,10 +84,10 @@ function CategoryRanking({ token, total }: { token: string; total: number }) {
   return (
     <ol className="analytics-category-list">
       {report.categories.map(category => (
-        <li key={category.id}>
+        <li key={category.id} title={`${category.name} · ${formatCount(category.count)} / ${formatCount(total)} · ${share(category.count, total)}`}>
           <div className="analytics-category-label">
             <span>{category.name}</span>
-            <span><strong>{formatCount(category.count)}</strong> ticket · {Math.round(category.count / total * 100)}%</span>
+            <span><strong>{formatCount(category.count)}</strong> ticket · {share(category.count, total)}</span>
           </div>
           <progress className="sr-only" max={total} value={category.count} aria-label={category.name} />
           <div className="analytics-category-track" aria-hidden="true">
@@ -89,7 +101,8 @@ function CategoryRanking({ token, total }: { token: string; total: number }) {
 
 function ResolutionChart({ resolved, total, available }: { resolved: number; total: number; available: boolean }) {
   const t = useTranslate()
-  const percent = total ? Math.round(resolved / total * 100) : 0
+  const { formatCount, share } = useReportNumbers()
+  const percent = total ? resolved / total * 100 : 0
   const hasRate = available && total > 0
   const unresolved = total - resolved
 
@@ -103,7 +116,8 @@ function ResolutionChart({ resolved, total, available }: { resolved: number; tot
         <span className="enterprise-icon is-success"><CheckCircle2 size={22} aria-hidden="true" /></span>
       </div>
       <div className="analytics-resolution-body">
-        <div className="analytics-donut">
+        <div className="analytics-donut" data-available={hasRate}
+          title={hasRate ? `${t("Đã giải quyết")} · ${formatCount(resolved)} / ${formatCount(total)} · ${share(resolved, total)}` : undefined}>
           <svg viewBox="0 0 120 120" aria-hidden="true">
             <circle className="analytics-donut-track" cx="60" cy="60" r="50" />
             {hasRate && percent > 0 && (
@@ -111,11 +125,11 @@ function ResolutionChart({ resolved, total, available }: { resolved: number; tot
                 strokeDasharray={`${percent} ${100 - percent}`} transform="rotate(-90 60 60)" />
             )}
           </svg>
-          <strong>{hasRate ? `${percent}%` : '—'}</strong>
+          <strong>{hasRate ? share(resolved, total) : '—'}</strong>
         </div>
         <dl className="analytics-resolution-legend">
-          <div><dt><i aria-hidden="true" /> {t("Đã giải quyết")}</dt><dd>{available ? formatCount(resolved) : '—'}</dd></div>
-          <div><dt><i aria-hidden="true" /> {t("Chưa giải quyết")}</dt><dd>{available ? formatCount(unresolved) : '—'}</dd></div>
+          <div><dt><i aria-hidden="true" /> {t("Đã giải quyết")}</dt><dd>{available ? formatCount(resolved) : '—'}{hasRate && <small>{share(resolved, total)}</small>}</dd></div>
+          <div><dt><i aria-hidden="true" /> {t("Chưa giải quyết")}</dt><dd>{available ? formatCount(unresolved) : '—'}{hasRate && <small>{share(unresolved, total)}</small>}</dd></div>
         </dl>
       </div>
       {available && !hasRate && <p className="subtitle">{t("Chưa có ticket để tính tỷ lệ.")}</p>}
@@ -125,6 +139,7 @@ function ResolutionChart({ resolved, total, available }: { resolved: number; tot
 
 export default function Analytics() {
   const t = useTranslate()
+  const { formatCount } = useReportNumbers()
   const { token } = useAuth()
   const { metrics, tickets, loading, dataSource, ticketLoadFailed } = useTickets()
   const kpis = useDashboardKpis()
@@ -172,7 +187,7 @@ export default function Analytics() {
           {loading ? <WorkspaceState status="loading" title={t("Đang tải dữ liệu ticket…")} compact />
             : !ticketLoadFailed && dataSource === 'api' && token && metrics.total > 0
               ? <CategoryRanking key={`${token}:${metrics.total}`} token={token} total={metrics.total} />
-              : <WorkspaceState title={t("Chưa có dữ liệu danh mục")} compact />}
+              : <WorkspaceState title={!unavailable && metrics.total === 0 ? t("Chưa có ticket theo danh mục") : t("Chưa có dữ liệu danh mục")} compact />}
         </section>
 
         <section className="panel analytics-assistance" aria-labelledby="analytics-assistance-title">

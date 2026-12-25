@@ -2011,12 +2011,12 @@ tbody tr:last-child td { border-bottom: 0; }
 
 .user-status-badge.active {
   background: #eaf9f1;
-  color: #16865c;
+  color: #126b4a;
 }
 
 .user-status-badge.inactive {
   background: #fff0f1;
-  color: #dc4655;
+  color: #b42338;
 }
 
 .user-management-table .user-empty {
@@ -2251,11 +2251,11 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 
 .user-confirm-button.danger {
-  background: #dc4655;
+  background: #c93042;
 }
 
 .user-confirm-button.danger:hover {
-  background: #c93042;
+  background: #ab2435;
 }
 
 .user-confirm-button.success {
