@@ -51,8 +51,8 @@ function TechnicalMetadata({ data }: { data: CopilotDraft }) {
           const citation = data.citations.find(item => item.id === key || item.documentCode === key)
           return <li key={key}>{citation ? citation.documentCode ?? citation.document : key}: {version || t('Chưa xác định')}</li>
         })}</ul>
-        : t('Chưa xác định')}</dd></div>
-      {data.status !== 'HOLD' && <ModelVersion value={data.model_version} />}
+        : data.source_versions ? t('Chưa xác định') : t('Backend chưa cung cấp')}</dd></div>
+      {data.status !== 'HOLD' && data.model_version && <ModelVersion value={data.model_version} />}
     </dl>
     {data.citations.length > 0 && <div><strong><DocumentVersionLabel /></strong>
       <ul>{data.citations.map((item, index) => <li key={`${item.id}-${index}`}>{item.document}: <DocumentVersion value={item.revision} /></li>)}</ul>
@@ -299,6 +299,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
   const rejectButton = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const version = useRef(0)
+  const route = ticketEscalated ? data?.emergencyRoute : undefined
   const isHold = data?.status === 'HOLD'
   const whitelist = data ? getWhitelistDraft(data) : undefined
   const placeholders = findDraftPlaceholders(draft, Boolean(whitelist))
@@ -307,8 +308,9 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
   // A refresh alone must not erase a server rejection of the same approval.
   const activeDenial = exportDenial
   const exportDenied = activeDenial?.message ?? ''
-  const safetyLocked = Boolean(activeDenial && !activeDenial.reapproval) || /AI_EMERGENCY_DISABLED/i.test(data?.invalidation_reason ?? '')
-  useEffect(() => { onSuggestionBlocked(loading || isHold || copilotUnavailable || Boolean(exportDenied)) }, [loading, isHold, copilotUnavailable, exportDenied, onSuggestionBlocked])
+  const safetyLocked = Boolean(data?.sourceWarning) || Boolean(activeDenial && !activeDenial.reapproval) || /AI_EMERGENCY_DISABLED/i.test(data?.invalidation_reason ?? '')
+  const suggestionBlocked = loading || isHold || copilotUnavailable || Boolean(exportDenied || blocked || error) || placeholders.length > 0
+  useEffect(() => { onSuggestionBlocked(suggestionBlocked) }, [suggestionBlocked, onSuggestionBlocked])
   function handleError(cause: unknown, fallback: string) {
     const denial = copilotSafetyDenial(cause)
     if (denial) { setExportDenial(denial); setError(''); return denial }
@@ -451,6 +453,15 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
       <span className="motion-skeleton skeleton-content" aria-hidden="true" />
     </div>}
     {ticketEscalated && <SafetyBanner message={t("Ticket đã chuyển cấp khẩn. Không tạo, phê duyệt hoặc xuất nội dung Copilot.")} />}
+    {route && <section className="copilot-detail-card">
+      <h3>{t('Thông tin chuyển cấp đã lưu')}</h3>
+      <dl className="copilot-detail-meta">
+        {route.queue && <div><dt>{t('Hàng đợi')}</dt><dd>{route.queue}</dd></div>}
+        {route.task && <div><dt>{t('Tác vụ')}</dt><dd>{route.task}</dd></div>}
+        {route.routedAt && <div><dt>{t('Thời điểm chuyển cấp')}</dt><dd>{route.routedAt}</dd></div>}
+        {(route.target || route.contact) && <div><dt>{t('Đầu mối tiếp nhận')}</dt><dd>{[route.target, route.contact].filter(Boolean).join(' · ')}</dd></div>}
+      </dl>
+    </section>}
     {escalationPending && !ticketEscalated && <p className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> {t("Đang xác minh chuyển cấp khẩn. Tạm khóa thao tác Copilot.")}</p>}
     {(exportDenied || blocked) && <SafetyBanner message={exportDenied || blocked} />}
     {isHold && data?.hold_reason_code === 'AI_EMERGENCY_DISABLED' && <SafetyBanner message={t("Công tắc tắt khẩn AI đang bật. Hãy tra cứu tài liệu thủ công.")} />}

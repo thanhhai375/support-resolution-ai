@@ -66,6 +66,8 @@ export interface CopilotDraft {
   model_version?: string
   retrieval_latency_ms?: number
   generation_latency_ms?: number
+  emergencyRoute?: { queue?: string; task?: string; target?: string; contact?: string; routedAt?: string }
+  sourceWarning?: string
   source_versions?: Record<string, string>
   latency_ms?: number
   missing_facts?: string[]
@@ -97,7 +99,9 @@ function sourceVersions(value: unknown): Record<string, string> | undefined {
 // The leading snippet_id is system metadata, not an unfilled customer-facing field.
 export function findDraftPlaceholders(draft: string, whitelist = false): string[] {
   const content = whitelist ? draft.replace(/^\[snippet_id[ \t]*:[ \t]*[^\s\[\]]+\]\r?\n/i, '') : draft
-  return [...new Set(content.match(/\{\{[^{}]*\}\}|\[[^\[\]\r\n]*\]|<[^<>\r\n]*>|\b(?:TODO|TBD)\b/gi) ?? [])]
+  const matches = content.match(/\{\{[^{}]*\}\}|\[[^\[\]\r\n]*\]|<[^<>\r\n]*>|\b(?:TODO|TBD)\b/gi) ?? []
+  // Ignore only complete internal IDs. Empty tags and template values still block review.
+  return [...new Set(matches.filter(token => !/^\[passage_id[ \t]*:[ \t]*(?!(?:TODO|TBD)\b)[a-z0-9][a-z0-9._-]*[ \t]*\]$/i.test(token)))]
 }
 
 function requireCompleteDraft(draft: string, whitelist = false) {
@@ -181,7 +185,46 @@ function parseEvidence(value: unknown): OutcomeEvidence | undefined {
   })
   return { ...entry(item), history: Array.isArray(item.history) ? item.history.filter(v => v && typeof v === 'object' && !Array.isArray(v)).map(entry) : [] }
 }
+function emergencyRoute(metadata: unknown): CopilotDraft['emergencyRoute'] {
+  if (!metadata || typeof metadata !== 'object' || !('emergency_escalation' in metadata)) return
+  const route = metadata.emergency_escalation
+  if (!route || typeof route !== 'object') return
+  const raw = route as Record<string, unknown>
+  if (raw.is_hazard_escalated !== true) return
+  return {
+    queue: optionalText(raw.triage_queue), task: optionalText(raw.service_task_id),
+    target: optionalText(raw.handoff_target), contact: optionalText(raw.handoff_contact),
+    routedAt: optionalText(raw.routed_at),
+  }
+}
+
+function sourceWarning(item: Record<string, unknown>, citations: KnowledgeExcerpt[]): string | undefined {
+  const warning = optionalText(item.superseded_warning)
+  if (warning) return warning
+  const sources = Array.isArray(item.superseded_sources) ? item.superseded_sources : []
+  const labels = sources.flatMap(raw => {
+    if (!raw || typeof raw !== 'object') return []
+    const source = raw as Record<string, unknown>
+    const name = optionalText(source.document_code) ?? optionalText(source.document_title) ?? optionalText(source.passage_id)
+    const ref = optionalText(source.supersession_ref)
+    return [ref ? (name ?? 'Tài liệu') + ' → bản thay thế: ' + ref : name ?? 'Tài liệu']
+  })
+  if (!labels.length) {
+    for (const c of citations) {
+      if (c.status === 'superseded') labels.push((c.documentCode ?? c.document) + (c.supersessionRef ? ' → bản thay thế: ' + c.supersessionRef : ''))
+    }
+  }
+  if (labels.length || item.has_superseded_sources === true) {
+    return 'Tài liệu đã hết hiệu lực. Hãy kiểm tra bản hiện hành. ' + labels.join('; ')
+  }
+  if (citations.some(c => ['withdrawn', 'revoked', 'restricted', 'unapproved', 'draft'].includes(c.status ?? '')) ||
+      /revok|withdraw|thu hồi|no longer approved|cannot be exported/i.test(optionalText(item.invalidation_reason) ?? '')) {
+    return 'Nguồn đã bị thu hồi hoặc không được phép sử dụng. Hãy kiểm tra quyền và chọn nguồn hợp lệ.'
+  }
+}
+
 export function approvalBlockReason(data: CopilotDraft, now = Date.now()): string {
+  if (data.sourceWarning) return data.sourceWarning
   if (data.invalidation_reason) return safetyMessage(data.invalidation_reason) ?? `Phê duyệt bị vô hiệu hóa: ${data.invalidation_reason}`
   if (data.is_approval_expired || (data.approval_status === 'APPROVED' && data.approval_expires_at && Date.parse(data.approval_expires_at) <= now)) return 'Phê duyệt đã hết hạn sau 1 ngày làm việc. Vui lòng duyệt lại trước khi xuất PDF.'
   if (data.approval_status === 'APPROVED' && data.approval_expires_at && !Number.isFinite(Date.parse(data.approval_expires_at))) return 'Mốc hết hạn phê duyệt từ Backend không hợp lệ. Cần đồng bộ lại trước khi xuất PDF.'
@@ -226,7 +269,7 @@ export function copilotSafetyDenial(cause: unknown): { message: string; reapprov
       ? 'Backend không cho phép thực hiện thao tác. Hãy kiểm tra quyền và hiệu lực phê duyệt.'
       : 'Dịch vụ Copilot đang tạm ngừng. Hãy tra cứu tài liệu thủ công.')
   return { message: `HTTP ${cause.status}${cause.code ? ' · ' + cause.code : ''}: ${message}`,
-    reapproval: !/AI_EMERGENCY_DISABLED|emergency|kill.switch/i.test(value) && (cause.status === 409 || (cause.status === 403 && Boolean(known))) }
+    reapproval: !/AI_EMERGENCY_DISABLED|emergency|kill.switch/i.test(value) && cause.status === 409 }
 }
 
 function parsePackage(value: unknown, fromApproval = true): CopilotDraft {
@@ -259,8 +302,10 @@ function parsePackage(value: unknown, fromApproval = true): CopilotDraft {
   if (fromApproval && status !== 'HOLD' && !decision) {
     throw new Error('Trạng thái phê duyệt từ Backend không hợp lệ.')
   }
-  return { intent: item.intent, draft: typeof item.draft === 'string' ? item.draft : '', citations,
+  const telemetry = item.telemetry && typeof item.telemetry === 'object' ? item.telemetry as Record<string, unknown> : undefined
+  return { sourceWarning: sourceWarning(item, citations), intent: item.intent, draft: typeof item.draft === 'string' ? item.draft : '', citations,
     approval_status: decision,
+    emergencyRoute: emergencyRoute(item.procedural_metadata),
     outcome_status: parseOutcome(item.outcome_status),
     outcome_evidence: parseEvidence(item.outcome_evidence),
     approval_expires_at: optionalText(item.approval_expires_at) ?? null,
@@ -276,10 +321,10 @@ function parsePackage(value: unknown, fromApproval = true): CopilotDraft {
     procedural_metadata: status === 'COMPLETED'
       ? parseProceduralMetadata(item.procedural_metadata ?? item.whitelist_verification) : undefined,
     model_version: optionalText(item.model_version),
-    retrieval_latency_ms: latency(item.retrieval_latency_ms),
-    generation_latency_ms: latency(item.generation_latency_ms),
+    retrieval_latency_ms: latency(item.retrieval_latency_ms) ?? latency(telemetry?.retrieval_latency_ms),
+    generation_latency_ms: latency(item.generation_latency_ms) ?? latency(telemetry?.generation_latency_ms),
     source_versions: sourceVersions(item.source_versions),
-    latency_ms: latency(item.latency_ms),
+    latency_ms: latency(item.latency_ms) ?? latency(telemetry?.latency_ms),
     rejection_reason: optionalText(item.rejection_reason) ?? null,
     missing_facts: textList(item.missing_facts),
     next_step: verbatimText(item.next_step),
@@ -413,7 +458,9 @@ export async function getCopilot(ticket: Ticket, token: string | null, generate 
     copilotPackageChanges.dispatchEvent(new Event('change'))
     // POST returns SupportPackageOut, not the persisted approval state.
     const approval = await loadApproval().catch((cause: unknown) => {
-      if (generated.status === 'HOLD') return null
+      // Keep a safe HOLD visible during transient outages, never swallow access denials.
+      if (generated.status === 'HOLD' && cause instanceof CopilotApiError &&
+          cause.status === 503 && cause.code !== 'AI_EMERGENCY_DISABLED') return null
       throw cause
     })
     if (generated.status === 'HOLD' && approval?.status !== 'HOLD') return generated
@@ -425,6 +472,7 @@ export async function getCopilot(ticket: Ticket, token: string | null, generate 
 }
 export async function reviewCopilot(ticket: Ticket, token: string | null, current: CopilotDraft, action: 'approve' | 'reject', draft: string, reason: string, serverDeniedApproval = false): Promise<CopilotDraft> {
   if (ticket.safetyLabel || ['HAZARD_ESCALATED', 'ESCALATED'].includes(ticket.status)) throw new Error('Ticket đã chuyển cấp khẩn, không thể phê duyệt hoặc từ chối đầu ra AI.')
+  if (action === 'approve' && current.sourceWarning) throw new Error(current.sourceWarning)
   if (current.status === 'HOLD') throw new Error('Gói Copilot đang tạm giữ xử lý.')
   if ((current.approval_status !== 'PENDING' && !(action === 'approve' && current.approval_status === 'APPROVED' && (approvalBlockReason(current) || serverDeniedApproval))) || !draft.trim()) {
     throw new Error('Chỉ được xử lý bản nháp đang chờ duyệt và có nội dung.')
