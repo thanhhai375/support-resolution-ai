@@ -89,6 +89,14 @@ class CitationItem(BaseModel):
         description="Dải serial áp dụng",
         examples=["SN1000-SN5000"],
     )
+    has_diagram: Optional[bool] = Field(
+        default=None,
+        description="Cờ metadata xác nhận đoạn trích chứa sơ đồ gốc (DAT 05 / CRM-130)",
+    )
+    has_table: Optional[bool] = Field(
+        default=None,
+        description="Cờ metadata xác nhận đoạn trích chứa bảng thông số kỹ thuật (DAT 05 / CRM-130)",
+    )
     applicable_firmware: Optional[str] = Field(
         default=None,
         description="Phiên bản hoặc dải firmware áp dụng của đoạn tài liệu (DAT 06)",
@@ -295,6 +303,14 @@ class CopilotPackageResponse(BaseModel):
     commercial_routing: Optional[dict[str, Any]] = Field(
         default=None,
         description="Metadata rào chắn và định tuyến chủ thẩm quyền cam kết thương mại / bảo hành (SUP 06)",
+    )
+    superseded_warnings: List[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Danh sách cảnh báo tài liệu hết hiệu lực (superseded/withdrawn) đã bị chặn khỏi citations kèm tham chiếu bản thay thế (DAT 04 / DAT 08 / DEMO-03)",
+    )
+    has_superseded_source: bool = Field(
+        default=False,
+        description="Cờ cảnh báo phát hiện nguồn superseded/withdrawn liên quan đã bị loại khỏi kết quả đề xuất (DEMO-03)",
     )
     source_versions: dict[str, str] = Field(
         default_factory=dict,
