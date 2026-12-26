@@ -1,0 +1,6 @@
+{
+  "no_token_status": {
+    "/api/copilot/budget": 401,
+    "/api/v1/copilot/budget": 401
+  }
+}

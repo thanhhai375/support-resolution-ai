@@ -1,0 +1,36 @@
+{
+  "case": "tran=1200, don gia=500, con lai 200 < 500",
+  "budget_before_block": {
+    "month": "2026-12",
+    "year_month": "2026-12",
+    "total_calls": 2,
+    "call_count": 2,
+    "package_count": 2,
+    "success_calls": 2,
+    "failed_calls": 0,
+    "retry_calls": 0,
+    "hold_calls": 0,
+    "input_tokens": 470,
+    "output_tokens": 490,
+    "total_tokens": 960,
+    "estimated_cost_vnd": 1000.0,
+    "total_cost_vnd": 1000.0,
+    "by_status": {
+      "SUCCESS": 2
+    },
+    "unit_cost_per_package_vnd": 500.0,
+    "max_monthly_calls": 1600,
+    "max_monthly_packages": 800,
+    "max_monthly_cost_vnd": 1200.0,
+    "remaining_calls": 1598,
+    "remaining_packages": 798,
+    "remaining_cost_vnd": 200.0,
+    "is_cost_budget_exhausted": false,
+    "is_budget_exhausted": false
+  },
+  "pkg3": {
+    "status": "HOLD",
+    "hold_reason_code": "COST_BUDGET_EXHAUSTED",
+    "hold_reason": "Đã chạm trần ngân sách chi phí tháng: đã dùng 1,000 VND / trần 1,200 VND (lượt thực thi ước tính 500 VND vượt ngân sách còn lại - OPS 06)."
+  }
+}

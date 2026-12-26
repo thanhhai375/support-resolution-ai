@@ -1,0 +1,37 @@
+{
+  "negative_control_status": "COMPLETED",
+  "status": "HOLD",
+  "hold_reason_code": "CONFLICTING_SOURCES",
+  "hold_reason": "DAT 06 / Annex B: Phát hiện xung đột nội dung/thông số giữa các phiên bản tài liệu kỹ thuật của cùng thiết bị [SD700 (Rev. A vs Rev. B)]. Hệ thống không tự ý chọn một phiên bản; tạm giữ khuyến nghị và hiển thị đồng thời các nguồn đối chứng để Kỹ sư thẩm định.",
+  "conflicting_references": [
+    {
+      "passage_id": "3ca21c38-49ea-46b4-a192-7a43f07cc96f",
+      "document_title": "Sổ tay Vận hành Biến tần SD700",
+      "document_code": "SD700-CRM142-A",
+      "revision": "Rev. A",
+      "version": "Rev. A",
+      "section": "5.1 - Xử lý lỗi quá dòng E001",
+      "page_number": 60,
+      "content_snippet": "Biến tần SD700 báo lỗi E001: cài đặt P1120 = 5 giây.",
+      "product_model": "SD700",
+      "serial_range": null,
+      "applicable_firmware": null,
+      "stable_ref": "Sổ tay Vận hành Biến tần SD700 | Rev Rev. A | Mục 5.1 - Xử lý lỗi quá dòng E001 | Trang 60"
+    },
+    {
+      "passage_id": "f1ad80ce-1f0e-4ab2-84f6-799494e91b8e",
+      "document_title": "Sổ tay Vận hành Biến tần SD700",
+      "document_code": "SD700-CRM142-B",
+      "revision": "Rev. B",
+      "version": "Rev. B",
+      "section": "5.1 - Xử lý lỗi quá dòng E001",
+      "page_number": 64,
+      "content_snippet": "Biến tần SD700 báo lỗi E001: cài đặt P1120 = 15 giây.",
+      "product_model": "SD700",
+      "serial_range": null,
+      "applicable_firmware": null,
+      "stable_ref": "Sổ tay Vận hành Biến tần SD700 | Rev Rev. B | Mục 5.1 - Xử lý lỗi quá dòng E001 | Trang 64"
+    }
+  ],
+  "manual_fallback_present": true
+}

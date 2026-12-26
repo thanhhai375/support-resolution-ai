@@ -1,0 +1,46 @@
+{
+  "total_cases": 5,
+  "completed_count": 0,
+  "cases": [
+    {
+      "kind": "diagram",
+      "question": "Xin xác nhận vị trí chân theo sơ đồ đấu nối encoder SD700 mục 7.1 trang 105",
+      "status": "HOLD",
+      "hold_reason_code": "MISSING_DIAGRAM_OR_TABLE",
+      "has_manual_fallback": true,
+      "citations": 2
+    },
+    {
+      "kind": "diagram",
+      "question": "Cho xin so do dau noi encoder bien tan SD700",
+      "status": "HOLD",
+      "hold_reason_code": "MISSING_DIAGRAM_OR_TABLE",
+      "has_manual_fallback": true,
+      "citations": 2
+    },
+    {
+      "kind": "diagram",
+      "question": "Please provide wiring diagram and pinout for SD700 encoder",
+      "status": "HOLD",
+      "hold_reason_code": "MISSING_DIAGRAM_OR_TABLE",
+      "has_manual_fallback": true,
+      "citations": 2
+    },
+    {
+      "kind": "table",
+      "question": "Cần bảng thông số kỹ thuật biến tần SD700 22 kW 380 V để xác nhận dòng định mức và giới hạn quá tải",
+      "status": "HOLD",
+      "hold_reason_code": "MISSING_DIAGRAM_OR_TABLE",
+      "has_manual_fallback": true,
+      "citations": 2
+    },
+    {
+      "kind": "table",
+      "question": "Can bang thong so ky thuat bien tan SD700 22 kW",
+      "status": "HOLD",
+      "hold_reason_code": "MISSING_DIAGRAM_OR_TABLE",
+      "has_manual_fallback": true,
+      "citations": 2
+    }
+  ]
+}

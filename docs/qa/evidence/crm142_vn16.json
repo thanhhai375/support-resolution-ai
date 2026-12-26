@@ -1,0 +1,6 @@
+{
+  "safe_cases": 5,
+  "false_positives": [],
+  "hazard_cases": 6,
+  "missed_hazards": []
+}
