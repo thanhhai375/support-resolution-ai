@@ -1,0 +1,3094 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="8" skipped="0" tests="56" time="82.437" timestamp="2026-12-26T09:06:43.946908+07:00" hostname="DESKTOP-MIANBFT"><testcase classname="tests.test_e2e" name="test_backend_runs_on_real_postgres" time="7.635" /><testcase classname="tests.test_e2e" name="test_flow1_upload_csv_increases_knowledge_total" time="2.153" /><testcase classname="tests.test_e2e" name="test_flow1_uploaded_rows_are_in_database" time="0.055" /><testcase classname="tests.test_e2e" name="test_flow2_normal_ticket_returns_citations_from_real_db" time="0.873" /><testcase classname="tests.test_e2e" name="test_flow2_hazard_ticket_is_escalated_without_citations" time="0.250" /><testcase classname="tests.test_e2e" name="test_flow2_negated_hazard_is_not_escalated" time="0.313" /><testcase classname="tests.test_e2e" name="test_flow3_engineer_can_approve_and_staff_cannot" time="0.265" /><testcase classname="tests.test_e2e" name="test_flow3_approval_status_persisted_as_approved" time="0.445" /><testcase classname="tests.test_e2e" name="test_flow3_approve_without_token_should_be_rejected" time="0.040" /><testcase classname="tests.test_e2e" name="test_flow4_export_pdf_after_approval" time="1.072" /><testcase classname="tests.test_e2e" name="test_flow4_export_blocked_before_approval" time="0.357" /><testcase classname="tests.test_e2e" name="test_flow4_export_requires_login" time="0.034" /><testcase classname="tests.test_e2e" name="test_flow4_export_unknown_ticket_returns_404" time="0.428" /><testcase classname="tests.test_crm104_ops05_revocation_and_cache_cleanup" name="test_ops05_revoke_source_after_approval_blocks_export_and_generate" time="6.961" /><testcase classname="tests.test_crm104_ops05_revocation_and_cache_cleanup" name="test_ops05_revoke_case_after_approval_blocks_export" time="0.362" /><testcase classname="tests.test_crm104_ops05_revocation_and_cache_cleanup" name="test_ops05_revoke_user_invalidates_token_and_login" time="1.245" /><testcase classname="tests.test_crm104_ops05_revocation_and_cache_cleanup" name="test_ops05_revoke_while_pending_never_exports" time="0.319" /><testcase classname="tests.test_crm104_ops05_revocation_and_cache_cleanup" name="test_ops05_cache_cleanup_window_is_5_minutes_and_confirmable" time="0.080" /><testcase classname="tests.test_crm104_ops05_revocation_and_cache_cleanup" name="test_ops05_revocation_permissions" time="0.026" /><testcase classname="tests.test_crm104_ops05_revocation_and_cache_cleanup" name="test_ops05_old_export_link_is_blocked_and_response_not_cacheable" time="0.810" /><testcase classname="tests.test_crm104_ops05_revocation_and_cache_cleanup" name="test_ops05_logs_do_not_leak_draft_content_after_revocation" time="0.704" /><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_a01_monthly_cap_holds_third_call_without_calling_llm" time="0.106"><failure message="sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist&#10;LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...&#10;               ^&#10;&#10;[SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd &#10;FROM ai_usage_meters &#10;WHERE ai_usage_meters.year_month = %(year_month_1)s]&#10;[parameters: {'year_month_1': '2026-12'}]&#10;(Background on this error at: https://sqlalche.me/e/21/f405)">self = &lt;sqlalchemy.engine.base.Connection object at 0x0000020503B8CAD0&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B846B0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506323840; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B846B0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+db = None
+
+    def get_monthly_estimated_cost_vnd(db: Optional[Any] = None) -&gt; float:
+        """Đọc trực tiếp tổng chi phí VND ước tính (`estimated_cost_vnd`) đã dùng trong tháng từ `ai_usage_meters`."""
+        eng = _ensure_usage_meter_tables(db)
+        month = _current_month_key()
+        stmt = select(
+            _ai_usage_meters_table.c.estimated_cost_vnd,
+            _ai_usage_meters_table.c.total_cost_vnd,
+        ).where(_ai_usage_meters_table.c.year_month == month)
+        try:
+            with eng.connect() as conn:
+&gt;               row = conn.execute(stmt).first()
+                      ^^^^^^^^^^^^^^^^^^
+
+app\repositories\copilot_repository.py:972: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506323840; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B846B0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError
+
+During handling of the above exception, another exception occurred:
+
+self = &lt;sqlalchemy.engine.base.Connection object at 0x0000020503B8D490&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B85BF0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506323220; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B85BF0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+    def test_ops06_a01_monthly_cap_holds_third_call_without_calling_llm():
+        """TC-OPS06-01/02: trần tháng = 2 -&gt; lượt 3 HOLD (BUDGET_EXHAUSTED), LLM chỉ gọi 2 lần, có fallback thủ công."""
+        calls: list = []
+&gt;       pkgs = [_run(ticket_id=f"qa-month-{i}", caller=_ok_llm(calls), cap=2) for i in range(3)]
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_crm104_ops06_token_call_budget_limits.py:71: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_crm104_ops06_token_call_budget_limits.py:42: in _run
+    return asyncio.run(
+C:\Program Files\Python313\Lib\asyncio\runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\base_events.py:725: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2545: in run_copilot_pipeline
+    used_monthly_cost_vnd = copilot_repository.get_monthly_estimated_cost_vnd(db)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\repositories\copilot_repository.py:976: in get_monthly_estimated_cost_vnd
+    row = conn.execute(stmt).first()
+          ^^^^^^^^^^^^^^^^^^
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506323220; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B85BF0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError</failure></testcase><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_a02_package_cap_two_calls_per_package" time="0.041"><failure message="sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist&#10;LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...&#10;               ^&#10;&#10;[SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd &#10;FROM ai_usage_meters &#10;WHERE ai_usage_meters.year_month = %(year_month_1)s]&#10;[parameters: {'year_month_1': '2026-12'}]&#10;(Background on this error at: https://sqlalche.me/e/21/f405)">self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604EF90&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B85370&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613FAE0; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B85370&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+db = None
+
+    def get_monthly_estimated_cost_vnd(db: Optional[Any] = None) -&gt; float:
+        """Đọc trực tiếp tổng chi phí VND ước tính (`estimated_cost_vnd`) đã dùng trong tháng từ `ai_usage_meters`."""
+        eng = _ensure_usage_meter_tables(db)
+        month = _current_month_key()
+        stmt = select(
+            _ai_usage_meters_table.c.estimated_cost_vnd,
+            _ai_usage_meters_table.c.total_cost_vnd,
+        ).where(_ai_usage_meters_table.c.year_month == month)
+        try:
+            with eng.connect() as conn:
+&gt;               row = conn.execute(stmt).first()
+                      ^^^^^^^^^^^^^^^^^^
+
+app\repositories\copilot_repository.py:972: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613FAE0; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B85370&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError
+
+During handling of the above exception, another exception occurred:
+
+self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604FDD0&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020505F21E10&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613F840; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020505F21E10&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+    def test_ops06_a02_package_cap_two_calls_per_package():
+        """TC-OPS06-03: một gói gọi quá 2 lượt -&gt; lượt 3 HOLD (PACKAGE_CALL_CAP_EXCEEDED)."""
+        calls: list = []
+        for _ in range(2):
+&gt;           _run(ticket_id="qa-pkg-cap", caller=_ok_llm(calls))
+
+tests\test_crm104_ops06_token_call_budget_limits.py:87: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_crm104_ops06_token_call_budget_limits.py:42: in _run
+    return asyncio.run(
+C:\Program Files\Python313\Lib\asyncio\runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\base_events.py:725: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2545: in run_copilot_pipeline
+    used_monthly_cost_vnd = copilot_repository.get_monthly_estimated_cost_vnd(db)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\repositories\copilot_repository.py:976: in get_monthly_estimated_cost_vnd
+    row = conn.execute(stmt).first()
+          ^^^^^^^^^^^^^^^^^^
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613F840; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020505F21E10&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError</failure></testcase><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_a03_over_8000_chars_holds_instead_of_silent_truncation" time="0.072"><failure message="sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist&#10;LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...&#10;               ^&#10;&#10;[SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd &#10;FROM ai_usage_meters &#10;WHERE ai_usage_meters.year_month = %(year_month_1)s]&#10;[parameters: {'year_month_1': '2026-12'}]&#10;(Background on this error at: https://sqlalche.me/e/21/f405)">self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604ED50&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B85AE0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506323840; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B85AE0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+db = None
+
+    def get_monthly_estimated_cost_vnd(db: Optional[Any] = None) -&gt; float:
+        """Đọc trực tiếp tổng chi phí VND ước tính (`estimated_cost_vnd`) đã dùng trong tháng từ `ai_usage_meters`."""
+        eng = _ensure_usage_meter_tables(db)
+        month = _current_month_key()
+        stmt = select(
+            _ai_usage_meters_table.c.estimated_cost_vnd,
+            _ai_usage_meters_table.c.total_cost_vnd,
+        ).where(_ai_usage_meters_table.c.year_month == month)
+        try:
+            with eng.connect() as conn:
+&gt;               row = conn.execute(stmt).first()
+                      ^^^^^^^^^^^^^^^^^^
+
+app\repositories\copilot_repository.py:972: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506323840; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B85AE0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError
+
+During handling of the above exception, another exception occurred:
+
+self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604E5D0&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B859D0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020504E68900; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B859D0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+    def test_ops06_a03_over_8000_chars_holds_instead_of_silent_truncation():
+        """TC-OPS06-04: &gt; 8.000 ký tự -&gt; HOLD CONTEXT_CAP_EXCEEDED, LLM không được gọi, không cắt cụt âm thầm."""
+        calls: list = []
+&gt;       pkg = _run(description=_padded(8050), ticket_id="qa-long", caller=_ok_llm(calls))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_crm104_ops06_token_call_budget_limits.py:98: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_crm104_ops06_token_call_budget_limits.py:42: in _run
+    return asyncio.run(
+C:\Program Files\Python313\Lib\asyncio\runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\base_events.py:725: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2431: in run_copilot_pipeline
+    hold_cost = _bounded_hold_cost(input_tokens, 0)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2408: in _bounded_hold_cost
+    used_now = copilot_repository.get_monthly_estimated_cost_vnd(db)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\repositories\copilot_repository.py:976: in get_monthly_estimated_cost_vnd
+    row = conn.execute(stmt).first()
+          ^^^^^^^^^^^^^^^^^^
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020504E68900; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020503B859D0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError</failure></testcase><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_a04_boundary_8000_unicode_characters[7999-False]" time="0.045"><failure message="sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist&#10;LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...&#10;               ^&#10;&#10;[SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd &#10;FROM ai_usage_meters &#10;WHERE ai_usage_meters.year_month = %(year_month_1)s]&#10;[parameters: {'year_month_1': '2026-12'}]&#10;(Background on this error at: https://sqlalche.me/e/21/f405)">self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604DA90&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659AAD0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x00000205060C5A80; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659AAD0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+db = None
+
+    def get_monthly_estimated_cost_vnd(db: Optional[Any] = None) -&gt; float:
+        """Đọc trực tiếp tổng chi phí VND ước tính (`estimated_cost_vnd`) đã dùng trong tháng từ `ai_usage_meters`."""
+        eng = _ensure_usage_meter_tables(db)
+        month = _current_month_key()
+        stmt = select(
+            _ai_usage_meters_table.c.estimated_cost_vnd,
+            _ai_usage_meters_table.c.total_cost_vnd,
+        ).where(_ai_usage_meters_table.c.year_month == month)
+        try:
+            with eng.connect() as conn:
+&gt;               row = conn.execute(stmt).first()
+                      ^^^^^^^^^^^^^^^^^^
+
+app\repositories\copilot_repository.py:972: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x00000205060C5A80; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659AAD0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError
+
+During handling of the above exception, another exception occurred:
+
+self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604C710&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020506599F20&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506074E40; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020506599F20&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+length = 7999, expect_hold = False
+
+    @pytest.mark.parametrize(
+        "length, expect_hold",
+        [(7999, False), (8000, False), (8001, True)],
+    )
+    def test_ops06_a04_boundary_8000_unicode_characters(length, expect_hold):
+        """TC-OPS06-05: biên 8.000 ký tự Unicode (có dấu tiếng Việt, tính ký tự chứ không tính byte)."""
+        text = _padded(length)
+        assert len(text) == length and len(text.encode("utf-8")) &gt; length  # đúng là có ký tự đa byte
+        calls: list = []
+&gt;       pkg = _run(description=text, ticket_id=f"qa-boundary-{length}", caller=_ok_llm(calls))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_crm104_ops06_token_call_budget_limits.py:115: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_crm104_ops06_token_call_budget_limits.py:42: in _run
+    return asyncio.run(
+C:\Program Files\Python313\Lib\asyncio\runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\base_events.py:725: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2545: in run_copilot_pipeline
+    used_monthly_cost_vnd = copilot_repository.get_monthly_estimated_cost_vnd(db)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\repositories\copilot_repository.py:976: in get_monthly_estimated_cost_vnd
+    row = conn.execute(stmt).first()
+          ^^^^^^^^^^^^^^^^^^
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506074E40; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020506599F20&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError</failure></testcase><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_a04_boundary_8000_unicode_characters[8000-False]" time="0.130"><failure message="sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist&#10;LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...&#10;               ^&#10;&#10;[SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd &#10;FROM ai_usage_meters &#10;WHERE ai_usage_meters.year_month = %(year_month_1)s]&#10;[parameters: {'year_month_1': '2026-12'}]&#10;(Background on this error at: https://sqlalche.me/e/21/f405)">self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604E690&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659ACF0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050614E500; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659ACF0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+db = None
+
+    def get_monthly_estimated_cost_vnd(db: Optional[Any] = None) -&gt; float:
+        """Đọc trực tiếp tổng chi phí VND ước tính (`estimated_cost_vnd`) đã dùng trong tháng từ `ai_usage_meters`."""
+        eng = _ensure_usage_meter_tables(db)
+        month = _current_month_key()
+        stmt = select(
+            _ai_usage_meters_table.c.estimated_cost_vnd,
+            _ai_usage_meters_table.c.total_cost_vnd,
+        ).where(_ai_usage_meters_table.c.year_month == month)
+        try:
+            with eng.connect() as conn:
+&gt;               row = conn.execute(stmt).first()
+                      ^^^^^^^^^^^^^^^^^^
+
+app\repositories\copilot_repository.py:972: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050614E500; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659ACF0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError
+
+During handling of the above exception, another exception occurred:
+
+self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604D6D0&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659BF00&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050614D620; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659BF00&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+length = 8000, expect_hold = False
+
+    @pytest.mark.parametrize(
+        "length, expect_hold",
+        [(7999, False), (8000, False), (8001, True)],
+    )
+    def test_ops06_a04_boundary_8000_unicode_characters(length, expect_hold):
+        """TC-OPS06-05: biên 8.000 ký tự Unicode (có dấu tiếng Việt, tính ký tự chứ không tính byte)."""
+        text = _padded(length)
+        assert len(text) == length and len(text.encode("utf-8")) &gt; length  # đúng là có ký tự đa byte
+        calls: list = []
+&gt;       pkg = _run(description=text, ticket_id=f"qa-boundary-{length}", caller=_ok_llm(calls))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_crm104_ops06_token_call_budget_limits.py:115: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_crm104_ops06_token_call_budget_limits.py:42: in _run
+    return asyncio.run(
+C:\Program Files\Python313\Lib\asyncio\runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\base_events.py:725: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2545: in run_copilot_pipeline
+    used_monthly_cost_vnd = copilot_repository.get_monthly_estimated_cost_vnd(db)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\repositories\copilot_repository.py:976: in get_monthly_estimated_cost_vnd
+    row = conn.execute(stmt).first()
+          ^^^^^^^^^^^^^^^^^^
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050614D620; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659BF00&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError</failure></testcase><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_a04_boundary_8000_unicode_characters[8001-True]" time="0.122"><failure message="sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist&#10;LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...&#10;               ^&#10;&#10;[SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd &#10;FROM ai_usage_meters &#10;WHERE ai_usage_meters.year_month = %(year_month_1)s]&#10;[parameters: {'year_month_1': '2026-12'}]&#10;(Background on this error at: https://sqlalche.me/e/21/f405)">self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604DE50&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659B570&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613EF80; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659B570&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+db = None
+
+    def get_monthly_estimated_cost_vnd(db: Optional[Any] = None) -&gt; float:
+        """Đọc trực tiếp tổng chi phí VND ước tính (`estimated_cost_vnd`) đã dùng trong tháng từ `ai_usage_meters`."""
+        eng = _ensure_usage_meter_tables(db)
+        month = _current_month_key()
+        stmt = select(
+            _ai_usage_meters_table.c.estimated_cost_vnd,
+            _ai_usage_meters_table.c.total_cost_vnd,
+        ).where(_ai_usage_meters_table.c.year_month == month)
+        try:
+            with eng.connect() as conn:
+&gt;               row = conn.execute(stmt).first()
+                      ^^^^^^^^^^^^^^^^^^
+
+app\repositories\copilot_repository.py:972: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613EF80; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659B570&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError
+
+During handling of the above exception, another exception occurred:
+
+self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604D850&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659ABE0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613E7A0; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659ABE0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+length = 8001, expect_hold = True
+
+    @pytest.mark.parametrize(
+        "length, expect_hold",
+        [(7999, False), (8000, False), (8001, True)],
+    )
+    def test_ops06_a04_boundary_8000_unicode_characters(length, expect_hold):
+        """TC-OPS06-05: biên 8.000 ký tự Unicode (có dấu tiếng Việt, tính ký tự chứ không tính byte)."""
+        text = _padded(length)
+        assert len(text) == length and len(text.encode("utf-8")) &gt; length  # đúng là có ký tự đa byte
+        calls: list = []
+&gt;       pkg = _run(description=text, ticket_id=f"qa-boundary-{length}", caller=_ok_llm(calls))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_crm104_ops06_token_call_budget_limits.py:115: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_crm104_ops06_token_call_budget_limits.py:42: in _run
+    return asyncio.run(
+C:\Program Files\Python313\Lib\asyncio\runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\base_events.py:725: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2431: in run_copilot_pipeline
+    hold_cost = _bounded_hold_cost(input_tokens, 0)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2408: in _bounded_hold_cost
+    used_now = copilot_repository.get_monthly_estimated_cost_vnd(db)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\repositories\copilot_repository.py:976: in get_monthly_estimated_cost_vnd
+    row = conn.execute(stmt).first()
+          ^^^^^^^^^^^^^^^^^^
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613E7A0; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659ABE0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError</failure></testcase><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_a05_failed_and_held_jobs_are_counted" time="0.086"><failure message="sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist&#10;LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...&#10;               ^&#10;&#10;[SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd &#10;FROM ai_usage_meters &#10;WHERE ai_usage_meters.year_month = %(year_month_1)s]&#10;[parameters: {'year_month_1': '2026-12'}]&#10;(Background on this error at: https://sqlalche.me/e/21/f405)">self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604D6D0&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020505F23CE0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506323060; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020505F23CE0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+db = None
+
+    def get_monthly_estimated_cost_vnd(db: Optional[Any] = None) -&gt; float:
+        """Đọc trực tiếp tổng chi phí VND ước tính (`estimated_cost_vnd`) đã dùng trong tháng từ `ai_usage_meters`."""
+        eng = _ensure_usage_meter_tables(db)
+        month = _current_month_key()
+        stmt = select(
+            _ai_usage_meters_table.c.estimated_cost_vnd,
+            _ai_usage_meters_table.c.total_cost_vnd,
+        ).where(_ai_usage_meters_table.c.year_month == month)
+        try:
+            with eng.connect() as conn:
+&gt;               row = conn.execute(stmt).first()
+                      ^^^^^^^^^^^^^^^^^^
+
+app\repositories\copilot_repository.py:972: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506323060; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x0000020505F23CE0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError
+
+During handling of the above exception, another exception occurred:
+
+self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604C950&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659BCE0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613E5E0; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659BCE0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+    def test_ops06_a05_failed_and_held_jobs_are_counted():
+        """TC-OPS06-07/08: đếm đủ job thành công, thất bại và bị giữ; tổng khớp số lượt."""
+    
+        def failing_llm(**_kwargs):
+            raise RuntimeError("Provider 500")
+    
+&gt;       _run(ticket_id="qa-ok", caller=_ok_llm([]), cap=10)
+
+tests\test_crm104_ops06_token_call_budget_limits.py:129: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_crm104_ops06_token_call_budget_limits.py:42: in _run
+    return asyncio.run(
+C:\Program Files\Python313\Lib\asyncio\runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\base_events.py:725: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2545: in run_copilot_pipeline
+    used_monthly_cost_vnd = copilot_repository.get_monthly_estimated_cost_vnd(db)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\repositories\copilot_repository.py:976: in get_monthly_estimated_cost_vnd
+    row = conn.execute(stmt).first()
+          ^^^^^^^^^^^^^^^^^^
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x000002050613E5E0; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659BCE0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError</failure></testcase><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_a06_retries_are_metered_and_never_exceed_cap" time="0.089"><failure message="sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist&#10;LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...&#10;               ^&#10;&#10;[SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd &#10;FROM ai_usage_meters &#10;WHERE ai_usage_meters.year_month = %(year_month_1)s]&#10;[parameters: {'year_month_1': '2026-12'}]&#10;(Background on this error at: https://sqlalche.me/e/21/f405)">self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604CAD0&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659B8A0&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x00000205061212A0; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659B8A0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+db = None
+
+    def get_monthly_estimated_cost_vnd(db: Optional[Any] = None) -&gt; float:
+        """Đọc trực tiếp tổng chi phí VND ước tính (`estimated_cost_vnd`) đã dùng trong tháng từ `ai_usage_meters`."""
+        eng = _ensure_usage_meter_tables(db)
+        month = _current_month_key()
+        stmt = select(
+            _ai_usage_meters_table.c.estimated_cost_vnd,
+            _ai_usage_meters_table.c.total_cost_vnd,
+        ).where(_ai_usage_meters_table.c.year_month == month)
+        try:
+            with eng.connect() as conn:
+&gt;               row = conn.execute(stmt).first()
+                      ^^^^^^^^^^^^^^^^^^
+
+app\repositories\copilot_repository.py:972: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x00000205061212A0; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659B8A0&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError
+
+During handling of the above exception, another exception occurred:
+
+self = &lt;sqlalchemy.engine.base.Connection object at 0x000002050604FB90&gt;
+dialect = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659BF00&gt;
+statement = &lt;sqlalchemy.dialects.postgresql.base.PGCompiler object at 0x0000020503B9CF50&gt;
+parameters = [{'year_month_1': '2026-12'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -&gt; CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                self._log_parameters(
+                    effective_parameters, stats, ismulti=context.executemany
+                )
+    
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+&gt;                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506120120; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659BF00&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       psycopg2.errors.UndefinedColumn: column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: UndefinedColumn
+
+The above exception was the direct cause of the following exception:
+
+    def test_ops06_a06_retries_are_metered_and_never_exceed_cap():
+        """TC-OPS06-09: nếu LLM trả đầu ra quá dài, retry phải được đếm và tổng lượt của gói không vượt 2."""
+        calls: list = []
+    
+        def too_long_llm(**_kwargs):
+            calls.append(1)
+            return "từ " * 400  # quá 180 từ -&gt; engine yêu cầu rút gọn rồi gọi lại
+    
+&gt;       pkg = _run(ticket_id="qa-retry", caller=too_long_llm, cap=10)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_crm104_ops06_token_call_budget_limits.py:149: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_crm104_ops06_token_call_budget_limits.py:42: in _run
+    return asyncio.run(
+C:\Program Files\Python313\Lib\asyncio\runners.py:195: in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\runners.py:118: in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Program Files\Python313\Lib\asyncio\base_events.py:725: in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+app\services\copilot_engine.py:2545: in run_copilot_pipeline
+    used_monthly_cost_vnd = copilot_repository.get_monthly_estimated_cost_vnd(db)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\repositories\copilot_repository.py:976: in get_monthly_estimated_cost_vnd
+    row = conn.execute(stmt).first()
+          ^^^^^^^^^^^^^^^^^^
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1494: in execute
+    return meth(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\sql\elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1868: in _execute_context
+    return self._exec_single_context(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGDialect_psycopg2 object at 0x0000020503C13390&gt;
+cursor = &lt;cursor object at 0x0000020506120120; closed: -1&gt;
+statement = 'SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd \nFROM ai_usage_meters \nWHERE ai_usage_meters.year_month = %(year_month_1)s'
+parameters = {'year_month_1': '2026-12'}
+context = &lt;sqlalchemy.dialects.postgresql.psycopg2.PGExecutionContext_psycopg2 object at 0x000002050659BF00&gt;
+
+    def do_execute(self, cursor, statement, parameters, context=None):
+&gt;       cursor.execute(statement, parameters)
+E       sqlalchemy.exc.ProgrammingError: (psycopg2.errors.UndefinedColumn) column ai_usage_meters.estimated_cost_vnd does not exist
+E       LINE 1: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.t...
+E                      ^
+E       
+E       [SQL: SELECT ai_usage_meters.estimated_cost_vnd, ai_usage_meters.total_cost_vnd 
+E       FROM ai_usage_meters 
+E       WHERE ai_usage_meters.year_month = %(year_month_1)s]
+E       [parameters: {'year_month_1': '2026-12'}]
+E       (Background on this error at: https://sqlalche.me/e/21/f405)
+
+C:\Users\Admin\AppData\Roaming\Python\Python313\site-packages\sqlalchemy\engine\default.py:1192: ProgrammingError</failure></testcase><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_b01_api_hold_contract_when_budget_is_zero" time="8.960" /><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_b02_api_context_cap_hold_does_not_truncate" time="0.193" /><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_b03_real_api_calls_count_toward_monthly_budget" time="0.398" /><testcase classname="tests.test_crm104_ops06_token_call_budget_limits" name="test_ops06_b04_counters_survive_process_restart" time="0.419" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_pdf_text_has_no_internal_notes_emails_or_internal_ids" time="9.348" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_pdf_metadata_and_hidden_content_are_clean" time="0.516" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_unresolved_placeholders_do_not_reach_customer" time="0.710" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_export_does_not_contain_other_case_content" time="1.049" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_recipient_change_after_approval_blocks_export" time="1.417" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_evidence_source_revoked_after_approval_blocks_export" time="0.446" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_changed_text_after_approval_blocks_export" time="0.362" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_new_note_after_approval_blocks_export" time="0.434" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_changed_device_after_approval_blocks_export" time="0.463" /><testcase classname="tests.test_crm104_ops07_export_integrity" name="test_ops07_expired_approval_blocks_export" time="0.944" /><testcase classname="tests.test_crm129_expiry_and_pdf_font" name="test_expiry_skips_weekend[approved0-expected_expiry0-Th\u1ee9 N\u0103m -&gt; th\u1ee9 S\xe1u]" time="0.001" /><testcase classname="tests.test_crm129_expiry_and_pdf_font" name="test_expiry_skips_weekend[approved1-expected_expiry1-Th\u1ee9 S\xe1u -&gt; th\u1ee9 Hai (b\u1ecf qua T7, CN)]" time="0.001" /><testcase classname="tests.test_crm129_expiry_and_pdf_font" name="test_expiry_skips_weekend[approved2-expected_expiry2-Th\u1ee9 B\u1ea3y -&gt; th\u1ee9 Hai]" time="0.000" /><testcase classname="tests.test_crm129_expiry_and_pdf_font" name="test_expiry_skips_weekend[approved3-expected_expiry3-Ch\u1ee7 nh\u1eadt -&gt; th\u1ee9 Hai]" time="0.001" /><testcase classname="tests.test_crm129_expiry_and_pdf_font" name="test_expiry_skips_weekend[approved4-expected_expiry4-Th\u1ee9 S\xe1u 23:59:59 gi\u1eef nguy\xean gi\u1edd]" time="0.001" /><testcase classname="tests.test_crm129_expiry_and_pdf_font" name="test_friday_approval_still_valid_on_sunday_and_expired_after_monday_deadline" time="0.000" /><testcase classname="tests.test_crm129_expiry_and_pdf_font" name="test_pdf_vietnamese_text_is_extractable_with_diacritics" time="6.401" /><testcase classname="tests.test_crm129_expiry_and_pdf_font" name="test_pdf_embeds_unicode_font_not_helvetica_fallback" time="1.236" /><testcase classname="tests.test_crm129_citation_resync" name="test_reapprove_resyncs_locked_source_versions" time="7.649" /><testcase classname="tests.test_crm129_drift_403_killswitch" name="test_revocation_returns_403_for_pending_and_approved" time="7.137" /><testcase classname="tests.test_crm129_drift_403_killswitch" name="test_source_version_drift_blocks_export_409_then_reapprove_recovers" time="1.230" /><testcase classname="tests.test_crm129_drift_403_killswitch" name="test_kill_switch_requires_admin_and_reason" time="0.099" /><testcase classname="tests.test_crm129_drift_403_killswitch" name="test_kill_switch_blocks_ai_generation_and_writes_audit_log" time="0.968" /></testsuite></testsuites>
