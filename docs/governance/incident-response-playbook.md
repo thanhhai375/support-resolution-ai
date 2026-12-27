@@ -1,5 +1,7 @@
 # Playbook ứng phó sự cố SongNhat Copilot
 
+**Build chốt** [`256932e982932eebb5688999cf13d9786d5fa0d9`](https://github.com/thanhhai375/support-resolution-ai/commit/256932e982932eebb5688999cf13d9786d5fa0d9) · `develop-from-main`
+
 **Phụ trách tài liệu** Từ Minh Von (Governance / Docs)
 
 **Phạm vi** SEC 07, SEC 08 và Mục 9 của SongNhat Vietnam Support Resolution Copilot RFP. Liên quan đến bảo mật dữ liệu và kiểm soát an toàn, phê duyệt, xuất bản nháp và bằng chứng hành động.
@@ -40,6 +42,20 @@ Ví dụ nhà cung cấp tiếp nhận và biết nghi vấn lúc **16:30 ngày 
 6. **Khắc phục và kiểm chứng.** Ghi nguyên nhân gốc, thời gian/phạm vi và bản sửa hoặc rollback được duyệt. Tái kiểm bằng dữ liệu được phép gồm phân quyền theo ca và người nhận, nguồn/revision, thu hồi in-flight, link/cache cũ, chặn bypass, kiểm tra nội dung xuất và luồng chuyển cấp an toàn theo loại sự cố. Kiểm thử kịch bản hợp lệ bên cạnh kịch bản chặn.
 7. **Khôi phục và mở lại.** Nếu cần phục hồi dữ liệu, xác minh nguồn và tính toàn vẹn backup, restore trong môi trường cách ly, áp lại quyền, phát lại deletion ledger và hủy mọi phê duyệt bị ảnh hưởng trước khi mở. Kiểm tra tombstone, phiên/quyền cũ, nguồn đã rút và gói đã duyệt. Đo RTO 4 giờ hỗ trợ và RPO 24 giờ nếu áp dụng khôi phục local. Chỉ người được SongNhat ủy quyền ký mở lại sau khi bảo mật, kỹ thuật và QA xác nhận theo phạm vi. Mở hạn chế, theo dõi tái phát và giữ phương án tắt. [Runbook khôi phục](../ops/disaster-recovery-drill.md), [test backup/restore](../../backend/tests/test_crm80_backup_restore_replay.py).
 8. **Đóng và theo dõi.** Chốt timeline thực tế, phạm vi và đối tượng ảnh hưởng, kết quả cô lập, thông báo, nguyên nhân, bằng chứng kiểm thử và hành động phòng ngừa có chủ/ngày đến hạn. Đối soát sự kiện xảy ra khi dùng thủ công, cập nhật [sổ xử lý và kiểm soát thay đổi](./ai-compliance-and-processing-register.md), rà điều kiện phân loại lại AI và lưu hồ sơ theo lịch được duyệt.
+
+<a id="kill-switch"></a>
+### 3.1. Ngắt sinh AI và kiểm chứng SEC 08
+
+Dùng phiên đã xác thực qua HTTPS của môi trường xảy ra sự cố. Ghi mã sự cố thay cho dữ liệu khách trong lý do. Người chỉ huy tiếp tục theo dõi hạn thông báo **4 giờ trôi qua** theo SEC 07 trong suốt quá trình cô lập.
+
+| Bước | Người thực hiện và thao tác | Dấu hiệu cần ghi lại |
+| --- | --- | --- |
+| Xác định trạng thái | MANAGER hoặc ADMIN gọi `GET /api/v1/admin/ai-kill-switch`. Trên giao diện mở **Cấu hình AI → Cài đặt AI → Kiểm soát khẩn cấp AI**. | `control_key=ai_generation_enabled`, `enabled`, `reason`, `updated_by` và `updated_at`. Khi thiếu hàng điều khiển, API báo tắt để chặn an toàn. |
+| Tắt sinh | ADMIN gọi `PATCH /api/v1/admin/ai-kill-switch` với JSON `{"enabled":false,"reason":"INC-123 – tạm dừng sinh để kiểm tra"}`. | Đọc lại bằng GET, phải có `enabled=false`. Thiếu lý do khi tắt trả 422. Thiếu quyền trả 403. Nếu không xác nhận được trạng thái, khóa tuyến ở gateway và báo người chỉ huy. |
+| Kiểm chứng | Dùng dữ liệu thử được phép với `POST /api/copilot/analyze` và `POST /api/tickets/{ticket_id}/copilot/generate` trên ca đủ điều kiện. | Kiểm tra HTTP 503 và mã `AI_EMERGENCY_DISABLED`. Luồng analyze trả `detail.status=HOLD`. Kiểm tra riêng tác vụ đã chạy, tải PDF và liên kết cũ. Khoanh vùng tiếp nếu có đầu ra chưa chặn. |
+| Mở lại có kiểm soát | Sau bước 7, ADMIN gọi PATCH cùng đường dẫn với `{"enabled":true,"reason":"INC-123 – đã duyệt mở lại"}`, đọc lại GET và thử một ca hợp lệ. | Lưu `AI_KILL_SWITCH_TOGGLE` cho từng lần đổi, người thao tác, mốc giờ, lý do, kết quả, người phê duyệt và thời điểm kiểm tra lại. Nếu tái phát, tắt ngay và giữ quy trình thủ công. |
+
+[API quản trị](../../backend/app/api/v1/admin.py) · [Phép thử analyze](../../backend/tests/test_crm119_ai_kill_switch.py) · [Phép thử generate](../../backend/tests/test_crm136_draft_approval_metadata.py) · [Lệnh vận hành](../ops/deployment-and-operations-runbook.md#sec08).
 
 ## 4. Mẫu thông báo sơ bộ trong 4 giờ cho SongNhat
 
