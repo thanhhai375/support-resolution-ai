@@ -1,4 +1,4 @@
-import { useTranslate } from '../preferences/settings'
+import { productLabel, useSettings, useTranslate } from '../preferences/settings'
 import { useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -6,6 +6,7 @@ import WorkspaceDialog from '../components/WorkspaceDialog'
 import TicketSourceNotice from '../components/TicketSourceNotice'
 import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import { useTickets } from '../context/TicketsProvider'
+import { useDashboardSummary } from '../context/DashboardSummaryProvider'
 import TicketLiveFeedTable from '../components/TicketLiveFeedTable'
 import type { Ticket, TicketPriority } from '../types/ticket'
 import type { CreateTicketInput } from '../services/ticketService'
@@ -19,6 +20,8 @@ interface TicketListProps {
 
 export default function TicketList({ tickets, loading, onCreate }: TicketListProps) {
   const t = useTranslate()
+  const locale = useSettings().language === 'en' ? 'en-GB' : 'vi-VN'
+  const { data, status, refresh: refreshDashboardSummary } = useDashboardSummary()
   const { ticketLoadFailed, demo, ticketOptions, optionsLoading, optionsError, reloadTicketOptions, metrics, dataSource } = useTickets()
   const [creating, setCreating] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -32,6 +35,9 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
   const [formError, setFormError] = useState('')
   const [productId, setProductId] = useState('')
   const [categoryId, setCategoryId] = useState('')
+  const [serialNumber, setSerialNumber] = useState('')
+  const [firmwareVersion, setFirmwareVersion] = useState('')
+  const [intendedRecipient, setIntendedRecipient] = useState('')
   const products = ticketOptions?.products ?? []
   const categories = ticketOptions?.categories ?? []
 
@@ -47,6 +53,9 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
     description.trim() !== '' ||
     productId !== '' ||
     categoryId !== '' ||
+    serialNumber.trim() !== '' ||
+    firmwareVersion.trim() !== '' ||
+    intendedRecipient.trim() !== '' ||
     priority !== 'MEDIUM' ||
     isHazardEscalated ||
     hazardReason.trim() !== ''
@@ -63,12 +72,20 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
       if (!confirmed) return
     }
 
+    resetCreateModal()
+  }
+
+  function resetCreateModal() {
+    setFormError('')
     setTitle('')
     setCustomerName('')
     setDescription('')
     setPriority('MEDIUM')
     setProductId('')
     setCategoryId('')
+    setSerialNumber('')
+    setFirmwareVersion('')
+    setIntendedRecipient('')
     setIsHazardEscalated(false)
     setHazardReason('')
     setCreating(false)
@@ -78,13 +95,8 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
     event.preventDefault()
     if (submitting) return
 
-    if (!title.trim() || !customerName.trim()) {
-      setFormError('Vui lòng nhập tiêu đề và tên khách hàng.')
-      return
-    }
-
-    if (!productId || !categoryId) {
-      setFormError('Vui lòng chọn sản phẩm và danh mục.')
+    if (!title.trim()) {
+      setFormError('Vui lòng nhập tiêu đề ticket.')
       return
     }
 
@@ -99,20 +111,15 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
         priority,
         productId,
         categoryId,
+        serialNumber,
+        firmwareVersion,
+        intendedRecipient,
         isHazardEscalated,
         hazardReason: hazardReason.trim(),
       })
 
-      // Chỉ đóng form khi tạo ticket thành công
-      setTitle('')
-      setCustomerName('')
-      setDescription('')
-      setPriority('MEDIUM')
-      setProductId('')
-      setCategoryId('')
-      setIsHazardEscalated(false)
-      setHazardReason('')
-      setCreating(false)
+      refreshDashboardSummary()
+      resetCreateModal()
 
     } catch (error) {
       setFormError(
@@ -127,7 +134,7 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
 
   const overview = [
     { title: 'Tổng số ticket', value: metrics.total, icon: TicketIcon },
-    { title: 'Chờ duyệt', value: metrics.pendingReview, icon: Hourglass },
+    { title: 'Chờ duyệt', value: data?.kpis.pending_review_count, icon: Hourglass },
     { title: 'Có cảnh báo an toàn', value: metrics.safetyAlerts, icon: ShieldAlert },
     { title: 'Đã giải quyết', value: metrics.resolved, icon: CircleCheck },
   ]
@@ -139,11 +146,11 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
 
       <TicketSourceNotice />
       {!ticketLoadFailed && (loading || dataSource === 'api') && (
-        <dl className="workspace-metric-grid" aria-label={t("Tổng quan ticket")} aria-busy={loading}>
+        <dl className="workspace-metric-grid" aria-label={t("Tổng quan ticket")} aria-busy={loading || status === 'loading'}>
           {overview.map(({ title, value, icon: Icon }) => (
             <div className="panel workspace-metric" key={title}>
               <dt><span className="enterprise-icon"><Icon size={22} aria-hidden="true" /></span><span>{t(title)}</span></dt>
-              <dd>{loading ? '—' : value.toLocaleString('vi-VN')}</dd>
+              <dd>{loading || value == null ? '—' : value.toLocaleString(locale)}</dd>
             </div>
           ))}
         </dl>
@@ -164,11 +171,11 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
             <div className="enterprise-form-grid">
               <label className="field-label ticket-field-full">
                 {t("Tiêu đề ticket")}
-                <input data-initial-focus value={title} onChange={e => setTitle(e.target.value)} placeholder={t("Ví dụ: Biến tần báo lỗi quá dòng")} />
+                <input data-initial-focus required maxLength={255} value={title} onChange={e => setTitle(e.target.value)} placeholder={t("Ví dụ: Biến tần báo lỗi quá dòng")} />
               </label>
               <label className="field-label">
                 {t("Tên khách hàng")}
-                <input value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder={t("Nhập tên khách hàng")} />
+                <input maxLength={150} value={customerName} onChange={e => setCustomerName(e.target.value)} placeholder={t("Nhập tên khách hàng")} />
               </label>
               <label className="field-label">
                 {t("Mức độ ưu tiên")}
@@ -179,17 +186,29 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
               </label>
               <label className="field-label">
                 {t("Sản phẩm")}
-                <select value={productId} onChange={e => setProductId(e.target.value)} required disabled={!ticketOptions}>
-                  <option value="">{optionsLoading ? t('Đang tải…') : t('Chọn sản phẩm')}</option>
-                  {products.map(product => <option key={product.id} value={product.id}>{product.name}</option>)}
+                <select value={productId} onChange={e => setProductId(e.target.value)} disabled={!ticketOptions}>
+                  <option value="">{optionsLoading ? t('Đang tải…') : t('Sản phẩm mặc định')}</option>
+                  {products.map(product => <option key={product.id} value={product.id}>{productLabel(product.name, t)}</option>)}
                 </select>
               </label>
               <label className="field-label">
                 {t("Danh mục yêu cầu")}
-                <select value={categoryId} onChange={e => setCategoryId(e.target.value)} required disabled={!ticketOptions}>
-                  <option value="">{optionsLoading ? t('Đang tải…') : t('Chọn danh mục')}</option>
+                <select value={categoryId} onChange={e => setCategoryId(e.target.value)} disabled={!ticketOptions}>
+                  <option value="">{optionsLoading ? t('Đang tải…') : t('Danh mục mặc định')}</option>
                   {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
                 </select>
+              </label>
+              <label className="field-label">
+                {t("Số sê-ri")}
+                <input name="serial_number" maxLength={150} value={serialNumber} onChange={e => setSerialNumber(e.target.value)} />
+              </label>
+              <label className="field-label">
+                {t("Phiên bản firmware")}
+                <input name="firmware_version" maxLength={100} value={firmwareVersion} onChange={e => setFirmwareVersion(e.target.value)} />
+              </label>
+              <label className="field-label ticket-field-full">
+                {t("Người nhận dự kiến")}
+                <input name="intended_recipient" maxLength={255} value={intendedRecipient} onChange={e => setIntendedRecipient(e.target.value)} />
               </label>
               <label className="field-label ticket-field-full">
                 {t("Mô tả")}
@@ -228,7 +247,7 @@ export default function TicketList({ tickets, loading, onCreate }: TicketListPro
 
             <div className="form-actions enterprise-dialog-actions">
               <button type="button" className="secondary-button" onClick={closeCreateModal} disabled={submitting}>{t("Hủy")}</button>
-              <button type="submit" className="primary-button" disabled={!products.length || !categories.length || submitting}><Plus size={17} aria-hidden="true" /> {submitting ? t('Đang tạo…') : t('Tạo ticket')}</button>
+              <button type="submit" className="primary-button" disabled={submitting}><Plus size={17} aria-hidden="true" /> {submitting ? t('Đang tạo…') : t('Tạo ticket')}</button>
             </div>
           </form>
       </WorkspaceDialog>

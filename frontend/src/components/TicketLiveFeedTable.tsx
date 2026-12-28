@@ -1,15 +1,15 @@
-import { useSettings, useTranslate } from '../preferences/settings'
+import { productLabel, useSettings, useTranslate } from '../preferences/settings'
 import { useMemo, useState, type SyntheticEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import type { Ticket, TicketStatus } from '../types/ticket'
-import { isEscalatedStatus, isResolvedStatus, ticketPriorityLabels, ticketStatusLabels } from '../types/ticket'
+import { isEscalatedStatus, ticketPriorityLabels, ticketStatusLabels } from '../types/ticket'
 import { ArrowDown, ChevronLeft, ChevronRight, Search, RotateCcw, ShieldAlert, SlidersHorizontal } from 'lucide-react'
 
 import WorkspaceState from './WorkspaceState'
 import { TicketPriorityBadge, TicketStatusBadge } from './TicketBadge'
 import { useTickets } from '../context/TicketsProvider'
 
-const filterStatuses: TicketStatus[] = ['PENDING_REVIEW', 'PROCESSING', 'HAZARD_ESCALATED', 'RESOLVED', 'CLOSED']
+const filterStatuses: TicketStatus[] = ['OPEN', 'PENDING_REVIEW', 'PROCESSING', 'HAZARD_ESCALATED', 'RESOLVED', 'CLOSED']
 const pageSizes = [7, 15, 25]
 
 function updateTitleTooltip({ currentTarget }: SyntheticEvent<HTMLButtonElement>) {
@@ -34,16 +34,15 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
   const [pageSize, setPageSize] = useState(pageSizes[0])
 
   const filtered = useMemo(() => tickets.filter(ticket => {
-    const text = `${ticket.id} ${ticket.title} ${ticket.customerName} ${ticket.device}`.toLocaleLowerCase('vi')
+    const text = `${ticket.id} ${ticket.title} ${ticket.customerName} ${ticket.device} ${productLabel(ticket.device, t)}`.toLocaleLowerCase('vi')
     const matchesStatus = status === 'ALL' || ticket.status === status
-      || (status === 'RESOLVED' && isResolvedStatus(ticket.status))
       || (status === 'HAZARD_ESCALATED' && isEscalatedStatus(ticket.status))
       || (status === 'SAFETY_ALERT' && ticket.safetyLabel)
     return text.includes(keyword.trim().toLocaleLowerCase('vi'))
       && matchesStatus
       && (priority === 'ALL' || ticket.priority === priority)
       && (device === 'ALL' || (demo ? ticket.device : ticket.productId) === device)
-  }), [tickets, keyword, status, priority, device, demo])
+  }), [tickets, keyword, status, priority, device, demo, t])
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize))
   const currentPage = Math.min(page, pageCount)
@@ -110,7 +109,7 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
       <label className="field-label">{t("Thiết bị")}
         <select aria-label={t("Lọc thiết bị")} value={device} disabled={!devices.length} onChange={event => { setDevice(event.target.value); setPage(1) }}>
         <option value="ALL">{!demo && optionsLoading ? t('Đang tải thiết bị…') : t('Tất cả thiết bị')}</option>
-        {devices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        {devices.map(item => <option key={item.id} value={item.id}>{productLabel(item.name, t)}</option>)}
       </select></label>
           <button
             type="button"
@@ -176,7 +175,7 @@ export default function TicketLiveFeedTable({ tickets, loading, loadFailed, onSe
                     </button>
                     <small className="crm22-customer">{ticket.customerName}</small>
                   </td>
-                  <td>{getDeviceLabel(ticket)}</td>
+                  <td>{productLabel(getDeviceLabel(ticket), t)}</td>
                   <td><TicketStatusBadge status={ticket.status} /></td>
                   <td><TicketPriorityBadge priority={ticket.priority} /></td>
 

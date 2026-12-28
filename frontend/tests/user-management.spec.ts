@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
-const admin = { id: 'admin-id', email: 'admin@company.com', full_name: 'Quản trị CRM', role: 'administrator' }
-const engineer = { id: 'engineer-id', email: 'engineer@company.com', full_name: 'Kỹ sư CRM', role: 'technical_approver' }
+const admin = { id: 'admin-id', email: 'admin@company.com', full_name: 'Quản trị CRM', role: 'ADMIN', legacy_role: 'administrator', is_protected: true }
+const engineer = { id: 'engineer-id', email: 'engineer@company.com', full_name: 'Kỹ sư CRM', role: 'ENGINEER', legacy_role: 'technical_approver', is_protected: false }
 
 async function signInAsAdmin(page: Page) {
   const payload = Buffer.from(JSON.stringify({
@@ -15,6 +15,8 @@ async function signInAsAdmin(page: Page) {
 
 test('account actions update the real-data view and survive a reload', async ({ page }) => {
   await signInAsAdmin(page)
+  let refreshes = 0
+  await page.route('**/api/v1/dashboard/summary', route => { refreshes++; return route.fulfill({ status: 204 }) })
   const users = [admin, engineer]
   const revocations = new Set([engineer.email.toUpperCase()])
 
@@ -26,9 +28,9 @@ test('account actions update the real-data view and survive a reload', async ({ 
     const { password, ...account } = route.request().postDataJSON()
     expect(password).toBe('Password123')
     expect(account).toEqual({ full_name: 'Nhân viên CRM', email: 'staff@company.com', role: 'support_agent' })
-    const created = { ...account, id: 'staff-id' }
-    users.push(created)
-    await route.fulfill({ status: 201, json: created })
+    const created = { ...account, id: 'staff-id', is_protected: false }
+    users.push({ ...created, role: 'STAFF', legacy_role: account.role })
+    await route.fulfill({ status: 201, json: { ...account, id: created.id } })
   })
   await page.route('**/api/auth/revocations', async route => {
     if (route.request().method() === 'GET') {
@@ -59,7 +61,7 @@ test('account actions update the real-data view and survive a reload', async ({ 
   await expect(adminRow).toContainText('Được bảo vệ')
   await expect(adminRow.getByRole('button')).toHaveCount(0)
   await expect(engineerRow).toContainText('Đã vô hiệu hóa')
-  await expect(engineerRow.getByRole('button', { name: /Thay đổi vai trò/ })).toBeDisabled()
+  await expect(engineerRow.getByRole('button', { name: /Thay đổi vai trò/ })).toBeEnabled()
 
   await page.getByRole('searchbox').fill('engineer@')
   await page.getByLabel('Lọc theo vai trò').selectOption('ENGINEER')
@@ -73,10 +75,12 @@ test('account actions update the real-data view and survive a reload', async ({ 
   await expect(engineerRow).toContainText('Đang hoạt động')
   await expect(page.getByText('Đã kích hoạt lại tài khoản engineer@company.com.')).toBeVisible()
 
+  await expect.poll(() => refreshes).toBe(2)
   await engineerRow.getByRole('button', { name: /Vô hiệu hóa tài khoản/ }).click()
   await dialog.getByRole('button', { name: 'Vô hiệu hóa', exact: true }).click()
   await expect(engineerRow).toContainText('Đã vô hiệu hóa')
 
+  await expect.poll(() => refreshes).toBe(3)
   await page.getByRole('button', { name: 'Tạo tài khoản', exact: true }).click()
   await dialog.getByLabel('Họ và tên').fill('Nhân viên CRM')
   await dialog.getByLabel('Email').fill('staff@company.com')
@@ -107,4 +111,60 @@ test('revocation load errors hide unauthoritative account status and allow retry
   await page.getByRole('button', { name: 'Thử lại' }).click()
   await expect(page.getByText('Chưa có tài khoản')).toBeVisible()
   await expect(page.getByText('Hiển thị 0/0 tài khoản')).toBeVisible()
+})
+
+test('role PATCH requires confirmation, protects self and protected users, and refreshes only after success', async ({ page }) => {
+  await signInAsAdmin(page)
+  const protectedUser = { ...engineer, id: 'locked', full_name: 'QA Protected', email: 'locked@example.test', is_protected: true }
+  const target = { ...engineer }
+  let attempts = 0
+  let summaries = 0
+  let budgets = 0
+  await page.route('**/api/v1/dashboard/summary', route => { summaries++; return route.fulfill({ status: 204 }) })
+  await page.route('**/api/v1/copilot/budget', route => {
+    budgets++
+    return route.fulfill({ json: {
+      year_month: '2026-12', package_count: 7, max_monthly_packages: 800,
+      total_calls: 8, max_monthly_calls: 1600, estimated_cost_vnd: 0, max_monthly_cost_vnd: 800000,
+    } })
+  })
+  await page.route('**/api/auth/users', route => route.fulfill({ json: [
+    { ...admin, is_protected: false }, protectedUser, target,
+  ] }))
+  await page.route('**/api/auth/revocations', route => route.fulfill({ json: { users: [], sources: [], cases: [] } }))
+  await page.route('**/api/auth/users/*', route => {
+    expect(route.request().method()).toBe('PATCH')
+    expect(new URL(route.request().url()).pathname).toBe('/api/auth/users/' + engineer.id)
+    expect(route.request().postDataJSON()).toEqual({ role: 'MANAGER' })
+    if (++attempts === 1) return route.fulfill({ status: 403, json: {} })
+    target.role = 'MANAGER'
+    target.legacy_role = 'knowledge_steward'
+    return route.fulfill({ json: target })
+  })
+  await page.goto('/user-management')
+  for (const name of [/Quản trị CRM/, /QA Protected/]) {
+    const row = page.getByRole('row', { name })
+    await expect(row).toContainText('Được bảo vệ')
+    await expect(row.getByRole('button')).toHaveCount(0)
+  }
+  const managers = page.locator('.user-role-summary dl > div').filter({ hasText: 'Người quản trị tri thức' }).locator('dd')
+  const row = page.getByRole('row', { name: /Kỹ sư CRM/ })
+  await expect(managers).toHaveText('0')
+  await row.getByRole('button', { name: /Thay đổi vai trò/ }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Vai trò mới').selectOption('MANAGER')
+  await dialog.getByRole('button', { name: 'Lưu thay đổi' }).click()
+  await expect(dialog).toContainText('Xác nhận đổi vai trò?')
+  expect(attempts).toBe(0)
+  const confirm = dialog.getByRole('button', { name: 'Xác nhận', exact: true })
+  await confirm.click()
+  await expect(dialog.getByRole('alert')).toContainText('Chỉ ADMIN')
+  await expect(page.getByText(/Đã đổi vai trò của/)).toHaveCount(0)
+  await expect(managers).toHaveText('0')
+  expect([summaries, budgets]).toEqual([1, 1])
+  await confirm.click()
+  await expect(page.getByText('Đã đổi vai trò của engineer@company.com.')).toBeVisible()
+  await expect(row).toContainText('Người quản trị tri thức')
+  await expect(managers).toHaveText('1')
+  await expect.poll(() => [attempts, summaries, budgets]).toEqual([2, 2, 2])
 })

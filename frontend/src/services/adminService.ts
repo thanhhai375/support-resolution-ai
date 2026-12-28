@@ -3,16 +3,13 @@ const killSwitchPath = '/api/v1/admin/ai-kill-switch'
 const exportPath = '/api/v1/admin/exit-export'
 
 const budgetCounters = [
-  'total_calls', 'call_count', 'package_count', 'success_calls', 'failed_calls',
-  'retry_calls', 'hold_calls', 'input_tokens', 'output_tokens', 'total_tokens',
-  'max_monthly_calls', 'max_monthly_packages', 'remaining_calls', 'remaining_packages',
+  'total_calls', 'package_count', 'max_monthly_calls', 'max_monthly_packages',
 ] as const
 
 export type CopilotBudget = Record<typeof budgetCounters[number], number> & {
-  month: string
   year_month: string
-  by_status: Record<string, number>
-  is_budget_exhausted: boolean
+  estimated_cost_vnd: number
+  max_monthly_cost_vnd: number
 }
 
 export interface AiKillSwitchState {
@@ -73,14 +70,21 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-function isBudget(data: Record<string, unknown>): data is CopilotBudget {
-  return typeof data.month === 'string' && typeof data.year_month === 'string' &&
-    typeof data.is_budget_exhausted === 'boolean' && budgetCounters.every(key => isCount(data[key])) &&
-    isRecord(data.by_status) && Object.values(data.by_status).every(isCount)
+function isCost(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
-export async function getCopilotBudget(token: string | null): Promise<CopilotBudget> {
-  const data = await readJson(await request('/api/v1/copilot/budget', token))
+function isBudget(data: Record<string, unknown>): data is CopilotBudget {
+  return typeof data.year_month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(data.year_month) &&
+    budgetCounters.every(key => isCount(data[key])) &&
+    isCost(data.estimated_cost_vnd) && isCost(data.max_monthly_cost_vnd)
+}
+
+export async function getCopilotBudget(token: string | null, signal?: AbortSignal): Promise<CopilotBudget> {
+  const timeout = AbortSignal.timeout(15000)
+  const data = await readJson(await request('/api/v1/copilot/budget', token, {
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+  }))
   if (!isBudget(data)) throw new Error('Dữ liệu hạn mức Copilot từ máy chủ không hợp lệ.')
   return data
 }

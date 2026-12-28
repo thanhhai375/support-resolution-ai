@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthProvider'
 import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import { useDashboardSummary } from '../context/DashboardSummaryProvider'
 import {
-  ingestionFiles, ingestionService, IngestionError, type IngestionIssue, type ImportType, type IngestionFile,
+  ingestionFiles, ingestionService, normalizeIngestionFileName, IngestionError, type IngestionIssue, type ImportType, type IngestionFile,
   type QuarantineEntry, type TombstoneRequest, type TombstoneResult, type UploadReport,
 } from '../services/ingestionService'
 
@@ -22,6 +22,15 @@ const reasons = {
 
 const defaultSource = ingestionFiles[0]
 const dateTime = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' })
+
+function formatFinishedAt(value: UploadReport['finished_at'], english: boolean) {
+  if (typeof value !== 'string' || !value.trim()) return '—'
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return '—'
+  return new Intl.DateTimeFormat(english ? 'en-GB' : 'vi-VN', {
+    dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Ho_Chi_Minh',
+  }).format(date)
+}
 
 function SourceOptions() {
   return <>{ingestionFiles.map(file => <option key={file} value={file}>{file}</option>)}</>
@@ -203,8 +212,8 @@ function IngestionWorkspace({ token }: { token: string }) {
     const data = new FormData(form)
     const file = data.get('file')
     setUploadError('')
-    if (!(file instanceof File) || !ingestionFiles.some(name => name === file.name)) {
-      setUploadError('Chọn tệp có đúng một trong ba tên CSV chuẩn.')
+    if (!(file instanceof File) || !normalizeIngestionFileName(file.name)) {
+      setUploadError('Chọn một trong ba tệp CSV được hỗ trợ. Tên tệp có thể có hậu tố như (1).')
       return
     }
     setPending('upload')
@@ -312,7 +321,10 @@ function IngestionWorkspace({ token }: { token: string }) {
         <section className="panel workspace-data-card enterprise-table-card" aria-labelledby="report-heading" aria-live="polite">
           <header className="workspace-card-heading">
             <h2 id="report-heading">{t("Báo cáo đối soát")}</h2>
-            <p className="subtitle">{report.source_file} {t("· Lô")} <strong>{report.batch_id}</strong> · {report.import_type}</p>
+            <div>
+              <p className="subtitle">{report.source_file} {t("· Lô")} <strong>{report.batch_id}</strong> · {report.import_type}</p>
+              <p className="subtitle">{t("Thời điểm hoàn tất")} (UTC+7) · {formatFinishedAt(report.finished_at, english)}</p>
+            </div>
           </header>
           <dl className="workspace-metric-grid ingestion-metrics" aria-labelledby="report-heading">
             <div className="panel workspace-metric">

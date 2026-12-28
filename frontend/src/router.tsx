@@ -2,7 +2,6 @@ import { createBrowserRouter, Link, Navigate, Outlet } from 'react-router-dom'
 import type { RouteObject } from 'react-router-dom'
 import ProtectedRoute from './components/ProtectedRoute'
 import RequireRole from './components/RequireRole'
-import { DashboardKpisProvider } from './context/DashboardKpisProvider'
 import { DashboardSummaryProvider } from './context/DashboardSummaryProvider'
 import { TicketsProvider, useTickets } from './context/TicketsProvider'
 import MainLayout from './layouts/MainLayout'
@@ -12,7 +11,6 @@ import AISettings from './pages/AISettings'
 import Analytics from './pages/Analytics'
 import Login from './pages/Login'
 import TicketDetail from './pages/TicketDetail'
-import Register from './pages/Register'
 import KnowledgeBase from './pages/KnowledgeBase'
 import DataIngestion from './pages/DataIngestion'
 import UserManagement from './pages/UserManagement'
@@ -32,7 +30,7 @@ function NotFound() {
 
 export const routes: RouteObject[] = [
   { path: '/login', element: <Login /> },
-  { path: '/register', element: <Register /> },
+  { path: '/register', element: <Navigate to="/login" replace /> },
   {
     element: <ProtectedRoute />,
     children: [{
@@ -41,19 +39,14 @@ export const routes: RouteObject[] = [
         element: <MainLayout />,
         children: [
           { index: true, element: <Navigate to="/dashboard" replace /> },
+          { path: 'dashboard', element: <Dashboard /> },
           {
-            element: <DashboardKpisProvider><Outlet /></DashboardKpisProvider>,
-            children: [
-              { path: 'dashboard', element: <Dashboard /> },
-              {
-                path: 'analytics',
-                element: (
-                  <RequireRole allowedRoles={['MANAGER', 'ADMIN']}>
-                    <Analytics />
-                  </RequireRole>
-                ),
-              },
-            ],
+            path: 'analytics',
+            element: (
+              <RequireRole allowedRoles={['MANAGER', 'ADMIN']}>
+                <Analytics />
+              </RequireRole>
+            ),
           },
           { path: 'tickets', element: <TicketFeedRoute /> },
           { path: 'tickets/:ticketId', element: <TicketDetail /> },
