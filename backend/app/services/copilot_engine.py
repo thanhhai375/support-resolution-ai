@@ -2996,10 +2996,19 @@ async def run_copilot_pipeline(
         missing_prereq_reasons: List[str] = []
         extra_missing_facts: List[str] = []
 
+        raw_fw_provided = ticket_ctx.get("firmware_version")
+        has_placeholder_fw = bool(
+            raw_fw_provided is not None
+            and str(raw_fw_provided).strip() != ""
+            and ticket_firmware is None
+        )
+        citations_require_fw = any(bool(getattr(c, "applicable_firmware", None)) for c in citations)
+
         if model_constraints.get("is_missing_model") or (
             kb_populated
             and not (model_constraints.get("models") or [])
             and (has_error_code or is_tech_or_spec)
+            and not citations
         ):
             missing_prereq_reasons.append("thiếu mã hiệu model/dòng sản phẩm chính xác")
             extra_missing_facts.append("Mã hiệu model chính xác của thiết bị")
@@ -3015,7 +3024,7 @@ async def run_copilot_pipeline(
             missing_prereq_reasons.append("số serial nằm ngoài dải áp dụng của tài liệu")
             extra_missing_facts.append("Xác nhận dải số Serial (S/N) và phiên bản tài liệu áp dụng")
         if (model_constraints.get("is_missing_firmware") and not verified_fw) or (
-            kb_populated and has_error_code and not verified_fw and not fw_in_text
+            has_error_code and not verified_fw and not fw_in_text and (has_placeholder_fw or citations_require_fw)
         ):
             missing_prereq_reasons.append("chưa có thông tin phiên bản firmware hiện tại")
             extra_missing_facts.append("Phiên bản Firmware hiện tại của thiết bị")
