@@ -1,0 +1,17 @@
+{
+  "registered_font": "SongNhatUnicode",
+  "registered_bold_font": "SongNhatUnicode-Bold",
+  "dejavu_dir_exists": true,
+  "dejavu_files": [
+    "DejaVuSans-Bold.ttf",
+    "DejaVuSans.ttf",
+    "DejaVuSansMono-Bold.ttf",
+    "DejaVuSansMono-BoldOblique.ttf",
+    "DejaVuSansMono-Oblique.ttf",
+    "DejaVuSansMono.ttf",
+    "DejaVuSerif-Bold.ttf",
+    "DejaVuSerif.ttf"
+  ],
+  "abb_bytes": 47998,
+  "sd700_bytes": 47998
+}

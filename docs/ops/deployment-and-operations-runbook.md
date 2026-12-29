@@ -1,318 +1,103 @@
-# Deployment & Operations Runbook — Production
+# Runbook triển khai và vận hành SongNhat Support Resolution Copilot
 
-- **Phạm vi:** Docker Compose Production (PostgreSQL, db-init, Operaton/Camunda, FastAPI Backend, React/Nginx Frontend).
-- **Liên quan:** DEL 04, OPS 04 (Backup/Restore), OPS 08 (Exit Export).
-- **Compose file thực tế:** repository root `docker-compose.yml`.
+**Build chốt** [`256932e982932eebb5688999cf13d9786d5fa0d9`](https://github.com/thanhhai375/support-resolution-ai/commit/256932e982932eebb5688999cf13d9786d5fa0d9) · `develop-from-main`
+
+**DEL 04 · OPS 04/08 · SEC 08** · [Dựng thử local](../../README.md#chay-thu) · [Chuyển PostgreSQL 16 lên 17](#pg-migration) · [Ngắt AI](#sec08) · [Checklist bàn giao](#checklist) · [Kết quả diễn tập](#drill).
 
 ## 1. Kiến trúc triển khai
 
-Compose định nghĩa năm service/container:
+Phân biệt [Compose cơ sở](../../docker-compose.yml) và [cấu hình production bổ sung](../../docker-compose.prod.yml). Luôn truyền cả hai file theo thứ tự này khi vận hành production. Năm container gồm bốn dịch vụ thường trực và một job khởi tạo.
 
-| Service | Vai trò | Cổng host mặc định | Health/ready condition |
-|---|---|---:|---|
-| `db` | PostgreSQL 17, lưu dữ liệu trong volume `pgdata` | Không publish | `pg_isready` |
-| `db-init` | Khởi tạo schema từ `docs/database/schema.sql` | Không publish | Chạy hoàn tất, exit code `0` |
-| `camunda` | Operaton, tương thích Camunda 7 REST/BPMN, dùng H2 | 8088 | `/engine-rest/engine` |
-| `backend` | FastAPI/Uvicorn | 8000 | HTTP `/docs` |
-| `frontend` | React/Vite build + Nginx SPA/API proxy | 80 | HTTP `/` |
+| Service | Chức năng | Cổng host cơ sở | Cổng host production | Điều kiện |
+| --- | --- | --- | --- | --- |
+| `db` | PostgreSQL 17 | Không công bố | Không công bố | `pg_isready` thành công |
+| `db-init` | Chạy [schema.sql](../database/schema.sql) | Không | Không | Thoát mã 0 |
+| `camunda` | Operaton, [ticket-triage.bpmn](../../camunda/ticket-triage.bpmn) | 8088 | Không công bố | `/engine-rest/engine` |
+| `backend` | FastAPI/Uvicorn, hai worker | 8000 | Không công bố | `/docs` |
+| `frontend` | Nginx phục vụ React và chuyển `/api/` đến backend | 80 | `127.0.0.1:8080` theo mẫu | `/` |
 
-Persistent volumes: `pgdata`, `camunda_data`, `backend_data`. PostgreSQL backup mount: `./backups:/backups` (các script OPS 04 hiện tạo artifact trên host trong `./backups`).
+Volume bền vững gồm `pgdata`, `camunda_data` và `backend_data`. Overlay production đặt tên volume cố định. Đổi riêng tên project không tách các volume ấy. DB gắn thêm `./backups:/backups`. Quản lý quyền đọc bản sao lưu độc lập với quyền người dùng ứng dụng.
 
-## 2. Yêu cầu trước triển khai
+## 2. Điều kiện trước triển khai
 
-- Docker Engine/Desktop hỗ trợ Docker Compose v2; xác nhận `docker compose version`.
-- Git checkout đúng release/tag đã được phê duyệt; không deploy trực tiếp từ branch phát triển.
-- DNS/TLS/reverse proxy và firewall do hạ tầng quản lý. Không public PostgreSQL; giới hạn Operaton 8088 và Backend 8000 theo chính sách mạng. Thông thường chỉ expose HTTPS frontend/reverse proxy ra người dùng.
-- Có nơi lưu backup off-host, quyền truy cập secrets manager và người chịu trách nhiệm rollback.
-- Không dùng dữ liệu mặc định hoặc secret ví dụ trong Production.
+- Kiểm tra `docker compose version`, dùng Compose v2 hỗ trợ `!override` và `--wait`. Xác minh mã ứng dụng, digest image, release được duyệt và tên volume. Nếu có dữ liệu cũ, [kiểm tra major PostgreSQL](#pg-migration) trước khi dựng.
+- Chuẩn bị DNS, reverse proxy TLS, firewall, danh tính, lưu trữ backup ngoài host, giám sát và người chịu trách nhiệm rollback. [Sổ xử lý](../governance/ai-compliance-and-processing-register.md) phải được duyệt trước dữ liệu thật.
+- [Backend](../../backend/app/repositories/user_repository.py) có tài khoản thử mặc định. Trước khi mở truy cập thật, xác minh đã loại bỏ hoặc khóa các tài khoản demo trên mọi worker, đổi thông tin bootstrap và kiểm tra lại sau restart. Nếu chưa đáp ứng, chỉ dùng dữ liệu thử và cô lập mạng.
 
-## 3. Chuẩn bị `.env`
+## 3. Chuẩn bị cấu hình production
 
-Tạo `.env` tại **repository root** (cùng cấp `docker-compose.yml`), không phải chỉ trong `backend/`:
+Sử dụng [`.env.production.example`](../../.env.production.example) ở thư mục gốc làm mẫu. Cấp `.env.production` từ kho bí mật, giới hạn quyền đọc và thay toàn bộ giá trị mẫu. Nếu lưu ngoài repository, thay đường dẫn sau `--env-file` trong tất cả lệnh. Không đưa tệp cấu hình thật, nội dung token hay kết quả render chứa secret vào Git hoặc log.
 
-```bash
-cp backend/.env.example .env
+| Nhóm | Giá trị cần kiểm tra |
+| --- | --- |
+| CSDL | `POSTGRES_IMAGE=postgres:17` cho DB mới và db-init, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`. Dùng mật khẩu tương thích với URL kết nối được ghép trong Compose |
+| Workflow | `OPERATON_IMAGE` theo digest đã duyệt. Kiểm tra BPMN sau khi khởi động |
+| Danh tính | `JWT_SECRET_KEY`, `JWT_ALGORITHM`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `SEED_ADMIN_EMAIL` và `SEED_ADMIN_PASSWORD` theo môi trường |
+| HTTP | `CORS_ORIGINS` là danh sách JSON origin HTTPS đã duyệt. `FRONTEND_PORT` mặc định trong mẫu là 8080 |
+| AI | Cả hai file Compose đều chuyển `GEMINI_API_KEY` và `GEMINI_MODEL` vào backend. Mẫu để trống khóa, model mặc định `gemini-2.5-flash`. Chỉ cấp khóa sau khi duyệt tuyến, giới hạn và chi phí. Xác minh bằng telemetry của ca thử, không in khóa |
+
+Kiểm tra cú pháp mà không in giá trị bí mật.
+
+```sh
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml config --quiet
 ```
 
-Điền tối thiểu các giá trị sau; dùng secret manager/password generator. Không commit `.env`:
+### 3.1. Python trên Windows khi chạy QA ngoài Docker
 
-```dotenv
-POSTGRES_USER=songnhat
-POSTGRES_PASSWORD=<unique-long-random-database-password>
-POSTGRES_DB=songnhat_copilot
-
-JWT_SECRET_KEY=<unique-high-entropy-signing-secret>
-JWT_ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=60
-
-SEED_ADMIN_EMAIL=<controlled-admin-mailbox>
-SEED_ADMIN_PASSWORD=<unique-one-time-bootstrap-password>
-
-BACKEND_PORT=8000
-FRONTEND_PORT=80
-CAMUNDA_PORT=8088
-CORS_ORIGINS=["https://copilot.example.com"]
-# Optional, only if Gemini-backed functionality is enabled
-GEMINI_API_KEY=<secret>
-GEMINI_MODEL=gemini-2.5-flash
-```
-
-Ghi chú cấu hình từ source hiện tại:
-
-- Compose injects `POSTGRES_*`, `DATABASE_URL`, `JWT_*`, `ACCESS_TOKEN_EXPIRE_MINUTES`, `SEED_ADMIN_*`, `CAMUNDA_URL`, `CORS_ORIGINS` vào Backend.
-- `CAMUNDA_URL` là URL nội bộ `http://camunda:8080`; không đổi thành localhost bên trong container.
-- `POSTGRES_PORT` không cần publish DB port trong Production; Backend kết nối `db:5432` trên private Compose network.
-- Compose hiện sử dụng image `operaton/operaton:latest`. Đây là tag có thể thay đổi theo thời gian, không phù hợp để bảo đảm triển khai Production tái lập. Trước Production, cần pin một version cụ thể đã kiểm chứng trong `docker-compose.yml` hoặc cấu hình biến image thực sự được Compose sử dụng.
-- PostgreSQL hiện sử dụng `${POSTGRES_IMAGE:-postgres:17}`. Nếu cần pin phiên bản, khai báo `POSTGRES_IMAGE` rõ ràng trong môi trường triển khai và ghi nhận version thực tế.
-- Source Compose hiện tại **chưa chuyển tiếp** `GEMINI_API_KEY`/`GEMINI_MODEL` vào container Backend. Nếu bật Gemini, bổ sung mapping hai biến đó vào `services.backend.environment` trước triển khai; nếu không, không khai báo rằng Gemini đã được cấu hình chỉ vì biến có trong `.env`.
-- Backend Settings có fallback dev secret và seed credentials. Không để các giá trị mặc định (`dev-only-secret-change-me`, `songnhat_dev`, `Admin@123`) tồn tại ở Production.
-- Đổi mật khẩu seed admin ngay sau bootstrap theo quy trình quản trị tài khoản. `SEED_ADMIN_PASSWORD` không phải cơ chế luân chuyển định kỳ JWT secret.
-
-Validate env/Compose trước khi tạo container:
-
-```bash
-docker compose --env-file .env config --quiet
-docker compose --env-file .env config
-```
-
-Kiểm tra output render không làm lộ secrets trong ticket/log. Không paste output đầy đủ lên hệ thống công khai.
-
-## 3.1. Chuẩn bị Python Virtual Environment dùng chung (Windows)
-
-Phần này áp dụng khi phát triển, kiểm thử hoặc chạy các Python scripts trực tiếp trên máy Windows.
-
-Tạo duy nhất một Python virtual environment tên `venv` tại **repository root**, cùng cấp với `backend/`, `frontend/`, `scripts/`, `docs/` và `.env`.
-
-Cấu trúc sau khi tạo:
-
-```text
-support-resolution-ai/
-├── venv/
-├── backend/
-├── frontend/
-├── scripts/
-├── docs/
-├── evidence/
-├── docker-compose.yml
-└── .env
-```
-
-**Yêu cầu:**
-
-- Python 3.11.
-- Python Launcher (`py`).
-- Repository đã được checkout đầy đủ.
-
-Mở PowerShell tại thư mục gốc repository và chạy:
+Dùng Python 3.11 tại thư mục gốc. Môi trường này chỉ phục vụ script và kiểm thử cục bộ. Docker đã cài dependencies trong image.
 
 ```powershell
-# 1. Kiểm tra Python 3.11
-py -3.11 --version
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Python 3.11 is required"
-}
-
-# 2. Kiểm tra Backend requirements
-if (-not (Test-Path ".\backend\requirements.txt")) {
-    throw "Missing backend\requirements.txt"
-}
-
-# 3. Tạo môi trường ảo dùng chung nếu chưa tồn tại
-$venvPython = ".\venv\Scripts\python.exe"
-
-if (-not (Test-Path $venvPython)) {
-    Write-Host "Creating shared project virtual environment..."
-
-    py -3.11 -m venv .\venv
-
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to create virtual environment"
-    }
-}
-
-# 4. Nâng cấp pip
-& $venvPython -m pip install --upgrade pip
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to upgrade pip"
-}
-
-# 5. Cài đặt Backend Python dependencies
-& $venvPython -m pip install -r .\backend\requirements.txt
-
-if ($LASTEXITCODE -ne 0) {
-    throw "Failed to install Backend dependencies"
-}
-
-Write-Host "Shared Python virtual environment is ready." -ForegroundColor Green
-```
-
-**Kích hoạt môi trường:**
-
-```powershell
-.\venv\Scripts\Activate.ps1
-```
-
-Nếu PowerShell chặn việc chạy activation script, có thể gọi Python trực tiếp:
-
-```powershell
-.\venv\Scripts\python.exe --version
-```
-
-**Chạy Backend trực tiếp trên Windows:**
-
-```powershell
-Push-Location .\backend
-
-try {
-    ..\venv\Scripts\python.exe -m uvicorn app.main:app `
-        --reload `
-        --host 127.0.0.1 `
-        --port 8000
-}
-finally {
-    Pop-Location
-}
-```
-
-Truy cập:
-
-- Backend API: `http://localhost:8000`
-- API documentation: `http://localhost:8000/docs`
-
-**Sử dụng môi trường chung cho Python scripts:**
-
-Tại repository root:
-
-```powershell
+py -3.11 -m venv .\venv
+.\venv\Scripts\python.exe -m pip install -r .\backend\requirements.txt
 .\venv\Scripts\python.exe .\scripts\verify_exit_export.py --help
 ```
 
-Các Python scripts khác cũng có thể sử dụng cùng interpreter:
+## 4. Khởi động production
 
-```powershell
-.\venv\Scripts\python.exe .\path\to\script.py
+Chạy tại thư mục gốc sau khi hoàn thành các bước trên. Với volume đã chuyển major, phải dùng cả file ánh xạ đích theo mục 13.1.1.
+
+```sh
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build --wait
 ```
 
-**Quản lý dependencies:**
+## 5. Kiểm tra sức khỏe và giám sát
 
-- Cài dependencies Backend từ `backend/requirements.txt`.
-- Nếu QA tools hoặc scripts có requirements riêng, cài bổ sung vào cùng `venv` theo requirements tương ứng.
-- Khi requirements thay đổi, chạy lại lệnh cài đặt dependencies phù hợp.
-- Không cài dependencies vào Python global.
-- Không tạo thêm môi trường ảo trong `backend/`.
-
-**Lưu ý về Production:**
-
-`venv` chỉ phục vụ môi trường Python trên máy phát triển/kiểm thử. Production Docker Compose sử dụng dependencies đã được cài trong Backend Docker image. Không cần tạo hoặc kích hoạt `venv` trên máy Production khi triển khai bằng Docker.
-
-## 4. Triển khai mới / dựng lại Production
-
-Từ repository root, sau khi `.env` đã được chuẩn bị:
-
-```bash
-docker compose --env-file .env -f docker-compose.yml up -d --build
+```sh
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml ps -a
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml logs --tail=100 db-init backend camunda
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml exec -T db sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml exec -T backend python -c "import urllib.request as u; print(u.urlopen('http://camunda:8080/engine-rest/engine',timeout=5).status)"
+curl -fsS http://127.0.0.1:8080/ -o /dev/null
 ```
 
-Đây là lệnh khởi động một bước cho cả stack. Compose tự chờ PostgreSQL healthy, chạy `db-init`, chờ Operaton healthy, khởi động Backend rồi Frontend. Lệnh không thay thế chuẩn bị secret, DNS/TLS, backup hoặc kiểm tra nghiệm thu sau deploy.
+Lệnh curl dùng Bash và cổng mẫu. Xác minh tiếp qua HTTPS thật, đăng nhập bằng tài khoản thử được duyệt, mở Dashboard và kiểm tra `GET /api/v1/dashboard/summary` qua Nginx. Đối chiếu PostgreSQL bằng dữ liệu kiểm tra đã biết. Nếu backend báo chuyển sang SQLite, dừng mở truy cập và rà kết nối hoặc migration. Kiểm tra schema, đặc biệt các cột đo độ trễ và chi phí của migration 011/012.
 
-Kiểm tra ngay sau deploy:
-
-```bash
-docker compose --env-file .env ps
-docker compose --env-file .env logs --tail=200 db db-init camunda backend frontend
-curl -fsS http://localhost:8000/ >/dev/null
-curl -fsS http://localhost:8088/engine-rest/engine
-curl -fsS http://localhost:80/ >/dev/null
-```
-
-Kỳ vọng: `db`, `camunda`, `backend`, `frontend` ở trạng thái healthy; `db-init` exit code `0` (Exited). Backend root trả JSON thông báo đang chạy. Frontend trả HTTP thành công. Operaton REST trả danh sách engine.
-
-## 5. Healthcheck, log và giám sát
-
-```bash
-# Trạng thái + health
-docker compose --env-file .env ps
-
-docker inspect --format '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
-  $(docker compose --env-file .env ps -q)
-
-# Log theo service / theo dõi realtime
-docker compose --env-file .env logs --since=30m db
-docker compose --env-file .env logs --since=30m db-init
-docker compose --env-file .env logs --since=30m camunda
-docker compose --env-file .env logs --since=30m backend
-docker compose --env-file .env logs --since=30m frontend
-docker compose --env-file .env logs -f --tail=100
-```
-
-Theo dõi tối thiểu: container restart count, unhealthy status, DB readiness/storage, Backend 5xx/latency, Operaton engine availability/job failures, frontend 4xx/5xx, dung lượng host/volumes, backup age và checksum/restore drill. Thiết lập cảnh báo từ nền tảng giám sát của tổ chức; Compose healthcheck không tự gửi cảnh báo.
-
-Backend healthcheck hiện chỉ gọi `/docs`; nó chứng minh HTTP process trả lời, không phải synthetic test toàn bộ DB/Camunda/business API. Kiểm tra DB bằng `pg_isready` trong container DB và gọi endpoint nghiệp vụ đã được phê duyệt trong smoke test. Không dùng `/docs` làm bằng chứng duy nhất cho G4.
+Theo dõi restart, trạng thái không khỏe, 5xx, độ trễ và HOLD, job Operaton, dung lượng, tuổi bản sao lưu, hạn mức và chi phí. Cấu hình cảnh báo bên ngoài Compose. Phân biệt thời gian truy xuất, sinh và đầu cuối như [đo OPS 02](../handover/executive-proposal-and-handover-pack.md#ops02).
 
 ## 6. Vận hành thường ngày
 
-```bash
-# Khởi động / cập nhật sau khi checkout release đã duyệt
-docker compose --env-file .env up -d --build
+Dùng lệnh mục 4 sau khi cập nhật bản phát hành. Để áp cấu hình mới cho backend, tạo lại container trong cửa sổ bảo trì.
 
-# Restart riêng backend sau thay đổi cấu hình
-docker compose --env-file .env restart backend
-
-# Dừng container, giữ volumes
-docker compose --env-file .env down
+```sh
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --no-deps --force-recreate backend
 ```
 
-Không dùng `down -v` trong vận hành thường ngày. Lệnh này xóa volumes (PostgreSQL, Operaton H2, backend runtime data) và có nguy cơ mất dữ liệu.
+Dùng `docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml stop` khi cần dừng cả hệ thống. Giữ volume và bản sao lưu. Kiểm tra lại mục 5 sau khi khởi động.
 
-## 7. Backup / Restore — liên kết OPS 04
+## 7. Backup, restore và OPS 04
 
-Runbook chi tiết và kết quả DR drill hiện có: [`disaster-recovery-drill.md`](./disaster-recovery-drill.md). Các script vận hành:
+[Quy trình DR](disaster-recovery-drill.md) quy định cách chọn nguồn, đích cô lập, bản dump, checksum và ledger. Lập lịch backup hằng ngày, sao chép ra ngoài host và theo dõi tuổi bản có thể phục hồi. Restore có thể ghi đè DB đích. Đối chiếu schema, dữ liệu, khóa ngoại, quyền, tombstone và phê duyệt bị hủy trước khi cho truy cập.
 
-- Linux/macOS/Git Bash: `scripts/backup_db.sh`, `scripts/restore_db.sh`.
-- Windows PowerShell: `scripts/backup_db.ps1`, `scripts/restore_db.ps1`.
-
-Backup hằng ngày theo mục tiêu hiện ghi trong OPS 04: RPO < 24h; mục tiêu RTO < 4h. Ví dụ Linux:
-
-```bash
-./scripts/backup_db.sh
-ls -lh backups/
-sha256sum -c backups/<matching-backup>.dump.sha256
-```
-
-Restore chỉ trên môi trường khôi phục được phê duyệt, sau khi xác nhận đúng backup và có người phê duyệt vì thao tác có thể ghi đè DB:
-
-```bash
-./scripts/restore_db.sh --latest --yes
-
-# hoặc chỉ định chính xác artifact
-./scripts/restore_db.sh backups/<backup-file>.dump --yes
-```
-
-PowerShell:
-
-```powershell
-.\scripts\backup_db.ps1
-.\scripts\restore_db.ps1 -Latest -Yes
-```
-
-Các script restore thực hiện kiểm tra archive bằng `pg_restore --list`. Nếu có checksum sidecar, script PowerShell xác minh checksum; nếu không có sidecar, script cảnh báo và tiếp tục theo logic hiện tại. Việc đọc được danh mục archive không thay thế một lần restore thực tế.
-
-Restore có khả năng ghi đè dữ liệu DB đích. Chỉ thực hiện trên môi trường khôi phục cô lập đã được phê duyệt, không chạy lệnh restore trên Production đang hoạt động. Sau restore cần kiểm tra schema, số lượng bản ghi, foreign key, dữ liệu Deletion Ledger và smoke test ứng dụng.
-
-Bảo quản file `.ledger.csv` cùng cấp bảo vệ với backup. Ghi nhận rõ thời gian đo RTO, thời điểm dữ liệu của backup để đánh giá RPO. Không coi mục tiêu RTO/RPO là kết quả đã đạt nếu chưa có phép đo tương ứng.
-
-Lưu ý: script mặc định dò container `songnhat-db` hoặc Compose container name. Nếu tên container khác, đặt `POSTGRES_CONTAINER` đúng tên hoặc dùng chế độ kết nối DB trực tiếp được script hỗ trợ.
+**Mục tiêu RTO ≤4 giờ hỗ trợ, RPO ≤24 giờ cho dữ liệu workspace local.** CRM-124 đo 3,1 giây cho restore và replay. CRM-125 ghi 2 giây chạy script. Cả hai phép đo đều thiếu thời điểm gián đoạn, mức mất dữ liệu thực và thời điểm mở lại toàn bộ dịch vụ. QA chưa xác nhận RTO/RPO đầu cuối.
 
 ## 8. Luân chuyển secret / key
 
 1. Mở change/ticket, xác định owner, thời điểm, rollback và dịch vụ bị ảnh hưởng.
-2. Tạo secret mới trong secret manager; không gửi secret qua chat/ticket và không commit `.env`.
-3. **JWT signing key:** thay `JWT_SECRET_KEY` trong secret manager/`.env`, triển khai Backend. Token được ký bằng key cũ có thể không còn xác thực được sau rollout; yêu cầu người dùng đăng nhập lại. Với hai Uvicorn workers, triển khai đồng nhất một key cho mọi worker. Nếu cần zero-downtime multi-key rotation, code hiện tại phải hỗ trợ key ring trước; không giả định có sẵn.
-4. **PostgreSQL password:** đổi password role DB theo quy trình DB, cập nhật `POSTGRES_PASSWORD` và `DATABASE_URL` đồng bộ, sau đó recreate/restart Backend và xác minh kết nối. Không chỉ đổi `.env` mà quên thay password trong PostgreSQL.
+2. Tạo secret mới trong secret manager; không gửi secret qua chat/ticket và không commit `.env.production`.
+3. **JWT signing key:** thay `JWT_SECRET_KEY` trong secret manager/`.env.production`, triển khai Backend. Token được ký bằng key cũ có thể không còn xác thực được sau rollout; yêu cầu người dùng đăng nhập lại. Với hai Uvicorn workers, triển khai đồng nhất một key cho mọi worker. Nếu cần zero-downtime multi-key rotation, code hiện tại phải hỗ trợ key ring trước; không giả định có sẵn.
+4. **PostgreSQL password:** đổi password role DB theo quy trình DB, cập nhật `POSTGRES_PASSWORD` và `DATABASE_URL` đồng bộ, sau đó tạo lại Backend và xác minh kết nối. Không chỉ đổi `.env.production` mà quên thay password trong PostgreSQL.
 5. **Seed admin:** cập nhật mật khẩu qua chức năng quản trị tài khoản được hỗ trợ; cập nhật secret bootstrap nếu quy trình seed còn sử dụng. Không dựa vào việc thay env để đổi password đã hash trong DB.
-6. **Gemini/API keys:** nếu đã được wiring vào Compose, rotate tại provider, cập nhật secret và recreate Backend.
+6. **Gemini/API keys:** khi sử dụng Gemini, đổi khóa tại provider, cập nhật secret và recreate Backend.
 7. Smoke test, theo dõi log, xác nhận token/key cũ không còn được chấp nhận theo mục tiêu, ghi nhận người thực hiện và xóa bản secret cũ khỏi nơi lưu trữ được phép.
 
 ## 9. Rollback và sự cố
@@ -322,16 +107,10 @@ Lưu ý: script mặc định dò container `songnhat-db` hoặc Compose contain
 - Nếu nghi ngờ lộ secret: ưu tiên revoke/rotate theo mục 8, xem xét vô hiệu hóa phiên đăng nhập, giữ audit evidence và theo quy trình incident response.
 - Nếu Operaton không healthy: kiểm tra log `camunda`, volume `camunda_data`, phiên bản image và BPMN mount; không xóa volume để “thử lại” khi chưa backup.
 
-## 10. Checklist bàn giao vận hành
 
-- [ ] Release/tag và checksum image được ghi nhận.
-- [ ] `.env`/secrets nằm trong secret manager, không trong Git.
-- [ ] Năm service/container đã được kiểm tra; `db-init` exit 0.
-- [ ] DB, Backend, Operaton và Frontend smoke tests đạt.
-- [ ] Backup mới nhất và SHA-256 được xác minh; off-site copy chỉ đánh dấu hoàn tất khi có bằng chứng lưu trữ ngoài host.
-- [ ] Người vận hành biết chạy OPS 04 backup/restore và tìm deletion ledger.
-- [ ] Alerting, owner/on-call và lịch restore drill được cấu hình, kiểm tra hoặc ghi rõ trạng thái chưa thực hiện.
-- [ ] Exit Export OPS 08 được kiểm chứng theo [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md).
+## 10. Kiểm soát bàn giao
+
+Dùng [checklist mục 13.4](#checklist) cho từng môi trường. Người vận hành lưu biên bản ngoài Git gồm môi trường, giờ UTC, phiên bản cấu hình, checksum, kết quả, chủ xử lý và người ký. Mục 11–14 bảo toàn bằng chứng từng đợt. Phân biệt kiểm tra cấu hình, diễn tập cô lập và vận hành thật.
 
 ## 11. CRM-125 Production overlay validation — 2026-12-17
 
@@ -392,57 +171,20 @@ The production overlay binds the Frontend to loopback. It does not, by itself, p
 
 Successful `docker compose config` rendering is not evidence that Production has been deployed or accepted. Do not use `docker compose down -v` during routine operations or this verification.
 
-## 12. CRM-125 OPS-08 Exit Export verification — 2026-12-18
 
-### 12.1. Verification scope
+## 12. OPS 08 · Đối chiếu bản xuất CRM-125 ngày 18/12/2026
 
-OPS-08 Exit Export was verified against an isolated DEMO database named `songnhat_ops08_verify`.
+ADMIN tải `GET /api/v1/admin/exit-export?format=zip` qua cổng ứng dụng. Đối chiếu checksum, nạp bằng [trình kiểm trung lập](../../scripts/verify_exit_export.py) và kiểm tra khóa ngoại SQLite. Đọc [báo cáo xác minh](ops08-exit-export-verification.md) theo đúng môi trường.
 
-The verification did not use the existing `songnhat_copilot` application database. The isolated DEMO database was retained after the test. The temporary verification Backend container was stopped successfully after testing.
+| Nguồn | Ca | Tham chiếu | Ánh xạ | Phiên bản | Mục audit xuất ra |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mục 7 · DEMO ban đầu | 19 | 38 | 19 | 1 | 78 |
+| Mục 8 · DEMO cập nhật | 19 | 38 | 19 | 1 | 87 |
+| **Mục 9 · Production** | **19** | **38** | **19** | **1** | **90** |
 
-This is DEMO evidence only. It does not establish Production acceptance, full-system recovery, or completion of a real customer-data handover.
+Dùng **90 bản ghi audit** cho hồ sơ production. Số mục trong `audit_logs.json` có thể gồm telemetry của gói, do đó không dùng để suy ra số hàng vật lý của PostgreSQL. Bản production đạt kiểm tra liên kết ca và citation, verifier thoát 0, `integrity_check=ok` và `foreign_key_check` không có vi phạm. Khi chuyển giao, đối chiếu riêng tệp đính kèm, danh tính, quyền, thu hồi, cấu hình và dữ liệu workflow theo [exit playbook](exit-playbook.md).
 
-### 12.2. Export and neutral verification results
-
-The authenticated admin endpoint `GET /api/v1/admin/exit-export?format=zip` returned a ZIP export successfully.
-
-| Dataset | Exported entries |
-|---|---:|
-| cases | 19 |
-| knowledge_references | 38 |
-| mappings | 19 |
-| versions | 1 |
-| audit_logs | 78 |
-
-The 78 exported audit entries consist of 59 persisted audit records and 19 serialized Copilot package telemetry entries. They must not be interpreted as 78 rows in the database `audit_logs` table.
-
-The neutral verifier in `scripts/verify_exit_export.py` completed with PASS and exit code 0. Independent SQLite checks also passed:
-
-- `PRAGMA integrity_check`: `ok`.
-- `PRAGMA foreign_key_check`: no violations.
-- Imported dataset tables: `audit_logs`, `cases`, `knowledge_references`, `mappings`, `versions`.
-
-### 12.3. Evidence location
-
-Evidence is stored outside the Git repository:
-
-`%USERPROFILE%\songnhat-production\evidence\CRM-125`
-
-| Artifact | SHA-256 |
-|---|---|
-| `CRM125-DEMO-exit-export-20261218_053021.zip` | `0219DF67424D3B997401E6E0AA35B02E7D3EAA39BBD68DB895A0C1A58406FEBF` |
-| `CRM125-DEMO-neutral-20261218_053343.sqlite3` | `E765B5E7E8333AB46B32D3F5F7C34EFD5898CC2DFACED507D6FD69F9574F5C2E` |
-| `CRM125-DEMO-verification-20261218_053343.json` | `EBFB7BE7A626076D6D6283C04CBE567DF031483ADF6167081EAA272DA0C7267D` |
-
-### 12.4. Operational limitations and next steps
-
-The OPS-08 ZIP is a logical export of the five listed datasets. It is not a complete infrastructure backup or a full-system exit package.
-
-Before accepting a Production exit/handover, separately verify the required database backup, attachments and files, user and access data, revocation state, configuration and secrets handover, and Operaton runtime/process data according to the approved scope.
-
-Production verification, full restore rehearsal, and timed RTO/RPO measurements remain separate acceptance activities. Do not mark them PASS based on this DEMO test.
-
-## OPS-04 isolated restore rehearsal result — 2026-12-18
+### 12.1. OPS-04 isolated restore rehearsal result — 2026-12-18
 
 The following is a recorded technical rehearsal result, not a replacement for a Production change plan or a Production DR exercise.
 
@@ -480,6 +222,7 @@ For the full evidence record and limitations, see [CRM-99 verification report](.
 
 ## 13. DEL-04 final operational review — CRM-125
 
+<a id="pg-migration"></a>
 ### 13.1. PostgreSQL image and volume compatibility
 
 The root `docker-compose.yml` uses `${POSTGRES_IMAGE:-postgres:17}` for both `db` and `db-init`. The Production overlay `docker-compose.prod.yml` requires `POSTGRES_IMAGE` for both services, and `.env.production.example` sets `POSTGRES_IMAGE=postgres:17`. Set one approved value in the environment file; do not allow `db` and `db-init` to use different PostgreSQL major versions.
@@ -487,7 +230,7 @@ The root `docker-compose.yml` uses `${POSTGRES_IMAGE:-postgres:17}` for both `db
 Before any PostgreSQL image change, inspect the existing data volume using the currently compatible container/image:
 
 ```powershell
-docker compose exec -T db sh -c 'printf "PGDATA major: "; cat "$PGDATA/PG_VERSION"; psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SHOW server_version;"'
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml exec -T db sh -c 'printf "PGDATA major: "; cat "$PGDATA/PG_VERSION"; psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SHOW server_version;"'
 ```
 
 The authoritative on-disk major version is the `PG_VERSION` file; `SHOW server_version` confirms the running server version.
@@ -675,31 +418,33 @@ Retain the original PG16 volume, logical backup, checksum and migration evidence
 From repository root, with `.env.production` populated from the approved secret manager:
 
 ```powershell
-docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build --wait
 ```
 
 This is the single startup command for the five services. `db-init` is a one-shot job and is expected to finish with exit code `0`; it is not expected to remain `healthy`. The other four long-running services (`db`, `camunda`, `backend`, `frontend`) must report `healthy`.
 
 ```powershell
-docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml ps
+docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml ps -a
 docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml logs --tail=150 db db-init camunda backend frontend
 
-$ids = docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml ps -q
+$ids = docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml ps -a -q
 docker inspect --format '{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} {{.State.ExitCode}}' $ids
 ```
 
 Acceptance: `db`, `camunda`, `backend`, and `frontend` are `running/healthy`; `db-init` is `exited` with exit code `0`. Record the actual command output and timestamp in the deployment evidence. A documented command is not evidence that a fresh runtime check has passed.
 
+
+<a id="sec08"></a>
 ### 13.3. SEC-08 AI Generation Kill-Switch procedure
 
 The emergency control is `ai_generation_enabled`. Its API is available under `/api/v1/admin`:
 
-- `GET /api/v1/admin/ai-kill-switch`: MANAGER/ADMIN/KNOWLEDGE_STEWARD may inspect status.
+- `GET /api/v1/admin/ai-kill-switch`: MANAGER (knowledge_steward) or ADMIN may inspect status.
 - `PATCH /api/v1/admin/ai-kill-switch`: ADMIN only may change state.
 - Disabling AI requires a non-empty reason (maximum 2,000 characters); every change creates an `AI_KILL_SWITCH_TOGGLE` audit record.
 - If the control row is missing, the status endpoint reports `enabled=false` (fail-closed).
 
-PowerShell examples below assume `$headers` contains a valid ADMIN bearer token obtained securely; never paste or log the token.
+Set `$origin` to the approved HTTPS frontend origin without a trailing slash. Nginx forwards `/api/` to the backend. PowerShell examples below assume `$headers` contains a valid ADMIN bearer token obtained securely; never paste or log the token.
 
 **Emergency disable (ADMIN):**
 
@@ -710,7 +455,7 @@ $body = @{
 } | ConvertTo-Json
 
 $disabled = Invoke-RestMethod -Method Patch `
-    -Uri "http://localhost:8000/api/v1/admin/ai-kill-switch" `
+    -Uri "$origin/api/v1/admin/ai-kill-switch" `
     -Headers $headers -ContentType "application/json" -Body $body
 
 if ($disabled.enabled -ne $false) { throw "Kill-Switch disable was not confirmed" }
@@ -720,7 +465,7 @@ if ($disabled.enabled -ne $false) { throw "Kill-Switch disable was not confirmed
 
 ```powershell
 $status = Invoke-RestMethod -Method Get `
-    -Uri "http://localhost:8000/api/v1/admin/ai-kill-switch" `
+    -Uri "$origin/api/v1/admin/ai-kill-switch" `
     -Headers $headers
 $status | Select-Object control_key, enabled, reason, updated_by, updated_at
 if ($status.enabled -ne $false) { throw "AI generation is still enabled" }
@@ -735,7 +480,7 @@ $body = @{
 } | ConvertTo-Json
 
 $enabled = Invoke-RestMethod -Method Patch `
-    -Uri "http://localhost:8000/api/v1/admin/ai-kill-switch" `
+    -Uri "$origin/api/v1/admin/ai-kill-switch" `
     -Headers $headers -ContentType "application/json" -Body $body
 
 if ($enabled.enabled -ne $true) { throw "Kill-Switch re-enable was not confirmed" }
@@ -745,7 +490,7 @@ After either transition, verify the returned state, re-read with GET, inspect th
 
 #### SEC-08 automated test evidence — 2026-12-18
 
-Targeted regression tests:
+Targeted regression tests from the `backend` directory
 
 ```powershell
 python -m pytest -q tests/test_crm119_ai_kill_switch.py
@@ -754,24 +499,25 @@ Result: **5 passed, 2 warnings in 7.21s**.
 
 Coverage includes enabled-state behavior, disabled-state reason handling, fail-closed behavior when the control row is missing, database connection failure, and API HOLD response without invoking the AI pipeline.
 
-These are automated isolated tests; they do not constitute an operational disable/verify/re-enable drill against a running environment. Production Kill-Switch state was not changed. The authorized non-production drill and corresponding audit evidence remain outstanding.
 
----
-### 13.4. Final DEL-04 handover checklist
+The regression suite checks application behavior. Section 14 records the live, isolated drill. For containment, verification and controlled recovery see [SEC 07/08](../governance/incident-response-playbook.md#kill-switch).
 
-- [ ] Approved release/tag, Compose files and immutable image digests recorded.
-- [ ] `POSTGRES_IMAGE` is the same approved major version for `db` and `db-init`; existing volume `PG_VERSION` checked before any major upgrade.
-- [ ] One-command Compose startup executed; four long-running services healthy and `db-init` exited `0` (attach timestamped runtime evidence).
-- [ ] Backend, Operaton and Frontend smoke tests completed.
-- [ ] SEC-08 Kill-Switch GET status checked; authorized disable/verify/re-enable drill completed in a non-production test window, with audit evidence and approval recorded. Do not toggle Production solely to satisfy a checklist.
-- [x] OPS-08 Production Exit Export verified on 2026-12-18: all five datasets non-empty; neutral verifier PASS (exit 0); SQLite integrity_check and foreign_key_check PASS. Evidence and checksum are recorded in [`ops08-exit-export-verification.md`](./ops08-exit-export-verification.md). This confirms the exported datasets only, not full-system handover.
-- [x] OPS-04 backup checksum, isolated restore and synthetic ledger replay evidence recorded for isolated test data; RTO/RPO claims remain limited to measured exercises.
-- [ ] `.env`, `.env.production`, credentials, JWT/API keys and tokens are not tracked or staged; `git check-ignore` confirms local env files are ignored.
-- [ ] Local backup dumps, `.ledger.csv`, export ZIPs, neutral SQLite files, verifier JSON and synthetic customer/sample data are not tracked or staged.
-- [ ] Review `git status --short`, `git diff --cached --name-only` and staged diff before every commit; reject any secret or data-bearing artifact.
-- [ ] Off-host backup, monitoring/alerting, owner/on-call and recipient/provider handover evidence are attached or explicitly marked outstanding.
+<a id="checklist"></a>
+### 13.4. Checklist bàn giao DEL 04
 
-**Review status:** Documentation and procedures are recorded. Runtime health, an executed SEC-08 drill, Production secret readiness, external backup custody and formal Exit Acceptance must only be marked complete when their separate evidence exists.
+**Bằng chứng đã có** theo mục 14 và báo cáo đi kèm.
+
+- [x] Khởi động một lệnh trên môi trường cô lập, bốn dịch vụ healthy, `db-init` thoát 0.
+- [x] Kiểm tra frontend, backend, DB và Operaton trên hệ thống thử. Đọc, tắt, xác nhận HTTP 503, bật lại và kiểm tra trạng thái sinh AI.
+- [x] OPS 08 production ngày 18/12, 5 tập có dữ liệu, gồm 90 mục audit. Verifier và SQLite đạt trong phạm vi bản xuất.
+- [x] OPS 04 có checksum, restore cô lập và phát lại ledger thử.
+
+**Điều kiện chờ ký trên môi trường bàn giao**
+
+- [ ] Ghi digest image, phiên bản triển khai đã duyệt, major của DB và volume đích.
+- [ ] Xác nhận secret, tài khoản thử, TLS, CORS, kênh provider và smoke test production. Lưu xác nhận của chủ kiểm soát và bằng chứng audit được phép.
+- [ ] Đo RTO/RPO đầu cuối, kiểm tra sao lưu ngoài host, quyền sau restore, giám sát và lịch trực.
+- [ ] Rà Git và gói bàn giao để loại bí mật, dữ liệu khách và bản xuất. Xác nhận người nhận mã, quyền vận hành, đào tạo và hỗ trợ.
 
 ### Latest isolated restore execution — 2026-12-18
 
@@ -786,9 +532,10 @@ A separate execution of `scripts/restore_db.ps1` used container `crm125-ops04-re
 
 This latest execution did not include a separate orphan-row scan or a second replay. The 2-second script duration is not an end-to-end Production RTO measurement. No Production database was restored or modified.
 
-## 14. CRM-125 fresh startup and SEC-08 isolated drill — 2026-12-18
+<a id="drill"></a>
+## 14. Diễn tập cô lập CRM-125 và kiểm tra CRM-146
 
-### 14.1. Fresh one-command startup verification
+### 14.1. Fresh one-command startup verification · CRM-125 · 18/12/2026
 
 A separate Compose project crm125-smoke was started with an isolated environment file and Compose override. It used dedicated volumes, network, and published ports; it did not reuse Production volumes.
 
@@ -810,7 +557,7 @@ Published isolated ports: backend 18000, frontend 18080, Camunda 18088. The isol
 
 This verifies a fresh one-command startup in the isolated environment. It does not establish a fresh Production restart test.
 
-### 14.2. SEC-08 isolated Kill-Switch drill
+### 14.2. SEC-08 isolated Kill-Switch drill · CRM-125 · 18/12/2026
 
 The drill was performed against the isolated backend at http://localhost:18000, not Production.
 
@@ -829,4 +576,8 @@ The response body for the blocked request was not captured. A separate audit-log
 - No Production Kill-Switch toggle was performed.
 - Test environment credentials and secrets remain local and must not be committed.
 - The isolated startup result must not be represented as a Production startup rehearsal.
-- The SEC-08 result confirms HTTP 503 blocking, but does not independently verify the response error code or audit-log record.
+- The CRM-125 result confirms HTTP 503 blocking, but does not independently verify the response error code or audit-log record.
+
+### 14.4. Đối chiếu CRM-146 ngày 28/12/2026
+
+Bản thử Docker Compose tách biệt dùng PostgreSQL 17, lưu dữ liệu tạm, không gắn volume production, không cấp khóa Gemini. Bốn dịch vụ healthy, `db-init` thoát 0, PostgreSQL có 38 đoạn sau nạp mẫu. Bốn tài khoản đăng nhập qua Chromium và nhận Dashboard Summary HTTP 200. MANAGER chỉ đọc trạng thái AI, ADMIN đổi được. Lần tắt thử trả `enabled=false`, analyze bị chặn với HTTP 503, `AI_EMERGENCY_DISABLED` và `HOLD`. Bật lại trả `enabled=true`. Truy vấn bảng audit trên DB thử đếm được hai sự kiện `AI_KILL_SWITCH_TOGGLE`. Đợt này không thay đổi dịch vụ production.

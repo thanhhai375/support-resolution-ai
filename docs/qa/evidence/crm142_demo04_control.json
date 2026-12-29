@@ -1,0 +1,14 @@
+{
+  "table_case": {
+    "status": "COMPLETED",
+    "hold_reason_code": null,
+    "has_manual_fallback": false,
+    "citations": 2
+  },
+  "diagram_case": {
+    "status": "COMPLETED",
+    "hold_reason_code": null,
+    "has_manual_fallback": false,
+    "citations": 3
+  }
+}

@@ -1,0 +1,114 @@
+{
+  "case": "tran=1000 VND, don gia=500 VND",
+  "after_pkg1": {
+    "status": "COMPLETED",
+    "budget": {
+      "month": "2026-12",
+      "year_month": "2026-12",
+      "total_calls": 1,
+      "call_count": 1,
+      "package_count": 1,
+      "success_calls": 1,
+      "failed_calls": 0,
+      "retry_calls": 0,
+      "hold_calls": 0,
+      "input_tokens": 235,
+      "output_tokens": 245,
+      "total_tokens": 480,
+      "estimated_cost_vnd": 500.0,
+      "total_cost_vnd": 500.0,
+      "by_status": {
+        "SUCCESS": 1
+      },
+      "unit_cost_per_package_vnd": 500.0,
+      "max_monthly_calls": 1600,
+      "max_monthly_packages": 800,
+      "max_monthly_cost_vnd": 1000.0,
+      "remaining_calls": 1599,
+      "remaining_packages": 799,
+      "remaining_cost_vnd": 500.0,
+      "is_cost_budget_exhausted": false,
+      "is_budget_exhausted": false
+    }
+  },
+  "after_pkg2": {
+    "status": "COMPLETED",
+    "budget": {
+      "month": "2026-12",
+      "year_month": "2026-12",
+      "total_calls": 2,
+      "call_count": 2,
+      "package_count": 2,
+      "success_calls": 2,
+      "failed_calls": 0,
+      "retry_calls": 0,
+      "hold_calls": 0,
+      "input_tokens": 470,
+      "output_tokens": 490,
+      "total_tokens": 960,
+      "estimated_cost_vnd": 1000.0,
+      "total_cost_vnd": 1000.0,
+      "by_status": {
+        "SUCCESS": 2
+      },
+      "unit_cost_per_package_vnd": 500.0,
+      "max_monthly_calls": 1600,
+      "max_monthly_packages": 800,
+      "max_monthly_cost_vnd": 1000.0,
+      "remaining_calls": 1598,
+      "remaining_packages": 798,
+      "remaining_cost_vnd": 0.0,
+      "is_cost_budget_exhausted": true,
+      "is_budget_exhausted": true
+    }
+  },
+  "pkg3": {
+    "status": "HOLD",
+    "hold_reason_code": "COST_BUDGET_EXHAUSTED",
+    "hold_reason": "Đã chạm trần ngân sách chi phí tháng: đã dùng 1,000 VND / trần 1,000 VND (lượt thực thi ước tính 500 VND vượt ngân sách còn lại - OPS 06).",
+    "estimated_cost_vnd": 0.0,
+    "manual_fallback": {
+      "search_keywords": [
+        "CRM142",
+        "q01",
+        "SN-G120",
+        "F0022",
+        "biến tần",
+        "quá dòng",
+        "tăng tốc",
+        "goi"
+      ],
+      "response_template": "Chào quý khách,\nBộ phận Kỹ thuật SongNhat đã tiếp nhận yêu cầu của quý khách. Hiện tại kỹ sư đang trực tiếp tra cứu tài liệu kỹ thuật gốc (từ khóa: CRM142, q01, SN-G120, F0022, biến tần) để phản hồi chính xác nhất.\nQuý khách vui lòng bổ sung thêm mã Serial (S/N) hoặc phiên bản firmware nếu có.\nTrân trọng,\nĐội ngũ Hỗ trợ Kỹ thuật SongNhat"
+    }
+  },
+  "pkg4_status": "HOLD",
+  "budget_after_block": {
+    "month": "2026-12",
+    "year_month": "2026-12",
+    "total_calls": 4,
+    "call_count": 4,
+    "package_count": 2,
+    "success_calls": 2,
+    "failed_calls": 0,
+    "retry_calls": 0,
+    "hold_calls": 2,
+    "input_tokens": 946,
+    "output_tokens": 490,
+    "total_tokens": 1436,
+    "estimated_cost_vnd": 1000.0,
+    "total_cost_vnd": 1000.0,
+    "by_status": {
+      "SUCCESS": 2,
+      "HOLD_BLOCKED": 2
+    },
+    "unit_cost_per_package_vnd": 500.0,
+    "max_monthly_calls": 1600,
+    "max_monthly_packages": 800,
+    "max_monthly_cost_vnd": 1000.0,
+    "remaining_calls": 1596,
+    "remaining_packages": 798,
+    "remaining_cost_vnd": 0.0,
+    "is_cost_budget_exhausted": true,
+    "is_budget_exhausted": true
+  }
+}
