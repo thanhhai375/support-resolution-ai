@@ -17,6 +17,7 @@ from sqlalchemy import (
     Enum as SQLEnum,
     UniqueConstraint,
     Uuid as UUID,
+    false,
     func,
     true,
 )
@@ -183,7 +184,12 @@ class KnowledgePassage(Base):
     __table_args__ = {"extend_existing": True}
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    product_id = Column(UUID(as_uuid=True), ForeignKey("products.id", ondelete="RESTRICT"), nullable=True)
+    product_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("products.id", name="fk_knowledge_product", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
     document_name = Column(String(255), nullable=False)
     document_code = Column(String(100), nullable=True)
     section_name = Column(String(255), nullable=True)
@@ -465,5 +471,133 @@ class AIPackageUsageMeter(Base):
     estimated_cost_vnd = Column(Numeric(14, 2), nullable=False, default=0, server_default="0")
     last_status = Column(String(40), nullable=True)
     last_reason_code = Column(String(100), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class RunIngestionBatch(Base):
+    """CRM-42 / CRM-150 (WP-02): Bảng đối soát từng lô nạp CSV."""
+    __tablename__ = "run_ingestion_batches"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "source_file", name="uq_ingestion_batch"),
+        CheckConstraint(
+            "import_type IN ('snapshot', 'increment', 'tombstone')",
+            name="chk_ingestion_import_type",
+        ),
+        {"extend_existing": True},
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    batch_id = Column(String(255), nullable=False)
+    source_file = Column(String(255), nullable=False)
+    import_type = Column(String(20), nullable=False, default="increment", server_default="increment")
+    started_at = Column(DateTime(timezone=True), nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    total_rows = Column(Integer, nullable=False, default=0, server_default="0")
+    accepted_rows = Column(Integer, nullable=False, default=0, server_default="0")
+    quarantined_rows = Column(Integer, nullable=False, default=0, server_default="0")
+    inserted_rows = Column(Integer, nullable=False, default=0, server_default="0")
+    reconciliation_ok = Column(Boolean, nullable=False, default=False, server_default=false())
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class ImportQuarantine(Base):
+    """CRM-42 / CRM-150 (WP-02): Bảng lưu các dòng CSV bị cách ly và tombstone."""
+    __tablename__ = "import_quarantine"
+    __table_args__ = (
+        UniqueConstraint("batch_id", "source_file", "row_index", name="uq_quarantine_entry"),
+        CheckConstraint(
+            "quarantine_reason IN ("
+            "'SCHEMA_VIOLATION', 'MISSING_REQUIRED_FIELD', "
+            "'STALE_VERSION', 'DUPLICATE_KEY', "
+            "'IDENTITY_CONFLICT', 'INVALID_PROVENANCE', "
+            "'TOMBSTONE', 'UNKNOWN'"
+            ")",
+            name="chk_quarantine_reason",
+        ),
+        {"extend_existing": True},
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    batch_id = Column(String(255), nullable=False)
+    source_file = Column(String(255), nullable=False, index=True)
+    import_type = Column(String(20), nullable=False, default="increment", server_default="increment")
+    row_index = Column(Integer, nullable=False)
+    source_key = Column(String(255), nullable=False, index=True)
+    quarantine_reason = Column(String(50), nullable=False, index=True)
+    errors = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=list)
+    raw_row = Column(JSON().with_variant(JSONB(), "postgresql"), nullable=False, default=dict)
+    quarantined_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    tombstone_reason = Column(String(500), nullable=True)
+    authorized_by = Column(String(150), nullable=True)
+    is_tombstone = Column(Boolean, nullable=False, default=False, server_default=false())
+
+
+class CaseEvent(Base):
+    """CRM-42 / CRM-150 (WP-02): Bảng lưu các sự kiện ca hỗ trợ hợp lệ từ cases_and_events.csv."""
+    __tablename__ = "case_events"
+    __table_args__ = (
+        UniqueConstraint("event_id", name="uq_case_event_id"),
+        CheckConstraint("product_code IN ('MOTORS', 'DRIVES')", name="chk_case_event_product"),
+        CheckConstraint(
+            "access_label IN ('INTERNAL', 'RESTRICTED', 'PUBLIC')",
+            name="chk_case_event_access_label",
+        ),
+        {"extend_existing": True},
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    event_id = Column(String(100), nullable=False)
+    case_key = Column(String(100), nullable=False, index=True)
+    account_key = Column(String(100), nullable=False, index=True)
+    product_code = Column(String(50), nullable=False, index=True)
+    serial_number = Column(String(150), nullable=True)
+    event_author_role = Column(String(50), nullable=False)
+    original_text = Column(Text, nullable=False)
+    event_time = Column(DateTime(timezone=True), nullable=False)
+    is_customer_report = Column(Boolean, nullable=False, default=False, server_default=false())
+    batch_id = Column(String(255), nullable=False)
+    record_version = Column(Integer, nullable=False, default=1, server_default="1")
+    owner = Column(String(150), nullable=False)
+    access_label = Column(String(20), nullable=False, default="INTERNAL", server_default="INTERNAL")
+    permitted_audience = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class CustomerProductLink(Base):
+    """CRM-42 / CRM-150 (WP-02): Bảng lưu liên kết khách hàng - thiết bị từ customer_product_links.csv."""
+    __tablename__ = "customer_product_links"
+    __table_args__ = (
+        UniqueConstraint("link_id", name="uq_customer_product_link_id"),
+        CheckConstraint("product_code IN ('MOTORS', 'DRIVES')", name="chk_cpl_product"),
+        CheckConstraint(
+            "link_status IN ('approved', 'pending_review', 'conflicted', 'rejected')",
+            name="chk_cpl_link_status",
+        ),
+        CheckConstraint(
+            "access_label IN ('INTERNAL', 'RESTRICTED', 'PUBLIC')",
+            name="chk_cpl_access_label",
+        ),
+        {"extend_existing": True},
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    link_id = Column(String(100), nullable=False)
+    account_key = Column(String(100), nullable=True, index=True)
+    product_code = Column(String(50), nullable=False)
+    serial_number = Column(String(150), nullable=True)
+    link_status = Column(String(20), nullable=False, index=True)
+    confidence_score = Column(Numeric(4, 3), nullable=False)
+    link_source = Column(String(100), nullable=False)
+    confirmed_by = Column(String(150), nullable=True)
+    confirmed_at = Column(DateTime(timezone=True), nullable=True)
+    conflict_note = Column(Text, nullable=True)
+    batch_id = Column(String(255), nullable=False)
+    record_version = Column(Integer, nullable=False, default=1, server_default="1")
+    owner = Column(String(150), nullable=False)
+    access_label = Column(String(20), nullable=False, default="INTERNAL", server_default="INTERNAL")
+    permitted_audience = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
