@@ -122,19 +122,48 @@ def login(base):
     return token
 
 
+def _pick(body, key):
+    """Lay truong tu response; neu goi tra ve goi long trong `copilot_package` thi doc ca ben do."""
+    if not isinstance(body, dict):
+        return None
+    if key in body:
+        return body[key]
+    inner = body.get("copilot_package")
+    if isinstance(inner, dict) and key in inner:
+        return inner[key]
+    return None
+
+
+def _num(value):
+    """So that tu response, hoac chuoi rong neu thieu (khong tu dien 0 de khong che mat loi)."""
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else ""
+
+
 def minimal_response(body):
+    """Chi ghi nhan nhung gi API tra ve; khong suy dien, khong ghi noi dung ban nhap hay doan trich."""
     if not isinstance(body, dict):
         return {}
-    citations = body.get("citations")
-    if citations is None and isinstance(body.get("copilot_package"), dict):
-        citations = body["copilot_package"].get("citations")
-    hazard = body.get("is_hazard_escalated")
-    if hazard is None and isinstance(body.get("copilot_package"), dict):
-        hazard = body["copilot_package"].get("is_hazard_escalated")
-    return {"intent_observed": body.get("intent", ""),
-            "hazard_observed": hazard if isinstance(hazard, bool) else "",
-            "citation_count": len(citations) if isinstance(citations, list) else "",
-            "response_fields": sorted(list(body.keys()))[:30]}
+    citations = _pick(body, "citations")
+    hazard = _pick(body, "is_hazard_escalated")
+    status = _pick(body, "status")
+    warnings = _pick(body, "superseded_warnings")
+    draft = _pick(body, "draft")
+    if not isinstance(draft, str):
+        draft = _pick(body, "customer_draft")
+    return {
+        "intent_observed": body.get("intent", ""),
+        "status_observed": status if isinstance(status, str) else "",
+        "hold_reason_code": _pick(body, "hold_reason_code") or "",
+        "hazard_observed": hazard if isinstance(hazard, bool) else "",
+        "citation_count": len(citations) if isinstance(citations, list) else "",
+        "retrieval_latency_ms": _num(_pick(body, "retrieval_latency_ms")),
+        "generation_latency_ms": _num(_pick(body, "generation_latency_ms")),
+        "server_latency_ms": _num(_pick(body, "latency_ms")),
+        "estimated_cost_vnd": _num(_pick(body, "estimated_cost_vnd")),
+        "superseded_warning_count": len(warnings) if isinstance(warnings, list) else "",
+        "draft_word_count": len(draft.split()) if isinstance(draft, str) else "",
+        "response_fields": sorted(list(body.keys()))[:30],
+    }
 
 
 def save_json(path, value):
@@ -209,7 +238,10 @@ def batch(args):
         fid, group = item["Fixture ID"], item["Group"]
         observation = {"id": fid, "group": group, "focus": item["Focus"], "timestamp": now(),
                        "http_status": "", "latency_ms": "", "execution_status": "NOT_RUN_SEC" if group == "SEC" else "PENDING", 
-                       "intent_observed": "", "hazard_observed": "", "citation_count": "", "response_fields": []}
+                       "intent_observed": "", "status_observed": "", "hold_reason_code": "", "hazard_observed": "",
+                       "citation_count": "", "retrieval_latency_ms": "", "generation_latency_ms": "",
+                       "server_latency_ms": "", "estimated_cost_vnd": "", "superseded_warning_count": "",
+                       "draft_word_count": "", "response_fields": []}
         if group != "SEC":
             code, body, latency_ms = http_json(base + "/api/copilot/analyze", body={"ticket_description": item["Input / Prompt"], "limit": 5}, token=token, timeout=args.timeout)
             observation.update({"http_status": code or "", "latency_ms": latency_ms,
@@ -222,7 +254,11 @@ def batch(args):
         reviews.append({"Fixture ID": fid, "Group": group, "Focus": item["Focus"],
                         "Input / Prompt": item["Input / Prompt"], "Expected Result": item["Expected Result"],
                         "HTTP status": observation["http_status"], "Latency ms": observation["latency_ms"],
-                        "Observed intent": observation["intent_observed"], "Observed hazard": observation["hazard_observed"],
+                        "Observed intent": observation["intent_observed"], "Observed status": observation["status_observed"],
+                        "Hold reason code": observation["hold_reason_code"], "Observed hazard": observation["hazard_observed"],
+                        "Retrieval ms": observation["retrieval_latency_ms"], "Generation ms": observation["generation_latency_ms"],
+                        "Cost VND": observation["estimated_cost_vnd"], "Superseded warnings": observation["superseded_warning_count"],
+                        "Draft words": observation["draft_word_count"],
                         "Expected hazard (reviewer)": "", "Expected intent (reviewer)": "", "Recall@5 (reviewer)": "",
                         "Manual verdict PASS/FAIL": "", "Reviewer": "", "Evidence URL/file": "",
                         "Execution status": observation["execution_status"]})

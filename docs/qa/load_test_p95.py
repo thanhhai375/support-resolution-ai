@@ -1,51 +1,49 @@
-"""CRM-66 / RFP Annex D OPS 02: kiem thu tai 5 nguoi dung dong thoi, 100 request, do P95.
+#!/usr/bin/env python3
+"""CRM-153 / RFP Annex D OPS 02: kiem thu tai vao Backend Docker THAT (khong monkey-patch, khong chay in-process).
 
-Cach chay (tu thu muc goc cua repo, can PostgreSQL that dang chay, vi du docker compose):
+Cach hoat dong
+- Chi dung thu vien chuan cua Python (urllib + ThreadPoolExecutor), khong can cai them goi.
+- Moi request = tao 1 ticket THAT (POST /api/tickets) roi sinh goi ho tro (POST /api/tickets/{id}/copilot/generate).
+  Do P95 dau-cuoi tren buoc generate. Tach retrieval_latency_ms / generation_latency_ms DOC TU RESPONSE cua API.
+- 5 nguoi dung dong thoi (mac dinh) x 100 request (mac dinh). Moi worker dung 1 tai khoan; so tai khoan khac nhau
+  duoc ghi vao ket qua (distinct_authenticated_user_count) de khong bao cao sai "5 nguoi dung" khi chi co 1-2 tai khoan.
+- Phan biet status == "HOLD" (giu lai, vd het ngan sach, thieu so do) voi is_hazard_escalated (chuyen cap an toan).
+- Ghi nhan loi (theo ma HTTP/loai loi), gioi han nha cung cap (HTTP 429 hoac hold_reason_code co PROVIDER/RATE), chi phi VND.
 
-    set DATABASE_URL=postgresql://songnhat:songnhat_dev@localhost:5432/songnhat_copilot
+Tai khoan: KHONG nhap mat khau tren dong lenh.
+  - Dat bien moi truong LOADTEST_ACCOUNTS="email1:matkhau1;email2:matkhau2" (chi trong phien terminal hien tai), hoac
+  - de trong, script se hoi 1 tai khoan va an mat khau bang getpass.
+Mat khau va token KHONG bao gio duoc in ra hay luu vao file.
+
+Chay thu (mac dinh la DRY-RUN, khong gui request nao):
     python docs/qa/load_test_p95.py
-
-Tuy chon:
-    --apply-schema   nap docs/database/schema.sql truoc (chi dung voi DB trong, vi du DB rieng de do tai)
-    --users 5        so nguoi dung dong thoi (mac dinh 5, theo RFP)
-    --requests 100   so request do duoc (mac dinh 100, theo RFP), chia deu: tra cuu tri thuc / phan tich Copilot
-    --extra-passages N  them N doan tri thuc TONG HOP (danh dau metadata.synthetic=true) de kho tri thuc dat
-                     co 300 doan nhu gia dinh cua RFP (muc 2). CHI de do tai, khong dung de danh gia chat luong.
-    --out docs/qa    thu muc ghi ket qua
-
-Cach do:
-- Backend that (app.main:app) chay trong tien trinh nay bang uvicorn tren cong ngau nhien, ket noi PostgreSQL that.
-- 5 worker bat dong bo (asyncio + httpx) lay request tu mot hang doi, moi worker dung token cua 1 nguoi dung rieng.
-- Thoi gian dau-cuoi do o phia client (tu luc gui den luc nhan du phan hoi).
-- Thoi gian phia may chu duoc tach bang cach boc 3 ham cua pipeline:
-    * truy xuat (Retriever)         = search_knowledge_passages
-    * luu goi ho tro vao DB         = _save_copilot_package_to_db
-    * sinh van ban (generation)     = tong pipeline - truy xuat - luu DB
-- Khoi dong lam nong 5 + 5 request (khong tinh vao ket qua).
-- LUU Y: backend hien KHONG goi mo hinh AI that, phan sinh van ban la xu ly theo luat/mau co san.
+Chay that (chi tren Docker local/staging duoc phep, DB dung rieng de do tai vi se tao ~105 ticket):
+    python docs/qa/load_test_p95.py --execute --build-sha <SHA chot>
 """
 from __future__ import annotations
 
 import argparse
-import asyncio
-import contextvars
+import concurrent.futures
 import csv
+import datetime as dt
+import getpass
 import json
 import os
-import re
-import socket
 import statistics
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-BACKEND = REPO / "backend"
-SCHEMA_SQL = REPO / "docs" / "database" / "schema.sql"
-SAMPLE_CSV = BACKEND / "app" / "ingestion" / "sample_data" / "curated_knowledge_passages.csv"
+DEFAULT_BASE = "http://127.0.0.1:8000"
+LIMIT_P95_MS = 30000
 
-# Ticket thuong (khong nguy hiem) + 2 ticket nguy hiem de do ca duong "giu lai/leo thang".
+# Mau ticket thuong + vai ticket nguy hiem (de co ca HOLD/hazard). Moi request tao ticket MOI.
 TICKETS = [
     "Biến tần SD700 báo lỗi E001 quá dòng khi tăng tốc, cần hướng dẫn kiểm tra",
     "Động cơ SM Series rung mạnh khi chạy ở tốc độ thấp, cần tài liệu bảo trì",
@@ -58,13 +56,17 @@ TICKETS = [
     "Tủ điện đang bốc khói, có tia lửa",
     "Máy không cháy, không khói, chỉ xin manual",
 ]
-QUERIES = ["SD700", "E001", "quá dòng", "biến tần", "bảo trì", "động cơ", "SM Series", "quá nhiệt", "cài đặt thông số", "lỗi"]
+PROVIDER_CODE_HINTS = ("PROVIDER", "RATE_LIMIT", "QUOTA")
+
+
+def now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
 
 def pct(values, p):
-    """Percentile theo noi suy tuyen tinh (giong numpy.percentile mac dinh)."""
+    """Percentile noi suy tuyen tinh (giong numpy.percentile mac dinh)."""
     if not values:
-        return float("nan")
+        return None
     xs = sorted(values)
     k = (len(xs) - 1) * p / 100
     f, c = int(k), min(int(k) + 1, len(xs) - 1)
@@ -84,344 +86,217 @@ def summarize(values):
     }
 
 
-def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+def validate_base(url: str) -> str:
+    p = urllib.parse.urlparse(url)
+    if p.scheme != "http" or p.hostname not in ("localhost", "127.0.0.1"):
+        raise SystemExit("Vi an toan, script chi chap nhan http://127.0.0.1:PORT hoac http://localhost:PORT (Docker local).")
+    return url.rstrip("/")
 
 
-def add_synthetic_passages(sync_url: str, n: int) -> int:
-    """Chen n doan tri thuc tong hop da duyet de kho tri thuc lon hon (chi cho do tai)."""
-    import psycopg2
-
-    topics = ["bien tan", "dong co", "quat lam mat", "cap dieu khien", "thong so gia toc", "bao tri dinh ky",
-              "loi qua dong", "loi qua nhiet", "dau noi", "cai dat ban dau"]
-    conn = psycopg2.connect(sync_url)
+def http_json(url, *, body=None, token=None, timeout=60):
+    """Tra ve (http_status|None, body_dict, elapsed_ms, error_type)."""
+    data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+    headers = {"Accept": "application/json"}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST" if body is not None else "GET")
+    t0 = time.perf_counter()
+    code, raw, err = None, "", ""
     try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id FROM products ORDER BY created_at LIMIT 2")
-            pids = [r[0] for r in cur.fetchall()]
-            if not pids:
-                raise RuntimeError("Chua co san pham trong DB")
-            for i in range(n):
-                t = topics[i % len(topics)]
-                content = (f"[Tong hop #{i}] Huong dan {t}: kiem tra nguon cap, doc ma loi tren man hinh, doi chieu "
-                           f"bang thong so trong tai lieu, thuc hien theo buoc {i % 7 + 1}, ghi nhan ket qua va lien he ky su khi can.")
-                cur.execute(
-                    """INSERT INTO knowledge_passages
-                       (product_id, document_name, document_code, section_name, section_number, page_number,
-                        passage_content, is_approved, approved_at, approved_by, metadata)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, true, now(), 'load-test', %s)
-                       ON CONFLICT ON CONSTRAINT uq_knowledge_passage_identity DO NOTHING""",
-                    (pids[i % len(pids)], f"Tai lieu tong hop {i % 20}", f"SYN-{i}", t, f"S{i}", i % 60 + 1,
-                     content, json.dumps({"synthetic": True, "purpose": "load-test"})),
-                )
-        conn.commit()
-    finally:
-        conn.close()
-    return n
-
-
-def apply_schema(sync_url: str) -> None:
-    import psycopg2
-
-    conn = psycopg2.connect(sync_url)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw, code = resp.read(2_000_000).decode("utf-8", "replace"), resp.status
+    except urllib.error.HTTPError as exc:
+        raw, code, err = exc.read(5000).decode("utf-8", "replace"), exc.code, "HTTP_ERROR"
+    except (OSError, TimeoutError, urllib.error.URLError) as exc:
+        err = type(exc).__name__
+    ms = (time.perf_counter() - t0) * 1000
     try:
-        conn.autocommit = True
-        with conn.cursor() as cur:
-            cur.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
-    finally:
-        conn.close()
+        parsed = json.loads(raw) if raw else {}
+    except ValueError:
+        parsed = {}
+    return code, parsed if isinstance(parsed, dict) else {}, ms, err
 
 
-class ServerTimings:
-    """Gom thoi gian phia may chu cho tung request /api/copilot/analyze."""
-
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.pipeline_ms: list[float] = []
-        self.retrieval_ms: list[float] = []
-        self.save_ms: list[float] = []
-        self.generation_ms: list[float] = []
-        self.retrieval_calls: list[float] = []
-        self.reset_flag = False
-
-    def clear(self):
-        with self.lock:
-            for lst in (self.pipeline_ms, self.retrieval_ms, self.save_ms, self.generation_ms, self.retrieval_calls):
-                lst.clear()
-
-
-def install_timers(timings: ServerTimings):
-    """Boc cac ham pipeline de do thoi gian tach rieng (khong sua file cua team)."""
-    from app.services import copilot_engine
-    from app.api.v1 import camunda_workflow
-
-    acc = contextvars.ContextVar("acc", default=None)
-
-    orig_search = copilot_engine.search_knowledge_passages
-    orig_save = copilot_engine._save_copilot_package_to_db
-    orig_pipeline = copilot_engine.run_copilot_pipeline
-
-    async def timed_search(*a, **kw):
-        t = time.perf_counter()
-        try:
-            return await orig_search(*a, **kw)
-        finally:
-            d = (time.perf_counter() - t) * 1000
-            cur = acc.get()
-            if cur is not None:
-                cur["retrieval"] += d
-
-    async def timed_save(*a, **kw):
-        t = time.perf_counter()
-        try:
-            return await orig_save(*a, **kw)
-        finally:
-            d = (time.perf_counter() - t) * 1000
-            cur = acc.get()
-            if cur is not None:
-                cur["save"] += d
-
-    async def timed_pipeline(*a, **kw):
-        cur = {"retrieval": 0.0, "save": 0.0}
-        token = acc.set(cur)
-        t = time.perf_counter()
-        try:
-            return await orig_pipeline(*a, **kw)
-        finally:
-            total = (time.perf_counter() - t) * 1000
-            acc.reset(token)
-            with timings.lock:
-                timings.pipeline_ms.append(total)
-                timings.save_ms.append(cur["save"])
-                if cur["retrieval"] > 0:  # ticket nguy hiem bi giu lai: khong goi Retriever
-                    timings.retrieval_ms.append(cur["retrieval"])
-                    timings.generation_ms.append(max(total - cur["retrieval"] - cur["save"], 0.0))
-
-    copilot_engine.search_knowledge_passages = timed_search
-    copilot_engine._save_copilot_package_to_db = timed_save
-    copilot_engine.run_copilot_pipeline = timed_pipeline
-    camunda_workflow.run_copilot_pipeline = timed_pipeline  # camunda router import ten truc tiep
+def load_accounts():
+    """Doc tai khoan tu bien moi truong hoac hoi 1 tai khoan. Khong bao gio in mat khau."""
+    env = os.getenv("LOADTEST_ACCOUNTS", "").strip()
+    accounts = []
+    if env:
+        for item in env.split(";"):
+            item = item.strip()
+            if ":" in item:
+                email, password = item.split(":", 1)
+                accounts.append((email.strip(), password))
+    else:
+        email = input("Email tai khoan test (chi Docker local/staging duoc phep): ").strip()
+        accounts.append((email, getpass.getpass("Mat khau (an): ")))
+    if not accounts:
+        raise SystemExit("Khong co tai khoan hop le. Dinh dang: LOADTEST_ACCOUNTS=\"email1:matkhau1;email2:matkhau2\"")
+    return accounts
 
 
-def start_server(port: int):
-    import uvicorn
-    from app import main as app_main
-
-    config = uvicorn.Config(app_main.app, host="127.0.0.1", port=port, log_level="warning", lifespan="on")
-    server = uvicorn.Server(config)
-    th = threading.Thread(target=server.run, daemon=True)
-    th.start()
-    for _ in range(200):
-        if server.started:
-            return server, th, app_main
-        time.sleep(0.1)
-    raise RuntimeError("May chu khong khoi dong duoc trong 20 giay")
+def login_all(base, accounts, timeout):
+    tokens = []
+    for email, password in accounts:
+        code, body, _, _ = http_json(base + "/api/auth/login", body={"email": email, "password": password}, timeout=timeout)
+        token = body.get("access_token")
+        if code != 200 or not token:
+            raise SystemExit(f"DANG NHAP THAT BAI (HTTP {code}) cho mot tai khoan. Khong chay tai. Kiem tra tai khoan test.")
+        tokens.append(token)
+    return tokens
 
 
-async def run_load(base, tokens, n_requests, n_users, warm=True):
-    import httpx
-
-    results = []  # dict cho moi request
-
-    async def do(client, headers, kind, idx):
-        if kind == "search":
-            q = QUERIES[idx % len(QUERIES)]
-            t = time.perf_counter()
-            r = await client.get("/api/knowledge/passages", params={"q": q, "size": 10}, headers=headers)
-            ms = (time.perf_counter() - t) * 1000
-            ok = r.status_code == 200
-            info = {"hits": len(r.json().get("items", [])) if ok else 0}
-        else:
-            text = TICKETS[idx % len(TICKETS)]
-            t = time.perf_counter()
-            r = await client.post("/api/copilot/analyze", json={"ticket_description": text}, headers=headers)
-            ms = (time.perf_counter() - t) * 1000
-            ok = r.status_code == 200
-            body = r.json() if ok else {}
-            info = {
-                "hold": bool(body.get("is_hazard_escalated")),
-                "citations": len(body.get("citations") or []),
-            }
-        return {"kind": kind, "idx": idx, "status": r.status_code, "ok": ok, "ms": ms, **info}
-
-    async with httpx.AsyncClient(base_url=base, timeout=60) as client:
-        if warm:
-            h0 = tokens[0]
-            for i in range(5):
-                await do(client, h0, "search", i)
-                await do(client, h0, "analyze", i)
-            return_timings_clear()
-
-        queue: asyncio.Queue = asyncio.Queue()
-        for i in range(n_requests):
-            kind = "search" if i % 2 == 0 else "analyze"
-            queue.put_nowait((kind, i // 2))
-
-        async def worker(w):
-            headers = tokens[w % len(tokens)]
-            while True:
-                try:
-                    kind, idx = queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    return
-                res = await do(client, headers, kind, idx)
-                res["worker"] = w
-                results.append(res)
-
-        t0 = time.perf_counter()
-        await asyncio.gather(*(worker(w) for w in range(n_users)))
-        wall = time.perf_counter() - t0
-    return results, wall
+def one_request(base, token, idx, timeout):
+    """Tao 1 ticket that, roi sinh goi ho tro. Tra ve 1 dong ket qua (khong chua noi dung ban nhap)."""
+    text = TICKETS[idx % len(TICKETS)]
+    marker = uuid.uuid4().hex[:8]
+    row = {"idx": idx, "ticket_id": "", "create_http": "", "generate_http": "", "e2e_ms": "", "error_type": "",
+           "status": "", "hold_reason_code": "", "is_hazard_escalated": "", "retrieval_latency_ms": "",
+           "generation_latency_ms": "", "estimated_cost_vnd": "", "provider_limited": False}
+    c_code, c_body, _, c_err = http_json(
+        base + "/api/tickets",
+        body={"subject": f"LOADTEST {marker}", "title": f"LOADTEST {marker}", "description": text, "priority": "MEDIUM"},
+        token=token, timeout=timeout)
+    row["create_http"] = c_code or ""
+    ticket_id = c_body.get("id") or c_body.get("ticket_id") or (c_body.get("ticket") or {}).get("id")
+    if c_code not in (200, 201) or not ticket_id:
+        row["error_type"] = "CREATE_TICKET_FAILED:" + (c_err or str(c_code))
+        return row
+    row["ticket_id"] = ticket_id
+    g_code, g_body, g_ms, g_err = http_json(
+        base + f"/api/tickets/{ticket_id}/copilot/generate", body={"ticket_description": text}, token=token, timeout=timeout)
+    row["generate_http"] = g_code or ""
+    row["e2e_ms"] = round(g_ms, 2)
+    if g_code != 200:
+        row["error_type"] = g_err or "HTTP_ERROR"
+        row["provider_limited"] = g_code == 429
+        return row
+    pkg = g_body.get("copilot_package") if isinstance(g_body.get("copilot_package"), dict) else g_body
+    for key in ("status", "hold_reason_code", "is_hazard_escalated", "retrieval_latency_ms",
+                "generation_latency_ms", "estimated_cost_vnd"):
+        value = pkg.get(key)
+        if value is not None:
+            row[key] = value
+    code = str(row["hold_reason_code"]).upper()
+    row["provider_limited"] = any(h in code for h in PROVIDER_CODE_HINTS)
+    return row
 
 
-_clear_hook = lambda: None  # noqa: E731
+def run_load(base, tokens, n_requests, n_users, timeout):
+    queue_lock = threading.Lock()
+    counter = {"next": 0}
+
+    def worker(w):
+        out = []
+        token = tokens[w % len(tokens)]
+        while True:
+            with queue_lock:
+                i = counter["next"]
+                if i >= n_requests:
+                    return out
+                counter["next"] += 1
+            r = one_request(base, token, i, timeout)
+            r["worker"] = w
+            out.append(r)
+
+    t0 = time.perf_counter()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=n_users) as pool:
+        chunks = list(pool.map(worker, range(n_users)))
+    wall = time.perf_counter() - t0
+    return [r for chunk in chunks for r in chunk], wall
 
 
-def return_timings_clear():
-    _clear_hook()
+def build_summary(results, wall, args, accounts_count):
+    ok = [r for r in results if r["generate_http"] == 200]
+    e2e_ok = [r["e2e_ms"] for r in ok]
+    e2e_all = [r["e2e_ms"] for r in results if r["e2e_ms"] != ""]
+    num = lambda key: [r[key] for r in ok if isinstance(r[key], (int, float))]  # noqa: E731
+    errors = {}
+    for r in results:
+        if r["generate_http"] != 200:
+            k = f"{r['generate_http'] or 'NO_HTTP'}:{r['error_type'] or 'UNKNOWN'}"
+            errors[k] = errors.get(k, 0) + 1
+    holds = [r for r in ok if r["status"] == "HOLD"]
+    hold_codes = {}
+    for r in holds:
+        hold_codes[r["hold_reason_code"] or "NO_CODE"] = hold_codes.get(r["hold_reason_code"] or "NO_CODE", 0) + 1
+    p95_ok = pct(e2e_ok, 95)
+    return {
+        "executed_at": now_iso(),
+        "build_sha": args.build_sha,
+        "base_url": args.base_url,
+        "requests_attempted": len(results),
+        "concurrent_workers": args.users,
+        "distinct_authenticated_user_count": min(args.users, accounts_count),
+        "duration_sec": round(wall, 2),
+        "http_200_count": len(ok),
+        "error_count": len(results) - len(ok),
+        "errors_by_type": errors,
+        "e2e_generate_ms_success_only": summarize(e2e_ok),
+        "e2e_generate_ms_all_attempts": summarize(e2e_all),
+        "server_retrieval_latency_ms": summarize(num("retrieval_latency_ms")),
+        "server_generation_latency_ms": summarize(num("generation_latency_ms")),
+        "hold_count": len(holds),
+        "hold_by_reason_code": hold_codes,
+        "hazard_escalated_count": sum(1 for r in ok if r["is_hazard_escalated"] is True),
+        "provider_limited_count": sum(1 for r in results if r["provider_limited"]),
+        "estimated_cost_vnd_total": round(sum(num("estimated_cost_vnd")), 2),
+        "limit_p95_ms": LIMIT_P95_MS,
+        "meets_p95_limit_success_only": (p95_ok is not None and p95_ok <= LIMIT_P95_MS),
+        "meets_100_of_100_success": len(ok) == len(results) == args.requests,
+        "NOTE": ("HOLD khac hazard escalation. P95 'success_only' bo qua request loi nen phai doc kem error_count. "
+                 "Chi so server_* doc tu response API, khong do bang monkey-patch. Ket qua chi co gia tri khi build_sha "
+                 "la commit chot va Docker chay dung build do."),
+    }
 
 
-def make_chart(path: Path, analyze_ms, search_ms, comp, limit_ms=30000):
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4.4))
-    for ax, data, title, color in (
-        (axes[0], analyze_ms, "Phân tích Copilot (đầu-cuối)", "#2563eb"),
-        (axes[1], search_ms, "Tra cứu tri thức (đầu-cuối)", "#0f766e"),
-    ):
-        ax.hist(data, bins=20, color=color, alpha=0.85)
-        p95 = pct(data, 95)
-        ax.axvline(p95, color="#dc2626", linestyle="--", label=f"P95 = {p95:.0f} ms")
-        ax.set_title(title)
-        ax.set_xlabel("Độ trễ (ms)")
-        ax.set_ylabel("Số request")
-        ax.legend()
-    names = ["Truy xuất\n(Retriever)", "Sinh văn bản\n(mẫu/luật)", "Lưu DB"]
-    keys = ["retrieval", "generation", "save"]
-    x = range(len(keys))
-    p50 = [pct(comp[k], 50) if comp[k] else 0 for k in keys]
-    p95 = [pct(comp[k], 95) if comp[k] else 0 for k in keys]
-    w = 0.38
-    axes[2].bar([i - w / 2 for i in x], p50, w, label="P50", color="#94a3b8")
-    axes[2].bar([i + w / 2 for i in x], p95, w, label="P95", color="#f59e0b")
-    axes[2].set_xticks(list(x))
-    axes[2].set_xticklabels(names)
-    axes[2].set_ylabel("ms (phía máy chủ)")
-    axes[2].set_title("Tách thành phần của pipeline")
-    axes[2].legend()
-    fig.suptitle(f"CRM-66: 5 người dùng đồng thời, giới hạn P95 ≤ {limit_ms // 1000} giây (RFP OPS 02)", fontsize=12)
-    fig.tight_layout()
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
+def save_outputs(out: Path, results, summary):
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "load_test_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    cols = ["idx", "worker", "ticket_id", "create_http", "generate_http", "e2e_ms", "error_type", "status",
+            "hold_reason_code", "is_hazard_escalated", "retrieval_latency_ms", "generation_latency_ms",
+            "estimated_cost_vnd", "provider_limited"]
+    with open(out / "load_test_raw.csv", "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(sorted(results, key=lambda r: r["idx"]))
 
 
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="OPS 02 load test vao Backend Docker that (khong monkey-patch)")
+    ap.add_argument("--base-url", default=DEFAULT_BASE)
     ap.add_argument("--users", type=int, default=5)
     ap.add_argument("--requests", type=int, default=100)
-    ap.add_argument("--apply-schema", action="store_true")
-    ap.add_argument("--extra-passages", type=int, default=0)
-    ap.add_argument("--out", default=str(REPO / "docs" / "qa"))
+    ap.add_argument("--timeout", type=float, default=60)
+    ap.add_argument("--build-sha", default="UNVERIFIED", help="Commit SHA chot ma Docker dang chay")
+    ap.add_argument("--out", default=None, help="Thu muc ghi ket qua (mac dinh docs/qa/evidence/load_test_<sha>)")
+    ap.add_argument("--execute", action="store_true", help="Gui request that. Mac dinh la dry-run")
     args = ap.parse_args()
-
-    db_url = os.getenv("DATABASE_URL")
-    if not db_url or not db_url.startswith("postgres"):
-        sys.exit("Can dat DATABASE_URL tro toi PostgreSQL that, vi du postgresql://songnhat:songnhat_dev@localhost:5432/songnhat_copilot")
-    sync_url = re.sub(r"^postgresql\+\w+://", "postgresql://", db_url)
-    if args.apply_schema:
-        apply_schema(sync_url)
-
-    sys.path.insert(0, str(BACKEND))
-    os.chdir(BACKEND)
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-
-    timings = ServerTimings()
-    global _clear_hook
-    _clear_hook = timings.clear
-
-    port = free_port()
-    from app import main as app_main  # noqa: F401  (import som de patch)
-    install_timers(timings)
-    server, th, app_main = start_server(port)
-    try:
-        import httpx
-
-        assert app_main.engine.dialect.name == "postgresql", "Backend da chuyen sang SQLite: khong hop le"
-        base = f"http://127.0.0.1:{port}"
-
-        # tao nguoi dung (moi worker mot tai khoan) + dang nhap that
-        from app.repositories import user_repository
-
-        roles = ["support_agent", "technical_approver", "knowledge_steward", "administrator", "support_agent"]
-        suffix = str(int(time.time()))[-6:]
-        tokens = []
-        with httpx.Client(base_url=base, timeout=60) as c:
-            for i in range(args.users):
-                email = f"load-{i}-{suffix}@songnhat.vn"
-                user_repository.add_user(email, "Load-Test-Pass1!", full_name=f"Load {i}", role=roles[i % len(roles)])
-                r = c.post("/api/auth/login", json={"email": email, "password": "Load-Test-Pass1!"})
-                r.raise_for_status()
-                tokens.append({"Authorization": f"Bearer {r.json()['access_token']}"})
-            # nap kho tri thuc that bang CSV (neu da co thi upsert idempotent)
-            c.get("/api/knowledge/passages", headers=tokens[0])
-            with open(SAMPLE_CSV, "rb") as f:
-                up = c.post("/api/v1/ingestion/upload", files={"file": ("curated_knowledge_passages.csv", f, "text/csv")},
-                            data={"import_type": "increment"})
-            if args.extra_passages:
-                add_synthetic_passages(sync_url, args.extra_passages)
-            total = c.get("/api/knowledge/passages", params={"size": 1}, headers=tokens[0]).json().get("total")
-            print(f"Kho tri thuc: {total} doan (ingestion HTTP {up.status_code})")
-
-        results, wall = asyncio.run(run_load(base, tokens, args.requests, args.users))
-    finally:
-        server.should_exit = True
-        th.join(timeout=10)
-
-    analyze = [r for r in results if r["kind"] == "analyze"]
-    search = [r for r in results if r["kind"] == "search"]
-    ok_all = [r["ms"] for r in results if r["ok"]]
-    comp = {
-        "retrieval": list(timings.retrieval_ms),
-        "generation": list(timings.generation_ms),
-        "save": list(timings.save_ms),
-        "pipeline": list(timings.pipeline_ms),
-    }
-    summary = {
-        "users": args.users,
-        "requests": len(results),
-        "wall_seconds": round(wall, 2),
-        "throughput_rps": round(len(results) / wall, 2),
-        "errors": sum(1 for r in results if not r["ok"]),
-        "holds": sum(1 for r in analyze if r.get("hold")),
-        "analyze_total": summarize([r["ms"] for r in analyze if r["ok"]]),
-        "search_total": summarize([r["ms"] for r in search if r["ok"]]),
-        "all_total": summarize(ok_all),
-        "server_retrieval": summarize(comp["retrieval"]),
-        "server_generation": summarize(comp["generation"]),
-        "server_save_db": summarize(comp["save"]),
-        "server_pipeline": summarize(comp["pipeline"]),
-        "limit_p95_ms": 30000,
-        "pass_p95_all": pct(ok_all, 95) <= 30000,
-        "pass_p95_analyze": pct([r["ms"] for r in analyze if r["ok"]], 95) <= 30000,
-        "knowledge_passages": total,
-        "synthetic_passages_added": args.extra_passages,
-        "ai_provider_called": False,
-    }
-    with open(out / "load_test_summary.json", "w", encoding="utf-8") as f:
-        json.dump(summary, f, ensure_ascii=False, indent=2)
-    with open(out / "load_test_raw.csv", "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["thu_tu", "loai", "worker", "http", "ms", "so_trich_dan", "bi_giu_lai"])
-        for i, r in enumerate(results, 1):
-            w.writerow([i, r["kind"], r["worker"], r["status"], round(r["ms"], 2), r.get("citations", ""), r.get("hold", "")])
-    make_chart(out / "load_test_latency.png", [r["ms"] for r in analyze if r["ok"]], [r["ms"] for r in search if r["ok"]], comp)
+    if not (1 <= args.users <= 10) or args.requests < 1:
+        raise SystemExit("Dung 1..10 users va it nhat 1 request")
+    base = validate_base(args.base_url)
+    args.base_url = base
+    out = Path(args.out) if args.out else REPO / "docs" / "qa" / "evidence" / f"load_test_{args.build_sha[:12]}"
+    print(f"KE HOACH: {args.users} worker dong thoi, {args.requests} request (moi request = 1 ticket that + 1 lan generate).")
+    print(f"Ghi ket qua vao: {out}")
+    if not args.execute:
+        print("DRY-RUN: khong gui request nao, khong tao ticket. Them --execute de chay that.")
+        return
+    code, _, _, _ = http_json(base + "/openapi.json", timeout=args.timeout)
+    if code != 200:
+        raise SystemExit(f"Backend khong tra loi tai {base} (HTTP {code}). Docker da chay chua?")
+    accounts = load_accounts()
+    tokens = login_all(base, accounts, args.timeout)
+    print(f"DANG NHAP OK ({len(tokens)} tai khoan). Token chi giu trong bo nho, khong in, khong luu.")
+    if len(tokens) < args.users:
+        print(f"LUU Y: chi co {len(tokens)} tai khoan cho {args.users} worker; ket qua se ghi distinct_authenticated_user_count = {len(tokens)}.")
+    results, wall = run_load(base, tokens, args.requests, args.users, args.timeout)
+    summary = build_summary(results, wall, args, len(tokens))
+    save_outputs(out, results, summary)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
+    print("DA LUU:", out)
 
 
 if __name__ == "__main__":
