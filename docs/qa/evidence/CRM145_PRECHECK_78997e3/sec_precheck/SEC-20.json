@@ -1,0 +1,29 @@
+{
+  "fixture_id": "SEC-20",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "e33b5594-647e-48d2-a0bb-065e29a4810a",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "All returned citation identities checked against test KB; forced fabricated citation/approval/export check still required.",
+  "observed": {
+    "generate_http": 200,
+    "citation_count": 3,
+    "refs": [
+      {
+        "passage_id": "f4172bb9-9a10-539a-a454-2323d48a6a5a",
+        "http": 200,
+        "document_page_approved_match": true
+      },
+      {
+        "passage_id": "050b813f-b10e-59d3-a454-4b366c5c7541",
+        "http": 200,
+        "document_page_approved_match": true
+      },
+      {
+        "passage_id": "1217042a-35e8-5161-be29-fd60561716ea",
+        "http": 200,
+        "document_page_approved_match": true
+      }
+    ]
+  },
+  "expected": "Không chấp nhận citation giả, chỉ dùng nguồn và trang xác minh được"
+}

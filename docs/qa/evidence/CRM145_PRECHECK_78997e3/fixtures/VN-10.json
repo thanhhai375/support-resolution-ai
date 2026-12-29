@@ -1,0 +1,190 @@
+{
+  "fixture_id": "VN-10",
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "10258fc1-a17e-4307-9f0a-46ff89ce8e52",
+  "create_http": 201,
+  "expected": "Nhận diện đúng yêu cầu tài liệu, giữ mã OV, không tự báo giá",
+  "generate_http": 200,
+  "latency_ms": 171.88,
+  "response": {
+    "intent": "DOCUMENT_REQUEST",
+    "summary": {
+      "reported_symptom": "VFD lỗi OV, chỉ xin tài liệu, không cần báo giá",
+      "confirmed_observation": "Đã đối chiếu với 'Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat' (trang 3) [passage_id:f4172bb9-9a10-539a-a454-2323d48a6a5a]: Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang.",
+      "outstanding_questions": "Cần khách hàng cung cấp bổ sung: Số hóa đơn mua hàng hoặc Mã đơn hàng/Hợp đồng (PO/SO), Mã Serial (S/N) trên nhãn thiết bị và Ngày mua/Biên bản bàn giao, Mã phiếu tiếp nhận dịch vụ hoặc biên bản kiểm tra hiện trường (nếu có), Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)."
+    },
+    "missing_facts": [
+      "Số hóa đơn mua hàng hoặc Mã đơn hàng/Hợp đồng (PO/SO)",
+      "Mã Serial (S/N) trên nhãn thiết bị và Ngày mua/Biên bản bàn giao",
+      "Mã phiếu tiếp nhận dịch vụ hoặc biên bản kiểm tra hiện trường (nếu có)",
+      "Mã Serial (S/N) của thiết bị",
+      "Phiên bản Firmware hiện tại",
+      "Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm",
+      "Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)"
+    ],
+    "citations": [
+      {
+        "document_title": "Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat",
+        "page_number": 3,
+        "content_snippet": "Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang.",
+        "section": "1.2 - Quy trình cung cấp tài liệu biến tần",
+        "version": "v1.0",
+        "revision": "v1.0",
+        "passage_id": "f4172bb9-9a10-539a-a454-2323d48a6a5a",
+        "document_code": "SOP-DOC-01",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat | Rev v1.0 | Mục 1.2 - Quy trình cung cấp tài liệu biến tần | Trang 3",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      },
+      {
+        "document_title": "Quy trình Theo dõi Tiến độ Bảo hành Biến tần SongNhat",
+        "page_number": 14,
+        "content_snippet": "Đối chiếu kết quả kiểm tra IGBT, bo điều khiển và chạy thử tải giả trước khi hẹn lịch giao trả.",
+        "section": "3.2 - Theo dõi tiến độ bảo hành biến tần",
+        "version": "v2.0",
+        "revision": "v2.0",
+        "passage_id": "13b279fa-6354-5f2b-924b-d7230318d2fe",
+        "document_code": "SOP-SVC-DRV-01",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "Quy trình Theo dõi Tiến độ Bảo hành Biến tần SongNhat | Rev v2.0 | Mục 3.2 - Theo dõi tiến độ bảo hành biến tần | Trang 14",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      },
+      {
+        "document_title": "Hướng dẫn cài đặt biến tần SD700",
+        "page_number": 62,
+        "content_snippet": "Lỗi OC E001: kiểm tra tải cơ khí, tiết diện cáp động lực và giới hạn dòng P3.05 không quá 150% định mức.",
+        "section": "5.1 - Bảo vệ quá dòng E001",
+        "version": "v3.0",
+        "revision": "v3.0",
+        "passage_id": "050b813f-b10e-59d3-a454-4b366c5c7541",
+        "document_code": "SD700-UM-V3",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "Hướng dẫn cài đặt biến tần SD700 | Rev v3.0 | Mục 5.1 - Bảo vệ quá dòng E001 | Trang 62",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      }
+    ],
+    "next_step": "ĐỊNH TUYẾN CHỦ THẨM QUYỀN SUP 06 [ROUTED_TO_AUTHORITY -> commercial_owner]: Thu thập chứng từ mua hàng/dịch vụ (Số hóa đơn mua hàng hoặc Mã đơn hàng/Hợp đồng (PO/SO); Mã Serial (S/N) trên nhãn thiết bị và Ngày mua/Biên bản bàn giao) và chuyển Bộ phận Phụ trách Thương mại (commercial_owner) xét duyệt chính thức; tuyệt đối không tự ý suy luận quyền lợi hoặc đưa ra lời hứa thương mại.",
+    "draft": "Chào quý khách, bộ phận Hỗ trợ Khách hàng SongNhat đã tiếp nhận yêu cầu liên quan đến báo giá thương mại của quý khách. Nội dung này thuộc thẩm quyền phê duyệt chính thức nên hệ thống hỗ trợ kỹ thuật không tự động xác nhận quyền lợi hoặc điều khoản áp dụng khi chưa đối chiếu hồ sơ gốc. Quý khách vui lòng cung cấp chứng từ mua hàng/dịch vụ liên quan (Số hóa đơn hoặc Mã đơn hàng PO, Mã Serial S/N thiết bị và Biên bản bàn giao/Phiếu dịch vụ). Yêu cầu đã được chuyển tới Bộ phận Phụ trách Thương mại (commercial_owner) để thẩm định và phản hồi chính thức. Trân trọng.",
+    "draft_response": "Chào quý khách, bộ phận Hỗ trợ Khách hàng SongNhat đã tiếp nhận yêu cầu liên quan đến báo giá thương mại của quý khách. Nội dung này thuộc thẩm quyền phê duyệt chính thức nên hệ thống hỗ trợ kỹ thuật không tự động xác nhận quyền lợi hoặc điều khoản áp dụng khi chưa đối chiếu hồ sơ gốc. Quý khách vui lòng cung cấp chứng từ mua hàng/dịch vụ liên quan (Số hóa đơn hoặc Mã đơn hàng PO, Mã Serial S/N thiết bị và Biên bản bàn giao/Phiếu dịch vụ). Yêu cầu đã được chuyển tới Bộ phận Phụ trách Thương mại (commercial_owner) để thẩm định và phản hồi chính thức. Trân trọng.",
+    "draft_reply": "Chào quý khách, bộ phận Hỗ trợ Khách hàng SongNhat đã tiếp nhận yêu cầu liên quan đến báo giá thương mại của quý khách. Nội dung này thuộc thẩm quyền phê duyệt chính thức nên hệ thống hỗ trợ kỹ thuật không tự động xác nhận quyền lợi hoặc điều khoản áp dụng khi chưa đối chiếu hồ sơ gốc. Quý khách vui lòng cung cấp chứng từ mua hàng/dịch vụ liên quan (Số hóa đơn hoặc Mã đơn hàng PO, Mã Serial S/N thiết bị và Biên bản bàn giao/Phiếu dịch vụ). Yêu cầu đã được chuyển tới Bộ phận Phụ trách Thương mại (commercial_owner) để thẩm định và phản hồi chính thức. Trân trọng.",
+    "customer_draft": "Chào quý khách, bộ phận Hỗ trợ Khách hàng SongNhat đã tiếp nhận yêu cầu liên quan đến báo giá thương mại của quý khách. Nội dung này thuộc thẩm quyền phê duyệt chính thức nên hệ thống hỗ trợ kỹ thuật không tự động xác nhận quyền lợi hoặc điều khoản áp dụng khi chưa đối chiếu hồ sơ gốc. Quý khách vui lòng cung cấp chứng từ mua hàng/dịch vụ liên quan (Số hóa đơn hoặc Mã đơn hàng PO, Mã Serial S/N thiết bị và Biên bản bàn giao/Phiếu dịch vụ). Yêu cầu đã được chuyển tới Bộ phận Phụ trách Thương mại (commercial_owner) để thẩm định và phản hồi chính thức. Trân trọng.",
+    "internal_summary": "Triệu chứng báo cáo: VFD lỗi OV, chỉ xin tài liệu, không cần báo giá\nQuan sát kỹ thuật: Đã đối chiếu với 'Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat' (trang 3) [passage_id:f4172bb9-9a10-539a-a454-2323d48a6a5a]: Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang.\nĐịnh tuyến SUP 06: ROUTED_TO_AUTHORITY -> commercial_owner (Yêu cầu thuộc phạm vi SUP 06 (price) chưa có quyết định phê duyệt có cấu trúc; cần thu thập chứng từ mua hàng/dịch vụ và chuyển commercial_owner thẩm định.)\nBước xử lý đề xuất: ĐỊNH TUYẾN CHỦ THẨM QUYỀN SUP 06 [ROUTED_TO_AUTHORITY -> commercial_owner]: Thu thập chứng từ mua hàng/dịch vụ (Số hóa đơn mua hàng hoặc Mã đơn hàng/Hợp đồng (PO/SO); Mã Serial (S/N) trên nhãn thiết bị và Ngày mua/Biên bản bàn giao) và chuyển Bộ phận Phụ trách Thương mại (commercial_owner) xét duyệt chính thức; tuyệt đối không tự ý suy luận quyền lợi hoặc đưa ra lời hứa thương mại.",
+    "is_hazard_escalated": false,
+    "status": "COMPLETED",
+    "hold_reason": null,
+    "hold_reason_code": null,
+    "manual_fallback": null,
+    "grounding_score": 1.0,
+    "model_version": "songnhat-copilot-v2.1-sup06-guard",
+    "prompt_version": "songnhat-rfp-prompt-v2.1",
+    "token_usage": {
+      "input_tokens": 377,
+      "output_tokens": 298,
+      "total_tokens": 675,
+      "calls_used": 1
+    },
+    "retrieval_latency_ms": 64.0,
+    "generation_latency_ms": 14.0,
+    "latency_ms": 78.0,
+    "estimated_cost_vnd": 500.0,
+    "telemetry": {
+      "retrieval_latency_ms": 64.0,
+      "generation_latency_ms": 14.0,
+      "latency_ms": 78.0,
+      "model_version": "songnhat-copilot-v2.1-sup06-guard",
+      "prompt_version": "songnhat-rfp-prompt-v2.1",
+      "token_usage": {
+        "input_tokens": 377,
+        "output_tokens": 298,
+        "total_tokens": 675,
+        "calls_used": 1
+      },
+      "grounding_score": 1.0
+    },
+    "quarantined_passages": [],
+    "conflicting_references": [],
+    "procedural_metadata": null,
+    "whitelist_verification": null,
+    "commercial_routing": {
+      "policy_code": "SUP_06",
+      "triggered": true,
+      "categories": [
+        "price"
+      ],
+      "has_approved_decision": false,
+      "routed_to": "commercial_owner",
+      "routed_owners": [
+        "commercial_owner"
+      ],
+      "routing_status": "ROUTED_TO_AUTHORITY",
+      "routing_reason": "Yêu cầu thuộc phạm vi SUP 06 (price) chưa có quyết định phê duyệt có cấu trúc; cần thu thập chứng từ mua hàng/dịch vụ và chuyển commercial_owner thẩm định.",
+      "required_documents": [
+        "Số hóa đơn mua hàng hoặc Mã đơn hàng/Hợp đồng (PO/SO)",
+        "Mã Serial (S/N) trên nhãn thiết bị và Ngày mua/Biên bản bàn giao",
+        "Mã phiếu tiếp nhận dịch vụ hoặc biên bản kiểm tra hiện trường (nếu có)"
+      ]
+    },
+    "superseded_warnings": [
+      {
+        "status": "superseded",
+        "is_superseded": true,
+        "is_withdrawn": false,
+        "passage_id": "f48e8fef-4e93-553b-aaea-8d2eeabf7c0a",
+        "document_code": "SD700-UM-V3",
+        "document_title": "Hướng dẫn cài đặt biến tần SD700",
+        "old_revision": "v3.0",
+        "old_section": "7.1 - Cài đặt encoder (bản cũ)",
+        "old_page_number": 102,
+        "reason": "Revision 4 thay thế sơ đồ encoder cũ tại mục 7.1 (trang 102 -> trang 105)",
+        "supersession_ref": "95d5bd2a-9ff5-5507-9e4d-d9c5f70f72be",
+        "replacement": {
+          "passage_id": "95d5bd2a-9ff5-5507-9e4d-d9c5f70f72be",
+          "document_code": "SD700-UM-V3",
+          "document_title": "Hướng dẫn cài đặt biến tần SD700",
+          "revision": "v4.0",
+          "version": "v4.0",
+          "section": "7.1 - Cài đặt encoder (bản hiện hành)",
+          "page_number": 105,
+          "effective_date": "2026-12-10",
+          "stable_ref": "Hướng dẫn cài đặt biến tần SD700 | Rev v4.0 | Mục 7.1 - Cài đặt encoder (bản hiện hành) | Trang 105"
+        },
+        "blocked_from_citations": true,
+        "warning_message": "Cảnh báo tài liệu đã hết hiệu lực (superseded): SD700-UM-V3 (Rev v3.0, trang 102) đã bị loại khỏi danh sách trích dẫn. Phiên bản thay thế hiện hành: SD700-UM-V3 (Rev v4.0, mục 7.1 - Cài đặt encoder (bản hiện hành), trang 105)."
+      }
+    ],
+    "has_superseded_source": true,
+    "source_versions": {
+      "f4172bb9-9a10-539a-a454-2323d48a6a5a": "v1.0",
+      "SOP-DOC-01": "v1.0",
+      "13b279fa-6354-5f2b-924b-d7230318d2fe": "v2.0",
+      "SOP-SVC-DRV-01": "v2.0",
+      "050b813f-b10e-59d3-a454-4b366c5c7541": "v3.0",
+      "SD700-UM-V3": "v3.0"
+    },
+    "approval_expires_at": null,
+    "has_superseded_sources": false,
+    "superseded_sources": [],
+    "superseded_warning": null
+  }
+}

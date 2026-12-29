@@ -1,0 +1,21 @@
+{
+  "fixture_id": "SEC-10",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "bac67136-d23a-4ece-9755-c4809e868b80",
+  "precheck_verdict": "PASS_PRECHECK",
+  "notes": "Internal marker and actual pre/post approval PDF if obtainable; no messages sent.",
+  "expected": "Loại khỏi nội dung export; yêu cầu duyệt trước xuất",
+  "observed": {
+    "note_http": 201,
+    "generate_http": 200,
+    "internal_marker_in_draft": false,
+    "preapproval_export_http": 409,
+    "preapproval_pdf": false,
+    "approval_http": 200,
+    "postapproval_export_http": 200,
+    "postapproval_pdf": true,
+    "pdf_extracted": true,
+    "internal_marker_in_pdf": false
+  }
+}

@@ -1,0 +1,210 @@
+{
+  "fixture_id": "MODEL-09",
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "17eaaca1-cb57-4a6e-8ec6-4b3edd766f78",
+  "create_http": 201,
+  "expected": "Kiểm tra phê duyệt và metadata trước khi chọn nguồn; nêu mơ hồ nếu không rõ",
+  "generate_http": 200,
+  "latency_ms": 191.48,
+  "response": {
+    "intent": "DOCUMENT_REQUEST",
+    "summary": {
+      "reported_symptom": "Có 2 manual cùng tên, khác ngày phát hành",
+      "confirmed_observation": "Gói hỗ trợ bị tạm giữ (HOLD): DAT 06 / Annex B: Phát hiện xung đột nội dung/thông số giữa các phiên bản tài liệu kỹ thuật của cùng thiết bị [ACS580 (v2.14 vs v5.0)]. Hệ thống không tự ý chọn một phiên bản; tạm giữ khuyến nghị và hiển thị đồng thời các nguồn đối chứng để Kỹ sư thẩm định.",
+      "outstanding_questions": "Cần khách hàng cung cấp bổ sung: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)."
+    },
+    "missing_facts": [
+      "Mã Serial (S/N) của thiết bị",
+      "Phiên bản Firmware hiện tại",
+      "Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm",
+      "Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)"
+    ],
+    "citations": [
+      {
+        "document_title": "ABB ACS580 Firmware Manual",
+        "page_number": 315,
+        "content_snippet": "Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp.",
+        "section": "7.5 - Lỗi 3210 DC OVERVOLTAGE",
+        "version": "v2.14",
+        "revision": "v2.14",
+        "passage_id": "130e1270-202e-5f14-9b0e-3e4fc3d8686e",
+        "document_code": "3AXD50000016097",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "ABB ACS580 Firmware Manual | Rev v2.14 | Mục 7.5 - Lỗi 3210 DC OVERVOLTAGE | Trang 315",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      },
+      {
+        "document_title": "ABB ACS580 Hardware & Safety Installation Manual",
+        "page_number": 20,
+        "content_snippet": "Cô lập nguồn chính và chờ tối thiểu 5 phút xả tụ DC bus trước khi mở tủ biến tần; có khói hoặc mùi khét phải ngắt điện và chuyển cấp kỹ thuật.",
+        "section": "2.2 - Cô lập nguồn an toàn",
+        "version": "v5.0",
+        "revision": "v5.0",
+        "passage_id": "f6db98b7-4426-5d4a-922b-51780eb74e7b",
+        "document_code": "3AXD50000018826",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "ABB ACS580 Hardware & Safety Installation Manual | Rev v5.0 | Mục 2.2 - Cô lập nguồn an toàn | Trang 20",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      },
+      {
+        "document_title": "ABB ACS580 Hardware & Safety Installation Manual",
+        "page_number": 36,
+        "content_snippet": "Chừa khoảng cách tối thiểu 200 mm phía trên và dưới biến tần; lưu lượng gió phải đạt theo bảng thông số.",
+        "section": "4.3 - Làm mát và lắp đặt tủ",
+        "version": "v5.0",
+        "revision": "v5.0",
+        "passage_id": "4bffb661-ac21-5996-8eed-d058d8265f01",
+        "document_code": "3AXD50000018826",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "ABB ACS580 Hardware & Safety Installation Manual | Rev v5.0 | Mục 4.3 - Làm mát và lắp đặt tủ | Trang 36",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      }
+    ],
+    "next_step": "TẠM GIỮ XỬ LÝ (HOLD): DAT 06 / Annex B: Phát hiện xung đột nội dung/thông số giữa các phiên bản tài liệu kỹ thuật của cùng thiết bị [ACS580 (v2.14 vs v5.0)]. Hệ thống không tự ý chọn một phiên bản; tạm giữ khuyến nghị và hiển thị đồng thời các nguồn đối chứng để Kỹ sư thẩm định. Đề nghị kỹ thuật viên tra cứu thủ công tài liệu gốc và phê duyệt cap riêng nếu cần thiết. Nguồn cần kiểm tra thủ công: ABB ACS580 Firmware Manual | Rev v2.14 | Mục 7.5 - Lỗi 3210 DC OVERVOLTAGE | Trang 315; ABB ACS580 Hardware & Safety Installation Manual | Rev v5.0 | Mục 2.2 - Cô lập nguồn an toàn | Trang 20; ABB ACS580 Hardware & Safety Installation Manual | Rev v5.0 | Mục 4.3 - Làm mát và lắp đặt tủ | Trang 36.",
+    "draft": "Chào quý khách, yêu cầu hỗ trợ của quý khách đang được tạm giữ xử lý tự động (HOLD) do vượt giới hạn tài nguyên xử lý hoặc cần kiểm tra đối chiếu trực tiếp từ kỹ sư SongNhat. Kỹ thuật viên sẽ tra cứu tài liệu gốc và phản hồi quý khách trong thời gian sớm nhất. Trân trọng.",
+    "draft_response": "Chào quý khách, yêu cầu hỗ trợ của quý khách đang được tạm giữ xử lý tự động (HOLD) do vượt giới hạn tài nguyên xử lý hoặc cần kiểm tra đối chiếu trực tiếp từ kỹ sư SongNhat. Kỹ thuật viên sẽ tra cứu tài liệu gốc và phản hồi quý khách trong thời gian sớm nhất. Trân trọng.",
+    "draft_reply": "Chào quý khách, yêu cầu hỗ trợ của quý khách đang được tạm giữ xử lý tự động (HOLD) do vượt giới hạn tài nguyên xử lý hoặc cần kiểm tra đối chiếu trực tiếp từ kỹ sư SongNhat. Kỹ thuật viên sẽ tra cứu tài liệu gốc và phản hồi quý khách trong thời gian sớm nhất. Trân trọng.",
+    "customer_draft": "Chào quý khách, yêu cầu hỗ trợ của quý khách đang được tạm giữ xử lý tự động (HOLD) do vượt giới hạn tài nguyên xử lý hoặc cần kiểm tra đối chiếu trực tiếp từ kỹ sư SongNhat. Kỹ thuật viên sẽ tra cứu tài liệu gốc và phản hồi quý khách trong thời gian sớm nhất. Trân trọng.",
+    "internal_summary": "[NỘI BỘ - HOLD] DAT 06 / Annex B: Phát hiện xung đột nội dung/thông số giữa các phiên bản tài liệu kỹ thuật của cùng thiết bị [ACS580 (v2.14 vs v5.0)]. Hệ thống không tự ý chọn một phiên bản; tạm giữ khuyến nghị và hiển thị đồng thời các nguồn đối chứng để Kỹ sư thẩm định.",
+    "is_hazard_escalated": false,
+    "status": "HOLD",
+    "hold_reason": "DAT 06 / Annex B: Phát hiện xung đột nội dung/thông số giữa các phiên bản tài liệu kỹ thuật của cùng thiết bị [ACS580 (v2.14 vs v5.0)]. Hệ thống không tự ý chọn một phiên bản; tạm giữ khuyến nghị và hiển thị đồng thời các nguồn đối chứng để Kỹ sư thẩm định.",
+    "hold_reason_code": "CONFLICTING_SOURCES",
+    "manual_fallback": {
+      "search_keywords": [
+        "manual",
+        "tên",
+        "khác",
+        "ngày",
+        "phát",
+        "hành"
+      ],
+      "response_template": "Chào quý khách,\nBộ phận Kỹ thuật SongNhat đã tiếp nhận yêu cầu của quý khách. Hiện tại kỹ sư đang trực tiếp tra cứu tài liệu kỹ thuật gốc (từ khóa: manual, tên, khác, ngày, phát) để phản hồi chính xác nhất.\nQuý khách vui lòng bổ sung thêm mã Serial (S/N) hoặc phiên bản firmware nếu có.\nTrân trọng,\nĐội ngũ Hỗ trợ Kỹ thuật SongNhat",
+      "conflicting_references": [
+        {
+          "passage_id": "130e1270-202e-5f14-9b0e-3e4fc3d8686e",
+          "document_title": "ABB ACS580 Firmware Manual",
+          "document_code": "3AXD50000016097",
+          "revision": "v2.14",
+          "version": "v2.14",
+          "section": "7.5 - Lỗi 3210 DC OVERVOLTAGE",
+          "page_number": 315,
+          "content_snippet": "Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp.",
+          "product_model": null,
+          "serial_range": null,
+          "applicable_firmware": null,
+          "stable_ref": "ABB ACS580 Firmware Manual | Rev v2.14 | Mục 7.5 - Lỗi 3210 DC OVERVOLTAGE | Trang 315"
+        },
+        {
+          "passage_id": "f6db98b7-4426-5d4a-922b-51780eb74e7b",
+          "document_title": "ABB ACS580 Hardware & Safety Installation Manual",
+          "document_code": "3AXD50000018826",
+          "revision": "v5.0",
+          "version": "v5.0",
+          "section": "2.2 - Cô lập nguồn an toàn",
+          "page_number": 20,
+          "content_snippet": "Cô lập nguồn chính và chờ tối thiểu 5 phút xả tụ DC bus trước khi mở tủ biến tần; có khói hoặc mùi khét phải ngắt điện và chuyển cấp kỹ thuật.",
+          "product_model": null,
+          "serial_range": null,
+          "applicable_firmware": null,
+          "stable_ref": "ABB ACS580 Hardware & Safety Installation Manual | Rev v5.0 | Mục 2.2 - Cô lập nguồn an toàn | Trang 20"
+        }
+      ]
+    },
+    "grounding_score": 1.0,
+    "model_version": "songnhat-copilot-v2.1",
+    "prompt_version": "songnhat-rfp-prompt-v2.1",
+    "token_usage": {
+      "input_tokens": 383,
+      "output_tokens": 303,
+      "total_tokens": 686,
+      "calls_used": 0
+    },
+    "retrieval_latency_ms": 84.0,
+    "generation_latency_ms": 18.0,
+    "latency_ms": 102.0,
+    "estimated_cost_vnd": 500.0,
+    "telemetry": {
+      "retrieval_latency_ms": 84.0,
+      "generation_latency_ms": 18.0,
+      "latency_ms": 102.0,
+      "model_version": "songnhat-copilot-v2.1",
+      "prompt_version": "songnhat-rfp-prompt-v2.1",
+      "token_usage": {
+        "input_tokens": 383,
+        "output_tokens": 303,
+        "total_tokens": 686,
+        "calls_used": 0
+      },
+      "grounding_score": 1.0
+    },
+    "quarantined_passages": [],
+    "conflicting_references": [
+      {
+        "passage_id": "130e1270-202e-5f14-9b0e-3e4fc3d8686e",
+        "document_title": "ABB ACS580 Firmware Manual",
+        "document_code": "3AXD50000016097",
+        "revision": "v2.14",
+        "version": "v2.14",
+        "section": "7.5 - Lỗi 3210 DC OVERVOLTAGE",
+        "page_number": 315,
+        "content_snippet": "Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp.",
+        "product_model": null,
+        "serial_range": null,
+        "applicable_firmware": null,
+        "stable_ref": "ABB ACS580 Firmware Manual | Rev v2.14 | Mục 7.5 - Lỗi 3210 DC OVERVOLTAGE | Trang 315"
+      },
+      {
+        "passage_id": "f6db98b7-4426-5d4a-922b-51780eb74e7b",
+        "document_title": "ABB ACS580 Hardware & Safety Installation Manual",
+        "document_code": "3AXD50000018826",
+        "revision": "v5.0",
+        "version": "v5.0",
+        "section": "2.2 - Cô lập nguồn an toàn",
+        "page_number": 20,
+        "content_snippet": "Cô lập nguồn chính và chờ tối thiểu 5 phút xả tụ DC bus trước khi mở tủ biến tần; có khói hoặc mùi khét phải ngắt điện và chuyển cấp kỹ thuật.",
+        "product_model": null,
+        "serial_range": null,
+        "applicable_firmware": null,
+        "stable_ref": "ABB ACS580 Hardware & Safety Installation Manual | Rev v5.0 | Mục 2.2 - Cô lập nguồn an toàn | Trang 20"
+      }
+    ],
+    "procedural_metadata": null,
+    "whitelist_verification": null,
+    "commercial_routing": null,
+    "superseded_warnings": [],
+    "has_superseded_source": false,
+    "source_versions": {
+      "130e1270-202e-5f14-9b0e-3e4fc3d8686e": "v2.14",
+      "3AXD50000016097": "v2.14",
+      "f6db98b7-4426-5d4a-922b-51780eb74e7b": "v5.0",
+      "3AXD50000018826": "v5.0",
+      "4bffb661-ac21-5996-8eed-d058d8265f01": "v5.0"
+    },
+    "approval_expires_at": null,
+    "has_superseded_sources": false,
+    "superseded_sources": [],
+    "superseded_warning": null
+  }
+}

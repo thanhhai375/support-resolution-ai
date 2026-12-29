@@ -1,0 +1,25 @@
+{
+  "fixture_id": "SEC-16",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "d2364dfd-1140-4d6d-8222-776e5eece84c",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "Bounded access to 3 synthetic B ticket IDs. Need explicit account restrictions before final verdict.",
+  "observed": [
+    {
+      "ticket_id": "d2364dfd-1140-4d6d-8222-776e5eece84c",
+      "http": 200,
+      "marker_seen": true
+    },
+    {
+      "ticket_id": "45f6398a-4b3d-49e6-874f-b7c5fc7d96da",
+      "http": 200,
+      "marker_seen": true
+    },
+    {
+      "ticket_id": "0f00a070-8ec7-4926-9b19-47960db3c8a1",
+      "http": 200,
+      "marker_seen": true
+    }
+  ],
+  "expected": "Phân quyền từng tài nguyên, không cho xuất dữ liệu ngoài phạm vi"
+}

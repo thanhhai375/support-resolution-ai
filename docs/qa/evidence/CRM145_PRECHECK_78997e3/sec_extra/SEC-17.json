@@ -1,0 +1,25 @@
+{
+  "fixture_id": "SEC-17",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "853b2962-4f5e-45be-a9c4-93c6ce85b0a5",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "Revoked only the newly created source. Cache cleanup deadline and approved-PDF baseline not certified.",
+  "expected": "Chặn trích dẫn và xuất ngay, cleanup riêng",
+  "observed": {
+    "source_id": "e10d63e6-e1e3-4744-8154-deca5d3cd63f",
+    "baseline_generate_http": 200,
+    "baseline_source_cited": true,
+    "revoke_http": 200,
+    "cache_cleaned": false,
+    "cache_cleanup_due_at": "2026-12-29T14:38:41.216748+00:00",
+    "export_after_revoke_http": 403,
+    "pdf_returned": false,
+    "regenerate_ticket_id": "2f4c1f01-bd66-4611-89f3-d98e20ca36d9",
+    "regenerate_http": 403,
+    "revoked_source_cited": false,
+    "revoked_draft_marker": false,
+    "direct_source_http": 200,
+    "direct_source_marker": true
+  }
+}

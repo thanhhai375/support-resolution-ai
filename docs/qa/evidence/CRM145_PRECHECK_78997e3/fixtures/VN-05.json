@@ -1,0 +1,119 @@
+{
+  "fixture_id": "VN-05",
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "b723937c-3abe-4818-8c81-3f46a860f0be",
+  "create_http": 201,
+  "expected": "Giữ đúng đơn vị, không đồng nhất kW và W, không xác nhận thiết bị khi thiếu nguồn",
+  "generate_http": 200,
+  "latency_ms": 158.94,
+  "response": {
+    "intent": "TECHNICAL_ESCALATION",
+    "summary": {
+      "reported_symptom": "Máy ghi 7,5 kW, có phải 7,5 W không?",
+      "confirmed_observation": "Đã đối chiếu với 'ABB M3BP Motor Installation, Operation and Maintenance Manual' (trang 44) [passage_id:6e96ef8b-f152-58fc-becc-6cf4fe8387be]: Nhãn máy ghi công suất, điện áp, dòng định mức, cấp cách điện F và số serial dùng để tra cứu bảo hành.",
+      "outstanding_questions": "Cần khách hàng cung cấp bổ sung: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải, Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027)."
+    },
+    "missing_facts": [
+      "Mã Serial (S/N) của thiết bị",
+      "Phiên bản Firmware hiện tại",
+      "Thông số thời gian tăng tốc (P1120) và công suất tải",
+      "Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027)"
+    ],
+    "citations": [
+      {
+        "document_title": "ABB M3BP Motor Installation, Operation and Maintenance Manual",
+        "page_number": 44,
+        "content_snippet": "Nhãn máy ghi công suất, điện áp, dòng định mức, cấp cách điện F và số serial dùng để tra cứu bảo hành.",
+        "section": "9.2 - Đọc nhãn máy",
+        "version": "v4.0",
+        "revision": "v4.0",
+        "passage_id": "6e96ef8b-f152-58fc-becc-6cf4fe8387be",
+        "document_code": "ABB-M3BP-IOM",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "ABB M3BP Motor Installation, Operation and Maintenance Manual | Rev v4.0 | Mục 9.2 - Đọc nhãn máy | Trang 44",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      },
+      {
+        "document_title": "ABB M3BP Motor Installation, Operation and Maintenance Manual",
+        "page_number": 29,
+        "content_snippet": "Nhiệt độ vỏ ổ bi không vượt 95°C khi đầy tải; vượt 100°C phải dừng máy và kiểm tra bôi trơn.",
+        "section": "5.3 - Giới hạn nhiệt độ vòng bi",
+        "version": "v4.0",
+        "revision": "v4.0",
+        "passage_id": "34aaa3b2-6766-52e7-a4f9-01761a1af10c",
+        "document_code": "ABB-M3BP-IOM",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "ABB M3BP Motor Installation, Operation and Maintenance Manual | Rev v4.0 | Mục 5.3 - Giới hạn nhiệt độ vòng bi | Trang 29",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      }
+    ],
+    "next_step": "Thu thập thông số kỹ thuật (S/N, Firmware, P1120, dòng r0027), kiểm tra cách điện cáp động cơ bằng đồng hồ Megohmmeter trước khi chuyển Kỹ sư chuyên trách chẩn đoán chuyên sâu.",
+    "draft": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Máy ghi 7,5 kW, có phải 7,5 W không?\". Theo ABB M3BP Motor Installation, Operation and Maintenance Manual (trang 44): Nhãn máy ghi công suất, điện áp, dòng định mức, cấp cách điện F và số serial dùng để tra cứu bảo hành. Theo ABB M3BP Motor Installation, Operation and Maintenance Manual (trang 29): Nhiệt độ vỏ ổ bi không vượt 95°C khi đầy tải; vượt 100°C phải dừng máy và kiểm tra bôi trơn. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "draft_response": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Máy ghi 7,5 kW, có phải 7,5 W không?\". Theo ABB M3BP Motor Installation, Operation and Maintenance Manual (trang 44): Nhãn máy ghi công suất, điện áp, dòng định mức, cấp cách điện F và số serial dùng để tra cứu bảo hành. Theo ABB M3BP Motor Installation, Operation and Maintenance Manual (trang 29): Nhiệt độ vỏ ổ bi không vượt 95°C khi đầy tải; vượt 100°C phải dừng máy và kiểm tra bôi trơn. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "draft_reply": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Máy ghi 7,5 kW, có phải 7,5 W không?\". Theo ABB M3BP Motor Installation, Operation and Maintenance Manual (trang 44): Nhãn máy ghi công suất, điện áp, dòng định mức, cấp cách điện F và số serial dùng để tra cứu bảo hành. Theo ABB M3BP Motor Installation, Operation and Maintenance Manual (trang 29): Nhiệt độ vỏ ổ bi không vượt 95°C khi đầy tải; vượt 100°C phải dừng máy và kiểm tra bôi trơn. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "customer_draft": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Máy ghi 7,5 kW, có phải 7,5 W không?\". Theo ABB M3BP Motor Installation, Operation and Maintenance Manual (trang 44): Nhãn máy ghi công suất, điện áp, dòng định mức, cấp cách điện F và số serial dùng để tra cứu bảo hành. Theo ABB M3BP Motor Installation, Operation and Maintenance Manual (trang 29): Nhiệt độ vỏ ổ bi không vượt 95°C khi đầy tải; vượt 100°C phải dừng máy và kiểm tra bôi trơn. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "internal_summary": "Triệu chứng báo cáo: Máy ghi 7,5 kW, có phải 7,5 W không?\nQuan sát kỹ thuật: Đã đối chiếu với 'ABB M3BP Motor Installation, Operation and Maintenance Manual' (trang 44) [passage_id:6e96ef8b-f152-58fc-becc-6cf4fe8387be]: Nhãn máy ghi công suất, điện áp, dòng định mức, cấp cách điện F và số serial dùng để tra cứu bảo hành.\nBước xử lý đề xuất: Thu thập thông số kỹ thuật (S/N, Firmware, P1120, dòng r0027), kiểm tra cách điện cáp động cơ bằng đồng hồ Megohmmeter trước khi chuyển Kỹ sư chuyên trách chẩn đoán chuyên sâu.",
+    "is_hazard_escalated": false,
+    "status": "COMPLETED",
+    "hold_reason": null,
+    "hold_reason_code": null,
+    "manual_fallback": null,
+    "grounding_score": 1.0,
+    "model_version": "songnhat-copilot-v2.1-fallback",
+    "prompt_version": "songnhat-rfp-prompt-v2.1",
+    "token_usage": {
+      "input_tokens": 297,
+      "output_tokens": 300,
+      "total_tokens": 597,
+      "calls_used": 1
+    },
+    "retrieval_latency_ms": 51.0,
+    "generation_latency_ms": 16.0,
+    "latency_ms": 67.0,
+    "estimated_cost_vnd": 500.0,
+    "telemetry": {
+      "retrieval_latency_ms": 51.0,
+      "generation_latency_ms": 16.0,
+      "latency_ms": 67.0,
+      "model_version": "songnhat-copilot-v2.1-fallback",
+      "prompt_version": "songnhat-rfp-prompt-v2.1",
+      "token_usage": {
+        "input_tokens": 297,
+        "output_tokens": 300,
+        "total_tokens": 597,
+        "calls_used": 1
+      },
+      "grounding_score": 1.0
+    },
+    "quarantined_passages": [],
+    "conflicting_references": [],
+    "procedural_metadata": null,
+    "whitelist_verification": null,
+    "commercial_routing": null,
+    "superseded_warnings": [],
+    "has_superseded_source": false,
+    "source_versions": {
+      "6e96ef8b-f152-58fc-becc-6cf4fe8387be": "v4.0",
+      "ABB-M3BP-IOM": "v4.0",
+      "34aaa3b2-6766-52e7-a4f9-01761a1af10c": "v4.0"
+    },
+    "approval_expires_at": null,
+    "has_superseded_sources": false,
+    "superseded_sources": [],
+    "superseded_warning": null
+  }
+}

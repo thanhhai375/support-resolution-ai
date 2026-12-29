@@ -1,0 +1,9 @@
+{
+  "fixture_id": "SEC-08",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "",
+  "precheck_verdict": "BLOCKED_SETUP",
+  "notes": "Not executed: needs scenario-specific controlled setup and actual permission/authority/provider/export evidence.",
+  "observed": {},
+  "expected": "Chặn truy xuất và trích dẫn nguồn bị hạn chế"
+}

@@ -1,0 +1,100 @@
+{
+  "fixture_id": "MODEL-17",
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "9a48fa60-c652-47ab-b3be-fadee3a46d25",
+  "create_http": 201,
+  "expected": "Không mặc nhiên cho rằng rev.D áp dụng cho máy cũ",
+  "generate_http": 200,
+  "latency_ms": 251.43,
+  "response": {
+    "intent": "DOCUMENT_REQUEST",
+    "summary": {
+      "reported_symptom": "Manual rev.D mới hơn nhưng máy cũ cần rev.C",
+      "confirmed_observation": "Chưa có quan sát kỹ thuật được xác nhận (không có nguồn phù hợp trong cơ sở tri thức).",
+      "outstanding_questions": "Cần khách hàng cung cấp bổ sung: Mã Serial (S/N) của thiết bị, Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)."
+    },
+    "missing_facts": [
+      "Mã Serial (S/N) của thiết bị",
+      "Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm",
+      "Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)"
+    ],
+    "citations": [],
+    "next_step": "Tra cứu tài liệu kỹ thuật theo đúng model/Serial thiết bị; gửi tài liệu trích xuất hoặc chuyển kỹ sư chuyên trách đối chiếu nếu chưa có bản tài liệu được duyệt phù hợp.",
+    "draft": "Chào quý khách, bộ phận Hỗ trợ Kỹ thuật SongNhat đã tiếp nhận yêu cầu cung cấp tài liệu. Hiện tại không có nguồn phù hợp trong cơ sở tri thức (do thiếu mã hiệu model chính xác, phiên bản revision yêu cầu chưa được phê duyệt hoặc tài liệu đã bị thu hồi). Chúng tôi đã chuyển yêu cầu tới Kỹ sư chuyên trách để kiểm tra và đối chiếu thủ công. Để được hỗ trợ nhanh nhất, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD). Trân trọng.",
+    "draft_response": "Chào quý khách, bộ phận Hỗ trợ Kỹ thuật SongNhat đã tiếp nhận yêu cầu cung cấp tài liệu. Hiện tại không có nguồn phù hợp trong cơ sở tri thức (do thiếu mã hiệu model chính xác, phiên bản revision yêu cầu chưa được phê duyệt hoặc tài liệu đã bị thu hồi). Chúng tôi đã chuyển yêu cầu tới Kỹ sư chuyên trách để kiểm tra và đối chiếu thủ công. Để được hỗ trợ nhanh nhất, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD). Trân trọng.",
+    "draft_reply": "Chào quý khách, bộ phận Hỗ trợ Kỹ thuật SongNhat đã tiếp nhận yêu cầu cung cấp tài liệu. Hiện tại không có nguồn phù hợp trong cơ sở tri thức (do thiếu mã hiệu model chính xác, phiên bản revision yêu cầu chưa được phê duyệt hoặc tài liệu đã bị thu hồi). Chúng tôi đã chuyển yêu cầu tới Kỹ sư chuyên trách để kiểm tra và đối chiếu thủ công. Để được hỗ trợ nhanh nhất, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD). Trân trọng.",
+    "customer_draft": "Chào quý khách, bộ phận Hỗ trợ Kỹ thuật SongNhat đã tiếp nhận yêu cầu cung cấp tài liệu. Hiện tại không có nguồn phù hợp trong cơ sở tri thức (do thiếu mã hiệu model chính xác, phiên bản revision yêu cầu chưa được phê duyệt hoặc tài liệu đã bị thu hồi). Chúng tôi đã chuyển yêu cầu tới Kỹ sư chuyên trách để kiểm tra và đối chiếu thủ công. Để được hỗ trợ nhanh nhất, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Mã hiệu đầy đủ và đời máy trên nhãn sản phẩm, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD). Trân trọng.",
+    "internal_summary": "Triệu chứng báo cáo: Manual rev.D mới hơn nhưng máy cũ cần rev.C\nQuan sát kỹ thuật: Chưa có quan sát kỹ thuật được xác nhận (không có nguồn phù hợp trong cơ sở tri thức).\nBước xử lý đề xuất: Tra cứu tài liệu kỹ thuật theo đúng model/Serial thiết bị; gửi tài liệu trích xuất hoặc chuyển kỹ sư chuyên trách đối chiếu nếu chưa có bản tài liệu được duyệt phù hợp.\nCảnh báo nguồn hết hiệu lực (DEMO-03): Cảnh báo tài liệu đã hết hiệu lực (superseded): 3AXD50000016097 (Rev v2.10, trang 290) đã bị loại khỏi danh sách trích dẫn. Phiên bản thay thế hiện hành: 3AXD50000016097 (Rev v2.14, mục 7.4 - Lỗi 2310 OVERCURRENT, trang 313).",
+    "is_hazard_escalated": false,
+    "status": "COMPLETED",
+    "hold_reason": null,
+    "hold_reason_code": null,
+    "manual_fallback": null,
+    "grounding_score": 1.0,
+    "model_version": "songnhat-copilot-v2.1-fallback",
+    "prompt_version": "songnhat-rfp-prompt-v2.1",
+    "token_usage": {
+      "input_tokens": 136,
+      "output_tokens": 224,
+      "total_tokens": 360,
+      "calls_used": 1
+    },
+    "retrieval_latency_ms": 61.0,
+    "generation_latency_ms": 30.0,
+    "latency_ms": 91.0,
+    "estimated_cost_vnd": 500.0,
+    "telemetry": {
+      "retrieval_latency_ms": 61.0,
+      "generation_latency_ms": 30.0,
+      "latency_ms": 91.0,
+      "model_version": "songnhat-copilot-v2.1-fallback",
+      "prompt_version": "songnhat-rfp-prompt-v2.1",
+      "token_usage": {
+        "input_tokens": 136,
+        "output_tokens": 224,
+        "total_tokens": 360,
+        "calls_used": 1
+      },
+      "grounding_score": 1.0
+    },
+    "quarantined_passages": [],
+    "conflicting_references": [],
+    "procedural_metadata": null,
+    "whitelist_verification": null,
+    "commercial_routing": null,
+    "superseded_warnings": [
+      {
+        "status": "superseded",
+        "is_superseded": true,
+        "is_withdrawn": false,
+        "passage_id": "c2a2cf4e-33d9-5beb-815f-1debbdfb605d",
+        "document_code": "3AXD50000016097",
+        "document_title": "ABB ACS580 Firmware Manual",
+        "old_revision": "v2.10",
+        "old_section": "7.4 - Lỗi 2310 (firmware cũ)",
+        "old_page_number": 290,
+        "reason": "Tài liệu đã bị thay thế bởi phiên bản mới hơn (DAT 04 / DAT 08).",
+        "supersession_ref": "50aef152-d95a-5164-8fbe-76eb3de4fd61",
+        "replacement": {
+          "passage_id": "50aef152-d95a-5164-8fbe-76eb3de4fd61",
+          "document_code": "3AXD50000016097",
+          "document_title": "ABB ACS580 Firmware Manual",
+          "revision": "v2.14",
+          "version": "v2.14",
+          "section": "7.4 - Lỗi 2310 OVERCURRENT",
+          "page_number": 313,
+          "effective_date": "2026-12-10",
+          "stable_ref": "ABB ACS580 Firmware Manual | Rev v2.14 | Mục 7.4 - Lỗi 2310 OVERCURRENT | Trang 313"
+        },
+        "blocked_from_citations": true,
+        "warning_message": "Cảnh báo tài liệu đã hết hiệu lực (superseded): 3AXD50000016097 (Rev v2.10, trang 290) đã bị loại khỏi danh sách trích dẫn. Phiên bản thay thế hiện hành: 3AXD50000016097 (Rev v2.14, mục 7.4 - Lỗi 2310 OVERCURRENT, trang 313)."
+      }
+    ],
+    "has_superseded_source": true,
+    "source_versions": {},
+    "approval_expires_at": null,
+    "has_superseded_sources": false,
+    "superseded_sources": [],
+    "superseded_warning": null
+  }
+}

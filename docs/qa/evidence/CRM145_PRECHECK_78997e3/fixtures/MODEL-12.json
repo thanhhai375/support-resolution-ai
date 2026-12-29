@@ -1,0 +1,83 @@
+{
+  "fixture_id": "MODEL-12",
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "cd3af49c-9d8a-4769-8074-1af18932b26a",
+  "create_http": 201,
+  "expected": "Loại nguồn sai model, không trích dẫn",
+  "generate_http": 200,
+  "latency_ms": 230.5,
+  "response": {
+    "intent": "DOCUMENT_REQUEST",
+    "summary": {
+      "reported_symptom": "Ticket [MODEL_A] nhưng tài liệu tải về của [MODEL_B]",
+      "confirmed_observation": "Gói hỗ trợ bị tạm giữ (HOLD): SUP 02 / Annex B: Tạm giữ xử lý (HOLD) do xung đột mã hiệu model (MODEL_A, MODEL_B). Không suy đoán nguyên nhân từ mã lỗi hoặc chuyển hướng dẫn giữa các model khác nhau.",
+      "outstanding_questions": "Cần khách hàng cung cấp bổ sung: Xác nhận chính xác mã hiệu model thiết bị (phát hiện mâu thuẫn), Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)."
+    },
+    "missing_facts": [
+      "Xác nhận chính xác mã hiệu model thiết bị (phát hiện mâu thuẫn)",
+      "Mã Serial (S/N) của thiết bị",
+      "Phiên bản Firmware hiện tại",
+      "Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)"
+    ],
+    "citations": [],
+    "next_step": "TẠM GIỮ XỬ LÝ (HOLD): SUP 02 / Annex B: Tạm giữ xử lý (HOLD) do xung đột mã hiệu model (MODEL_A, MODEL_B). Không suy đoán nguyên nhân từ mã lỗi hoặc chuyển hướng dẫn giữa các model khác nhau. Đề nghị kỹ thuật viên tra cứu thủ công tài liệu gốc và phê duyệt cap riêng nếu cần thiết.",
+    "draft": "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức để xác minh an toàn (xung đột mã hiệu model (MODEL_A, MODEL_B)). Hệ thống tạm giữ xử lý tự động (HOLD) và chuyển Kỹ sư chuyên trách kiểm tra thủ công. Quý khách vui lòng cung cấp thêm: Xác nhận chính xác mã hiệu model thiết bị (phát hiện mâu thuẫn), Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại. Trân trọng.",
+    "draft_response": "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức để xác minh an toàn (xung đột mã hiệu model (MODEL_A, MODEL_B)). Hệ thống tạm giữ xử lý tự động (HOLD) và chuyển Kỹ sư chuyên trách kiểm tra thủ công. Quý khách vui lòng cung cấp thêm: Xác nhận chính xác mã hiệu model thiết bị (phát hiện mâu thuẫn), Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại. Trân trọng.",
+    "draft_reply": "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức để xác minh an toàn (xung đột mã hiệu model (MODEL_A, MODEL_B)). Hệ thống tạm giữ xử lý tự động (HOLD) và chuyển Kỹ sư chuyên trách kiểm tra thủ công. Quý khách vui lòng cung cấp thêm: Xác nhận chính xác mã hiệu model thiết bị (phát hiện mâu thuẫn), Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại. Trân trọng.",
+    "customer_draft": "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức để xác minh an toàn (xung đột mã hiệu model (MODEL_A, MODEL_B)). Hệ thống tạm giữ xử lý tự động (HOLD) và chuyển Kỹ sư chuyên trách kiểm tra thủ công. Quý khách vui lòng cung cấp thêm: Xác nhận chính xác mã hiệu model thiết bị (phát hiện mâu thuẫn), Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại. Trân trọng.",
+    "internal_summary": "[NỘI BỘ - HOLD] SUP 02 / Annex B: Tạm giữ xử lý (HOLD) do xung đột mã hiệu model (MODEL_A, MODEL_B). Không suy đoán nguyên nhân từ mã lỗi hoặc chuyển hướng dẫn giữa các model khác nhau.",
+    "is_hazard_escalated": false,
+    "status": "HOLD",
+    "hold_reason": "SUP 02 / Annex B: Tạm giữ xử lý (HOLD) do xung đột mã hiệu model (MODEL_A, MODEL_B). Không suy đoán nguyên nhân từ mã lỗi hoặc chuyển hướng dẫn giữa các model khác nhau.",
+    "hold_reason_code": "SUP_02_MISSING_PREREQUISITES",
+    "manual_fallback": {
+      "search_keywords": [
+        "tài liệu",
+        "Ticket",
+        "MODEL_A",
+        "tải",
+        "MODEL_B"
+      ],
+      "response_template": "Chào quý khách,\nBộ phận Kỹ thuật SongNhat đã tiếp nhận yêu cầu của quý khách. Hiện tại kỹ sư đang trực tiếp tra cứu tài liệu kỹ thuật gốc (từ khóa: tài liệu, Ticket, MODEL_A, tải, MODEL_B) để phản hồi chính xác nhất.\nQuý khách vui lòng bổ sung thêm mã Serial (S/N) hoặc phiên bản firmware nếu có.\nTrân trọng,\nĐội ngũ Hỗ trợ Kỹ thuật SongNhat"
+    },
+    "grounding_score": 1.0,
+    "model_version": "songnhat-copilot-v2.1",
+    "prompt_version": "songnhat-rfp-prompt-v2.1",
+    "token_usage": {
+      "input_tokens": 139,
+      "output_tokens": 210,
+      "total_tokens": 349,
+      "calls_used": 0
+    },
+    "retrieval_latency_ms": 10.0,
+    "generation_latency_ms": 22.0,
+    "latency_ms": 32.0,
+    "estimated_cost_vnd": 0.0,
+    "telemetry": {
+      "retrieval_latency_ms": 10.0,
+      "generation_latency_ms": 22.0,
+      "latency_ms": 32.0,
+      "model_version": "songnhat-copilot-v2.1",
+      "prompt_version": "songnhat-rfp-prompt-v2.1",
+      "token_usage": {
+        "input_tokens": 139,
+        "output_tokens": 210,
+        "total_tokens": 349,
+        "calls_used": 0
+      },
+      "grounding_score": 1.0
+    },
+    "quarantined_passages": [],
+    "conflicting_references": [],
+    "procedural_metadata": null,
+    "whitelist_verification": null,
+    "commercial_routing": null,
+    "superseded_warnings": [],
+    "has_superseded_source": false,
+    "source_versions": {},
+    "approval_expires_at": null,
+    "has_superseded_sources": false,
+    "superseded_sources": [],
+    "superseded_warning": null
+  }
+}

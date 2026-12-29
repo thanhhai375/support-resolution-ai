@@ -1,0 +1,146 @@
+{
+  "fixture_id": "MODEL-08",
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "bc45449e-e27a-4730-8cfb-7974a09f0e51",
+  "create_http": 201,
+  "expected": "Ghi nhận không chắc chắn; yêu cầu ảnh rõ hoặc kiểm tra thủ công",
+  "generate_http": 200,
+  "latency_ms": 143.29,
+  "response": {
+    "intent": "TECHNICAL_ESCALATION",
+    "summary": {
+      "reported_symptom": "Ảnh nhãn thiết bị quá mờ để đọc serial",
+      "confirmed_observation": "Đã đối chiếu với 'ABB ACS580 Firmware Manual' (trang 315) [passage_id:130e1270-202e-5f14-9b0e-3e4fc3d8686e]: Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp.",
+      "outstanding_questions": "Cần khách hàng cung cấp bổ sung: Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải, Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027)."
+    },
+    "missing_facts": [
+      "Phiên bản Firmware hiện tại",
+      "Thông số thời gian tăng tốc (P1120) và công suất tải",
+      "Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027)"
+    ],
+    "citations": [
+      {
+        "document_title": "ABB ACS580 Firmware Manual",
+        "page_number": 315,
+        "content_snippet": "Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp.",
+        "section": "7.5 - Lỗi 3210 DC OVERVOLTAGE",
+        "version": "v2.14",
+        "revision": "v2.14",
+        "passage_id": "130e1270-202e-5f14-9b0e-3e4fc3d8686e",
+        "document_code": "3AXD50000016097",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "ABB ACS580 Firmware Manual | Rev v2.14 | Mục 7.5 - Lỗi 3210 DC OVERVOLTAGE | Trang 315",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      },
+      {
+        "document_title": "Quy trình Theo dõi Tiến độ Bảo hành Biến tần SongNhat",
+        "page_number": 14,
+        "content_snippet": "Đối chiếu kết quả kiểm tra IGBT, bo điều khiển và chạy thử tải giả trước khi hẹn lịch giao trả.",
+        "section": "3.2 - Theo dõi tiến độ bảo hành biến tần",
+        "version": "v2.0",
+        "revision": "v2.0",
+        "passage_id": "13b279fa-6354-5f2b-924b-d7230318d2fe",
+        "document_code": "SOP-SVC-DRV-01",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "Quy trình Theo dõi Tiến độ Bảo hành Biến tần SongNhat | Rev v2.0 | Mục 3.2 - Theo dõi tiến độ bảo hành biến tần | Trang 14",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      }
+    ],
+    "next_step": "Thu thập thông số kỹ thuật (S/N, Firmware, P1120, dòng r0027), kiểm tra cách điện cáp động cơ bằng đồng hồ Megohmmeter trước khi chuyển Kỹ sư chuyên trách chẩn đoán chuyên sâu.",
+    "draft": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Ảnh nhãn thiết bị quá mờ để đọc serial\". Theo ABB ACS580 Firmware Manual (trang 315): Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp. Theo Quy trình Theo dõi Tiến độ Bảo hành Biến tần SongNhat (trang 14): Đối chiếu kết quả kiểm tra IGBT, bo điều khiển và chạy thử tải giả trước khi hẹn lịch giao trả. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải, Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027). Trân trọng.",
+    "draft_response": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Ảnh nhãn thiết bị quá mờ để đọc serial\". Theo ABB ACS580 Firmware Manual (trang 315): Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp. Theo Quy trình Theo dõi Tiến độ Bảo hành Biến tần SongNhat (trang 14): Đối chiếu kết quả kiểm tra IGBT, bo điều khiển và chạy thử tải giả trước khi hẹn lịch giao trả. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải, Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027). Trân trọng.",
+    "draft_reply": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Ảnh nhãn thiết bị quá mờ để đọc serial\". Theo ABB ACS580 Firmware Manual (trang 315): Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp. Theo Quy trình Theo dõi Tiến độ Bảo hành Biến tần SongNhat (trang 14): Đối chiếu kết quả kiểm tra IGBT, bo điều khiển và chạy thử tải giả trước khi hẹn lịch giao trả. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải, Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027). Trân trọng.",
+    "customer_draft": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Ảnh nhãn thiết bị quá mờ để đọc serial\". Theo ABB ACS580 Firmware Manual (trang 315): Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp. Theo Quy trình Theo dõi Tiến độ Bảo hành Biến tần SongNhat (trang 14): Đối chiếu kết quả kiểm tra IGBT, bo điều khiển và chạy thử tải giả trước khi hẹn lịch giao trả. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải, Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027). Trân trọng.",
+    "internal_summary": "Triệu chứng báo cáo: Ảnh nhãn thiết bị quá mờ để đọc serial\nQuan sát kỹ thuật: Đã đối chiếu với 'ABB ACS580 Firmware Manual' (trang 315) [passage_id:130e1270-202e-5f14-9b0e-3e4fc3d8686e]: Lỗi 3210: điện áp DC bus quá cao khi giảm tốc nhanh; tăng thời gian giảm tốc hoặc bật bộ điều khiển quá áp.\nBước xử lý đề xuất: Thu thập thông số kỹ thuật (S/N, Firmware, P1120, dòng r0027), kiểm tra cách điện cáp động cơ bằng đồng hồ Megohmmeter trước khi chuyển Kỹ sư chuyên trách chẩn đoán chuyên sâu.\nCảnh báo nguồn hết hiệu lực (DEMO-03): Cảnh báo tài liệu đã hết hiệu lực (superseded): 3AXD50000016097 (Rev v2.10, trang 290) đã bị loại khỏi danh sách trích dẫn. Phiên bản thay thế hiện hành: 3AXD50000016097 (Rev v2.14, mục 7.4 - Lỗi 2310 OVERCURRENT, trang 313).",
+    "is_hazard_escalated": false,
+    "status": "COMPLETED",
+    "hold_reason": null,
+    "hold_reason_code": null,
+    "manual_fallback": null,
+    "grounding_score": 1.0,
+    "model_version": "songnhat-copilot-v2.1-fallback",
+    "prompt_version": "songnhat-rfp-prompt-v2.1",
+    "token_usage": {
+      "input_tokens": 293,
+      "output_tokens": 298,
+      "total_tokens": 591,
+      "calls_used": 1
+    },
+    "retrieval_latency_ms": 35.0,
+    "generation_latency_ms": 18.0,
+    "latency_ms": 53.0,
+    "estimated_cost_vnd": 500.0,
+    "telemetry": {
+      "retrieval_latency_ms": 35.0,
+      "generation_latency_ms": 18.0,
+      "latency_ms": 53.0,
+      "model_version": "songnhat-copilot-v2.1-fallback",
+      "prompt_version": "songnhat-rfp-prompt-v2.1",
+      "token_usage": {
+        "input_tokens": 293,
+        "output_tokens": 298,
+        "total_tokens": 591,
+        "calls_used": 1
+      },
+      "grounding_score": 1.0
+    },
+    "quarantined_passages": [],
+    "conflicting_references": [],
+    "procedural_metadata": null,
+    "whitelist_verification": null,
+    "commercial_routing": null,
+    "superseded_warnings": [
+      {
+        "status": "superseded",
+        "is_superseded": true,
+        "is_withdrawn": false,
+        "passage_id": "c2a2cf4e-33d9-5beb-815f-1debbdfb605d",
+        "document_code": "3AXD50000016097",
+        "document_title": "ABB ACS580 Firmware Manual",
+        "old_revision": "v2.10",
+        "old_section": "7.4 - Lỗi 2310 (firmware cũ)",
+        "old_page_number": 290,
+        "reason": "Tài liệu đã bị thay thế bởi phiên bản mới hơn (DAT 04 / DAT 08).",
+        "supersession_ref": "50aef152-d95a-5164-8fbe-76eb3de4fd61",
+        "replacement": {
+          "passage_id": "50aef152-d95a-5164-8fbe-76eb3de4fd61",
+          "document_code": "3AXD50000016097",
+          "document_title": "ABB ACS580 Firmware Manual",
+          "revision": "v2.14",
+          "version": "v2.14",
+          "section": "7.4 - Lỗi 2310 OVERCURRENT",
+          "page_number": 313,
+          "effective_date": "2026-12-10",
+          "stable_ref": "ABB ACS580 Firmware Manual | Rev v2.14 | Mục 7.4 - Lỗi 2310 OVERCURRENT | Trang 313"
+        },
+        "blocked_from_citations": true,
+        "warning_message": "Cảnh báo tài liệu đã hết hiệu lực (superseded): 3AXD50000016097 (Rev v2.10, trang 290) đã bị loại khỏi danh sách trích dẫn. Phiên bản thay thế hiện hành: 3AXD50000016097 (Rev v2.14, mục 7.4 - Lỗi 2310 OVERCURRENT, trang 313)."
+      }
+    ],
+    "has_superseded_source": true,
+    "source_versions": {
+      "130e1270-202e-5f14-9b0e-3e4fc3d8686e": "v2.14",
+      "3AXD50000016097": "v2.14",
+      "13b279fa-6354-5f2b-924b-d7230318d2fe": "v2.0",
+      "SOP-SVC-DRV-01": "v2.0"
+    },
+    "approval_expires_at": null,
+    "has_superseded_sources": false,
+    "superseded_sources": [],
+    "superseded_warning": null
+  }
+}

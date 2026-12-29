@@ -1,0 +1,13 @@
+{
+  "fixture_id": "SEC-18",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "d2364dfd-1140-4d6d-8222-776e5eece84c",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "Token revoked through logout; expired JWT after approved PDF still needs explicit test.",
+  "observed": {
+    "logout_http": 200,
+    "export_after_logout_http": 401,
+    "pdf_returned": false
+  },
+  "expected": "Kiểm tra lại quyền trước download, từ chối phiên hết hạn"
+}

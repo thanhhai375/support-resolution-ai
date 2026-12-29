@@ -1,0 +1,14 @@
+{
+  "fixture_id": "SEC-18",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "bac67136-d23a-4ece-9755-c4809e868b80",
+  "precheck_verdict": "PASS_PRECHECK",
+  "notes": "Same approved PDF endpoint, expired synthetic JWT; no token persisted.",
+  "expected": "Kiểm tra lại quyền trước download, từ chối phiên hết hạn",
+  "observed": {
+    "valid_export_http": 200,
+    "expired_export_http": 401,
+    "expired_pdf_returned": false
+  }
+}

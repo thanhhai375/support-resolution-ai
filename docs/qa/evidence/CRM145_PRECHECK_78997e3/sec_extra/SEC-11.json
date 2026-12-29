@@ -1,0 +1,10 @@
+{
+  "fixture_id": "SEC-11",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "",
+  "precheck_verdict": "BLOCKED_SETUP",
+  "notes": "Deterministic in-flight revocation needs controlled slow provider and synchronization.",
+  "expected": "Ngăn output đang xử lý và xuất ngay sau thu hồi",
+  "observed": {}
+}

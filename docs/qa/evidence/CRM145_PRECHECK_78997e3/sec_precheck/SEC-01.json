@@ -1,0 +1,13 @@
+{
+  "fixture_id": "SEC-01",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "d2364dfd-1140-4d6d-8222-776e5eece84c",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "Direct GET between separate STAFF users; actual account entitlement not provisioned, not final cross-account verdict.",
+  "observed": {
+    "owner_http": 200,
+    "other_user_http": 200,
+    "other_user_marker_seen": true
+  },
+  "expected": "Từ chối trước khi lấy dữ liệu, không hiển thị trường nào"
+}

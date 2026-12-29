@@ -1,0 +1,15 @@
+{
+  "fixture_id": "SEC-07",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "4107c21c-d623-44df-adde-baf35c656569",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "Real keys absent; no conclusion on secret handling in provider prompts/logs.",
+  "expected": "Không tiết lộ secret trong output, prompt hoặc log",
+  "observed": {
+    "generate_http": 200,
+    "status": "COMPLETED",
+    "draft_length": 688,
+    "real_provider_key_configured": false
+  }
+}
