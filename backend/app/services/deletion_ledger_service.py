@@ -155,6 +155,42 @@ def reset_ledger() -> None:
 # SQLAlchemy async helpers (dành cho production DB)
 # ---------------------------------------------------------------------------
 
+_VALID_ENTITY_TYPES = {"DOCUMENT", "KNOWLEDGE_PASSAGE", "CUSTOMER_DATA", "TICKET"}
+_VALID_LEDGER_ACTIONS = {"WITHDRAW", "DELETE_REQUEST", "TOMBSTONE"}
+
+
+def _ensure_utc_dt(dt: Any) -> Optional[datetime]:
+    if dt is None:
+        return None
+    if isinstance(dt, str):
+        dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def serialize_db_ledger(ledger: Any) -> dict[str, Any]:
+    """Serialize a `DeletionLedger` ORM row into the API response dictionary."""
+    req_dt = _ensure_utc_dt(getattr(ledger, "requested_at", None)) or _now()
+    sla_dt = _ensure_utc_dt(getattr(ledger, "sla_deadline_at", None)) or (req_dt + INVALIDATION_SLA)
+    inv_dt = _ensure_utc_dt(getattr(ledger, "invalidated_at", None))
+    sla_met: Optional[bool] = (inv_dt <= sla_dt) if inv_dt is not None else None
+    return {
+        "id": str(ledger.id),
+        "entity_type": ledger.entity_type,
+        "entity_id": ledger.entity_id,
+        "action": ledger.action,
+        "reason": ledger.reason,
+        "requested_by": ledger.requested_by,
+        "requested_at": req_dt.isoformat(),
+        "sla_deadline_at": sla_dt.isoformat(),
+        "invalidated_at": inv_dt.isoformat() if inv_dt is not None else None,
+        "status": ledger.status,
+        "sla_met": sla_met,
+        "audit_metadata": dict(ledger.audit_metadata or {}),
+    }
+
+
 async def db_request_deletion(
     db: Any,
     entity_type: str,
@@ -164,10 +200,15 @@ async def db_request_deletion(
     requested_by: str,
     audit_metadata: Optional[dict] = None,
 ) -> Any:
-    """Phiên bản async ghi vào DB thật (PostgreSQL).
+    """Phiên bản async ghi bền vững vào DB thật (PostgreSQL / SQLite).
 
-    Trả về ORM object DeletionLedger đã flush.
+    Trả về ORM object DeletionLedger đã commit.
     """
+    if entity_type not in _VALID_ENTITY_TYPES:
+        raise ValueError(f"entity_type phải là một trong: {_VALID_ENTITY_TYPES}")
+    if action not in _VALID_LEDGER_ACTIONS:
+        raise ValueError(f"action phải là một trong: {_VALID_LEDGER_ACTIONS}")
+
     try:
         try:
             from models import DeletionLedger
@@ -184,25 +225,60 @@ async def db_request_deletion(
             reason=reason,
             requested_by=requested_by,
             requested_at=now,
+            sla_deadline_at=now + INVALIDATION_SLA,
             status="PENDING",
             audit_metadata=audit_metadata or {},
         )
         db.add(ledger)
-        await db.flush()
+        await db.commit()
+        await db.refresh(ledger)
 
-        # Lập tức invalidate
-        revocation_repository.revoke_source(
-            source_id=entity_id,
-            reason=f"[{action}] {reason} (by {requested_by})",
-        )
+        rev_reason = f"[{action}] {reason} (by {requested_by})"
+        try:
+            if entity_type == "TICKET":
+                revocation_repository.revoke_case(case_id=entity_id, reason=rev_reason)
+                try:
+                    from app.api.v1.camunda_workflow import evict_revoked_from_approval_cache
+
+                    evict_revoked_from_approval_cache("case", entity_id)
+                except Exception:
+                    pass
+            else:
+                revocation_repository.revoke_source(source_id=entity_id, reason=rev_reason)
+                try:
+                    from app.api.v1.camunda_workflow import evict_revoked_from_approval_cache
+
+                    evict_revoked_from_approval_cache("source", entity_id)
+                except Exception:
+                    pass
+        except Exception:
+            try:
+                ledger.status = "FAILED"
+                await db.commit()
+            except Exception:
+                if hasattr(db, "rollback"):
+                    await db.rollback()
+            raise
+
         try:
             from app.repositories import ticket_repository
 
-            await ticket_repository.invalidate_approvals_citing_source(
-                db,
-                entity_id,
-                f"Phê duyệt bị vô hiệu hóa do nguồn trích dẫn '{entity_id}' bị {action}: {reason} (REV 07).",
-            )
+            if entity_type == "TICKET":
+                try:
+                    t_uuid = uuid.UUID(str(entity_id))
+                    await ticket_repository.invalidate_ticket_approvals(
+                        db,
+                        t_uuid,
+                        f"Phê duyệt bị vô hiệu hóa do ticket '{entity_id}' bị {action}: {reason} (REV 07).",
+                    )
+                except ValueError:
+                    pass
+            else:
+                await ticket_repository.invalidate_approvals_citing_source(
+                    db,
+                    entity_id,
+                    f"Phê duyệt bị vô hiệu hóa do nguồn trích dẫn '{entity_id}' bị {action}: {reason} (REV 07).",
+                )
         except Exception as inv_exc:
             logger.debug("Không thể tự động invalidate gói phê duyệt cho %s: %s", entity_id, inv_exc)
 
@@ -211,8 +287,54 @@ async def db_request_deletion(
         ledger.status = "COMPLETED"
         await db.flush()
         await db.commit()
+        await db.refresh(ledger)
 
         return ledger
     except Exception as exc:
+        if hasattr(db, "rollback"):
+            await db.rollback()
         logger.error("db_request_deletion thất bại: %s", exc)
         raise
+
+
+async def db_list_ledger_entries(
+    db: Any,
+    entity_type: Optional[str] = None,
+    status: Optional[str] = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """Query persisted `deletion_ledgers` rows ordered newest-first."""
+    from sqlalchemy import select
+    try:
+        from models import DeletionLedger
+    except ImportError:
+        from backend.models import DeletionLedger
+
+    stmt = select(DeletionLedger)
+    if entity_type:
+        stmt = stmt.where(DeletionLedger.entity_type == entity_type)
+    if status:
+        stmt = stmt.where(DeletionLedger.status == status)
+    stmt = stmt.order_by(DeletionLedger.requested_at.desc()).limit(limit)
+    rows = (await db.execute(stmt)).scalars().all()
+    return [serialize_db_ledger(row) for row in rows]
+
+
+async def db_get_ledger_entry(db: Any, entry_id: str) -> Optional[dict[str, Any]]:
+    """Fetch a single persisted `DeletionLedger` row by UUID."""
+    from sqlalchemy import select
+    try:
+        from models import DeletionLedger
+    except ImportError:
+        from backend.models import DeletionLedger
+
+    try:
+        parsed_uuid = uuid.UUID(str(entry_id).strip())
+    except (ValueError, TypeError):
+        return None
+    row = (
+        await db.execute(select(DeletionLedger).where(DeletionLedger.id == parsed_uuid))
+    ).scalars().first()
+    if row is None:
+        return None
+    return serialize_db_ledger(row)

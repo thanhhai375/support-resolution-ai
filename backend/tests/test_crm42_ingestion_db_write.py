@@ -271,6 +271,10 @@ class TestUploadResponseSchema:
                 )
                 mock_run.return_value = (report, mock_wr)
 
+                from app.core.config import settings
+                from app.core.security import create_access_token
+
+                admin_headers = {"Authorization": f"Bearer {create_access_token(settings.seed_admin_email)}"}
                 app = self._make_app()
                 client = TestClient(app)
                 with open(csv_file, "rb") as f:
@@ -278,6 +282,7 @@ class TestUploadResponseSchema:
                         "/api/v1/ingestion/upload",
                         files={"file": ("cases_and_events.csv", f, "text/csv")},
                         data={"import_type": "increment"},
+                        headers=admin_headers,
                     )
         except RuntimeError as exc:
             # python-multipart not installed in this environment

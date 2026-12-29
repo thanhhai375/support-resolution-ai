@@ -196,15 +196,24 @@ def test_03_approve_persists_approved_by_and_approved_at_and_resolves_ticket(app
 
     ticket_res = client.get(f"/api/tickets/{ticket_id}")
     assert ticket_res.status_code == 200
-    assert ticket_res.json()["status"] == "RESOLVED"
+    # CRM-147 / REV 05: Draft approval is decoupled from ticket resolution (remains OPEN)
+    assert ticket_res.json()["status"] == "OPEN"
 
 
-def test_04_manager_can_approve_with_edited_draft(approval_env):
+def test_04_manager_is_blocked_from_technical_approve_while_engineer_can_approve_edited_draft(approval_env):
     client = approval_env["client"]
     ticket_id = approval_env["ticket_id"]
-    approval_env["set_role"]("MANAGER", "manager@songnhat.vn")
 
+    # CRM-147 / REV 02: MANAGER cannot approve technical drafts (prevents 403 export deadlock)
+    approval_env["set_role"]("MANAGER", "manager@songnhat.vn")
     edited_text = "Kính gửi Quý khách, kỹ sư đã xác nhận thông số P1120 = 10s xử lý dứt điểm lỗi E001."
+    denied_mgr = client.patch(
+        f"/api/v1/copilot/{ticket_id}/approve",
+        json={"draft": edited_text},
+    )
+    assert denied_mgr.status_code == 403
+
+    approval_env["set_role"]("ENGINEER", "engineer@songnhat.vn")
     res = client.patch(
         f"/api/v1/copilot/{ticket_id}/approve",
         json={"draft": edited_text},
@@ -212,7 +221,7 @@ def test_04_manager_can_approve_with_edited_draft(approval_env):
     assert res.status_code == 200
     body = res.json()
     assert body["approval_status"] == "APPROVED"
-    assert body["approved_by"] == "manager@songnhat.vn"
+    assert body["approved_by"] == "engineer@songnhat.vn"
     assert body["approved_at"] is not None
 
     state = client.get(f"/api/v1/copilot/{ticket_id}/approval").json()
@@ -344,12 +353,12 @@ def test_09_ticket_copilot_approve_alias_updates_ticket_package_and_camunda(appr
     approval_env["set_role"]("STAFF")
     assert client.patch(f"/api/tickets/{ticket_id}/copilot/approve").status_code == 403
 
-    # ENGINEER succeeds on alias
+    # ENGINEER succeeds on alias; ticket.status stays OPEN per REV 05 while Camunda process resolves
     approval_env["set_role"]("ENGINEER", "alias.eng@songnhat.vn")
     res = client.patch(f"/api/tickets/{ticket_id}/copilot/approve", json={})
     assert res.status_code == 200
     body = res.json()
-    assert body["status"] == "RESOLVED"
+    assert body["status"] == "OPEN"
     assert body["approval_status"] == "APPROVED"
     assert body["approved_by"] == "alias.eng@songnhat.vn"
     assert body["approved_at"] is not None

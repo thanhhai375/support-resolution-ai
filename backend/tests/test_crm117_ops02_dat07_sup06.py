@@ -136,6 +136,9 @@ def crm117_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     engineer_headers = register_headers(
         "eng.crm117@songnhat.vn", "Eng117@123", "technical_approver", "Engineer CRM117"
     )
+    manager_headers = register_headers(
+        "mgr.crm117@songnhat.vn", "Mgr117@123", "knowledge_steward", "Manager CRM117"
+    )
 
     try:
         with TestClient(app) as client:
@@ -144,6 +147,7 @@ def crm117_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
                 "session_factory": test_session_local,
                 "staff_headers": staff_headers,
                 "engineer_headers": engineer_headers,
+                "manager_headers": manager_headers,
             }
     finally:
         for email in created_emails:
@@ -499,6 +503,7 @@ def test_4_sup06_with_structured_approved_decision_restates_exact_decision_date_
     """SUP 06 (approved): When structured approved decision exists, `customer_draft` restates exact decision + mandatory `decision_date` + `decision_source`."""
     client: TestClient = crm117_env["client"]
     staff_headers = crm117_env["staff_headers"]
+    manager_headers = crm117_env["manager_headers"]
 
     approved_decision_payload = {
         "decision": "Chấp thuận bảo hành thay thế cụm bo điều khiển SN-G120 theo tiêu chuẩn nhà sản xuất",
@@ -506,6 +511,22 @@ def test_4_sup06_with_structured_approved_decision_restates_exact_decision_date_
         "decision_source": "ERP-WARRANTY-QĐ-2026-0117",
         "approved_by": "warranty_owner",
     }
+
+    # CRM-147 / SUP 06: STAFF is blocked from setting approved_commercial_decision; MANAGER/ADMIN succeeds
+    staff_denied = client.post(
+        "/api/tickets",
+        json={
+            "ticket_number": "TK-20261215-SUP06STAFF",
+            "title": "Xác nhận kết quả bảo hành biến tần SN-G120",
+            "description": "Khách hàng hỏi kết quả yêu cầu bảo hành và thay thế thiết bị SN-G120.",
+            "product_code": "DRIVES",
+            "category_code": "SERVICE_PROGRESS",
+            "serial_number": "SN-G120-990117",
+            "approved_commercial_decision": approved_decision_payload,
+        },
+        headers=staff_headers,
+    )
+    assert staff_denied.status_code == 403, staff_denied.text
 
     c_res = client.post(
         "/api/tickets",
@@ -518,7 +539,7 @@ def test_4_sup06_with_structured_approved_decision_restates_exact_decision_date_
             "serial_number": "SN-G120-990117",
             "approved_commercial_decision": approved_decision_payload,
         },
-        headers=staff_headers,
+        headers=manager_headers,
     )
     assert c_res.status_code == 201, c_res.text
     tid = c_res.json()["id"]

@@ -2116,7 +2116,14 @@ async def _save_copilot_package_to_db(
             existing.hold_reason = package.hold_reason
             existing.hold_reason_code = package.hold_reason_code
             existing.manual_fallback = package.manual_fallback
-            existing.procedural_metadata = package.procedural_metadata
+            if (
+                package.procedural_metadata is None
+                and isinstance(existing.procedural_metadata, dict)
+                and "emergency_escalation" in existing.procedural_metadata
+            ):
+                pass
+            else:
+                existing.procedural_metadata = package.procedural_metadata
             existing.grounding_score = package.grounding_score
             existing.source_versions = initial_source_versions
             existing.approval_expires_at = None

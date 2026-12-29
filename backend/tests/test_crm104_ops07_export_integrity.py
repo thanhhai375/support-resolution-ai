@@ -43,7 +43,7 @@ PLACEHOLDER_PATTERNS = (r"\{\{.*?\}\}", r"\[TÊN KHÁCH HÀNG\]", r"<placeholder
 
 @pytest.fixture(scope="module")
 def ingested(e2e_client, e2e_tokens):
-    s.ingest_knowledge(e2e_client, e2e_tokens["staff"])
+    s.ingest_knowledge(e2e_client, e2e_tokens["manager"])
 
 
 def _export_ok(client, headers, ticket_id, **params):

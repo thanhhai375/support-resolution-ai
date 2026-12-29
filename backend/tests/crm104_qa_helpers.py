@@ -127,15 +127,16 @@ def approval_state(client, headers, ticket_id: str) -> dict:
     return res.json()
 
 
-def ingest_knowledge(client, staff_headers) -> None:
-    """Nạp curated_knowledge_passages.csv như fixture e2e_ingested của test_e2e.py (CRM-48/82)."""
+def ingest_knowledge(client, auth_headers) -> None:
+    """Nạp curated_knowledge_passages.csv như fixture e2e_ingested của test_e2e.py (CRM-48/82/147)."""
     from tests.conftest import e2e_sample_csv
 
-    client.get("/api/knowledge/passages", params={"size": 5}, headers=staff_headers)
+    client.get("/api/knowledge/passages", params={"size": 5}, headers=auth_headers)
     res = client.post(
         "/api/v1/ingestion/upload",
         files={"file": ("curated_knowledge_passages.csv", e2e_sample_csv(), "text/csv")},
         data={"import_type": "increment"},
+        headers=auth_headers,
     )
     assert res.status_code < 300, res.text
 

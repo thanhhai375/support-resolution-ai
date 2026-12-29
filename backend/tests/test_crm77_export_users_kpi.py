@@ -497,8 +497,10 @@ def test_copilot_kpi_statistics_calculates_rates_from_db(crm77_env):
 
     asyncio.run(_seed_more_kpi_rows())
 
+    mgr_headers = crm77_env["login_headers"]("mgr77@songnhat.vn", "Mgr77@123")
     for endpoint in ("/api/copilot/kpi", "/api/copilot/stats", "/api/v1/copilot/kpi"):
-        res = client.get(endpoint, headers=staff_headers)
+        assert client.get(endpoint, headers=staff_headers).status_code == 403
+        res = client.get(endpoint, headers=mgr_headers)
         assert res.status_code == 200, res.text
         kpi = res.json()
         assert kpi["total_tickets"] == 5

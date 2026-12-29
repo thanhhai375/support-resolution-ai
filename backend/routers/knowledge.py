@@ -270,6 +270,20 @@ async def _ensure_seed_knowledge(db: AsyncSession) -> None:
     await db.commit()
 
 
+def _is_passage_revoked(passage: KnowledgePassage, revoked_ids: set[str]) -> bool:
+    if not revoked_ids:
+        return False
+    if str(passage.id) in revoked_ids:
+        return True
+    if passage.document_code and str(passage.document_code).strip() in revoked_ids:
+        return True
+    meta = passage.passage_metadata if isinstance(passage.passage_metadata, dict) else {}
+    pkey = str(meta.get("passage_key") or "").strip()
+    if pkey and pkey in revoked_ids:
+        return True
+    return False
+
+
 # 1. GET /api/knowledge/passages: Truy xuất đoạn trích kỹ thuật & Citations (STAFF trở lên)
 @router.get("/passages", status_code=200)
 async def get_knowledge_passages(
@@ -285,6 +299,28 @@ async def get_knowledge_passages(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
 ):
+    from app.repositories import revocation_repository
+
+    if not revocation_repository.is_authoritative_check_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authoritative authorization service unavailable; failing closed",
+        )
+    try:
+        revoked_sources = revocation_repository.list_revocations().get("sources", [])
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    revoked_ids = {str(r["target_id"]).strip() for r in revoked_sources if r.get("target_id")}
+
+    if not is_approved and normalize_role(current_user.get("role")) not in {"MANAGER", "ADMIN"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions",
+        )
+
     await _ensure_seed_knowledge(db)
 
     stmt = (
@@ -331,12 +367,21 @@ async def get_knowledge_passages(
             )
         )
 
-    count_stmt = select(func.count()).select_from(stmt.subquery())
-    total = (await db.execute(count_stmt)).scalar() or 0
+    stmt = stmt.order_by(KnowledgePassage.created_at.desc())
+    all_rows = (await db.execute(stmt)).all()
+    filtered_rows = []
+    for passage, prod in all_rows:
+        if _is_passage_revoked(passage, revoked_ids):
+            continue
+        cit_status = (_map_citation(passage).get("status") or "").lower()
+        if is_approved and cit_status in {"withdrawn", "revoked", "restricted"}:
+            continue
+        filtered_rows.append((passage, prod))
 
-    stmt = stmt.order_by(KnowledgePassage.created_at.desc()).offset(page * size).limit(size)
-    rows = (await db.execute(stmt)).all()
-    items = [_serialize_passage(passage, prod) for passage, prod in rows]
+    total = len(filtered_rows)
+    start = page * size
+    page_rows = filtered_rows[start : start + size]
+    items = [_serialize_passage(passage, prod) for passage, prod in page_rows]
 
     return {
         "page": page,
@@ -386,6 +431,14 @@ async def get_knowledge_passage_detail(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
 ):
+    from app.repositories import revocation_repository
+
+    if not revocation_repository.is_authoritative_check_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authoritative authorization service unavailable; failing closed",
+        )
+
     await _ensure_seed_knowledge(db)
 
     stmt = (
@@ -398,4 +451,36 @@ async def get_knowledge_passage_detail(
         raise HTTPException(status_code=404, detail="Knowledge passage not found")
 
     passage, prod = row
+    meta = passage.passage_metadata if isinstance(passage.passage_metadata, dict) else {}
+    candidate_sids = [
+        sid
+        for sid in (
+            str(passage.id),
+            str(passage.document_code or "").strip(),
+            str(meta.get("passage_key") or "").strip(),
+        )
+        if sid
+    ]
+    try:
+        for sid in candidate_sids:
+            if revocation_repository.is_source_revoked(sid):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Knowledge source '{sid}' has been withdrawn or revoked",
+                )
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    cit_status = (_map_citation(passage).get("status") or "").lower()
+    if cit_status in {"draft", "unapproved", "withdrawn", "revoked", "restricted"} or (
+        not passage.is_approved and cit_status != "superseded"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Knowledge passage is not approved for access",
+        )
+
     return _serialize_passage(passage, prod)

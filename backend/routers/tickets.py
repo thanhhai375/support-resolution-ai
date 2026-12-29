@@ -338,6 +338,47 @@ async def _resolve_product_and_category(
     return product.id, category.id
 
 
+async def _resolve_active_duty_engineer(db: AsyncSession) -> str:
+    """Resolve an active, non-revoked duty engineer (`technical_approver` / `ENGINEER`) for DEMO-05."""
+    from app.repositories import revocation_repository, user_repository
+    from models import User
+
+    def _is_revoked_safe(email: str) -> bool:
+        try:
+            return revocation_repository.is_user_revoked(email)
+        except Exception:
+            return False
+
+    active_emails: list[str] = []
+    if db is not None and hasattr(db, "execute"):
+        try:
+            rows = (
+                await db.execute(
+                    select(User)
+                    .where(User.role == UserRole.ENGINEER, User.is_active.is_(True))
+                    .order_by(User.email.asc())
+                )
+            ).scalars().all()
+            for u in rows:
+                em = (u.email or "").strip().lower()
+                if em and not _is_revoked_safe(em):
+                    active_emails.append(em)
+        except Exception:
+            pass
+
+    for u in user_repository.list_users():
+        role_norm = normalize_role(u.get("role"))
+        em = str(u.get("email") or "").strip().lower()
+        if role_norm == "ENGINEER" and em and em not in active_emails and not _is_revoked_safe(em):
+            active_emails.append(em)
+
+    if "engineer@example.com" in active_emails:
+        return "engineer@example.com"
+    if active_emails:
+        return active_emails[0]
+    return "engineer@example.com"
+
+
 # 1. POST /api/tickets: Tạo ticket mới (STAFF trở lên)
 @router.post("", status_code=201)
 async def create_ticket(
@@ -345,6 +386,14 @@ async def create_ticket(
     db: AsyncSession = Depends(get_db),
     current_user=Depends(require_role(UserRole.STAFF, UserRole.ENGINEER, UserRole.MANAGER, UserRole.ADMIN)),
 ):
+    if payload.approved_commercial_decision is not None and normalize_role(
+        current_user.get("role")
+    ) not in {"MANAGER", "ADMIN"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only MANAGER or ADMIN may set approved_commercial_decision (SUP 06)",
+        )
+
     resolved_subject = (payload.subject or payload.title or "").strip()
     if not resolved_subject:
         raise HTTPException(status_code=422, detail="Field 'subject' or 'title' is required")
@@ -501,7 +550,16 @@ async def update_ticket(
     if not ticket:
         raise HTTPException(status_code=404, detail="Ticket not found")
 
+    if payload.approved_commercial_decision is not None and normalize_role(
+        current_user.get("role")
+    ) not in {"MANAGER", "ADMIN"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only MANAGER or ADMIN may set approved_commercial_decision (SUP 06)",
+        )
+
     old_recipient = ticket_repository.resolve_ticket_recipient(ticket)
+    old_hazard = bool(ticket.is_hazard_escalated)
     old_device_or_content = (
         ticket.subject,
         ticket.description,
@@ -565,6 +623,120 @@ async def update_ticket(
         ticket.product_id = valid_prod
         ticket.category_id = valid_cat
 
+    now_dt = datetime.now(timezone.utc)
+    emergency_meta: Optional[dict[str, Any]] = None
+
+    # CRM-147 / DEMO-05 & REV 07: Manual emergency hazard escalation routing, duty engineer assignment & package sync
+    if ticket.is_hazard_escalated and (
+        payload.is_hazard_escalated is True or not old_hazard or not (ticket.assigned_to or "").strip()
+    ):
+        if not (ticket.assigned_to or "").strip():
+            ticket.assigned_to = await _resolve_active_duty_engineer(db)
+
+        from app.api.v1.camunda_workflow import _APPROVAL_CACHE, cache_copilot_package
+        from app.camunda.worker import start_ticket_triage_process
+        from app.services.copilot_engine import build_manual_fallback
+
+        desc_for_proc = (
+            f"{ticket.subject}\n{ticket.description}".strip()
+            if ticket.description
+            else ticket.subject
+        )
+        proc = await start_ticket_triage_process(
+            ticket_id=str(ticket.id),
+            ticket_description=desc_for_proc,
+            intent="TECHNICAL_ESCALATION",
+            is_hazard_escalated=True,
+        )
+        worker_out = (proc.get("worker_result") or {}) if isinstance(proc, dict) else {}
+        emergency_meta = {
+            "is_hazard_escalated": True,
+            "process_instance_id": (
+                proc.get("process_instance_id")
+                if isinstance(proc, dict) and proc.get("process_instance_id")
+                else f"local-hazard-{ticket.id}"
+            ),
+            "process_status": (proc.get("status") if isinstance(proc, dict) else None) or "ESCALATED_HAZARD",
+            "triage_queue": worker_out.get("triage_queue") or "EMERGENCY_SAFETY_ESCALATION",
+            "service_task_id": (proc.get("service_task_id") if isinstance(proc, dict) else None)
+            or "Task_HazardEscalation",
+            "handoff_target": "Kỹ sư an toàn trực ca",
+            "handoff_contact": ticket.assigned_to,
+            "requires_technical_approver": True,
+            "restart_guidance": "BLOCKED",
+            "routed_at": (proc.get("started_at") if isinstance(proc, dict) else None) or now_dt.isoformat(),
+        }
+
+        latest_pkg = await ticket_repository.get_latest_package_for_ticket(db, ticket.id)
+        if latest_pkg is not None:
+            proc_meta = (
+                dict(latest_pkg.procedural_metadata)
+                if isinstance(latest_pkg.procedural_metadata, dict)
+                else {}
+            )
+            proc_meta["emergency_escalation"] = emergency_meta
+            latest_pkg.procedural_metadata = proc_meta
+            latest_pkg.updated_at = now_dt
+        else:
+            hazard_summary = f"Chuyển cấp an toàn khẩn cấp: {ticket.hazard_reason or ticket.subject}"
+            latest_pkg = CopilotPackage(
+                ticket_id=ticket.id,
+                intent="TECHNICAL_ESCALATION",
+                case_summary=hazard_summary,
+                missing_facts=[],
+                citations=[],
+                next_step=(
+                    f"Đã chuyển cấp khẩn cho {ticket.assigned_to} ({emergency_meta['triage_queue']}). "
+                    "Ngắt nguồn an toàn và không hướng dẫn tự khởi động lại."
+                ),
+                draft="",
+                draft_response="",
+                approval_status="PENDING",
+                package_status="HOLD",
+                hold_reason=hazard_summary,
+                hold_reason_code="SAFETY_HAZARD_DETECTED",
+                manual_fallback=build_manual_fallback(desc_for_proc),
+                procedural_metadata={"emergency_escalation": emergency_meta},
+                outcome_status="draft",
+            )
+            db.add(latest_pkg)
+            await db.flush()
+
+        cache_key = str(ticket.id)
+        if cache_key not in _APPROVAL_CACHE:
+            cache_copilot_package(
+                cache_key,
+                {
+                    "ticket_id": cache_key,
+                    "intent": latest_pkg.intent or "TECHNICAL_ESCALATION",
+                    "internal_summary": latest_pkg.case_summary,
+                    "draft": latest_pkg.draft_response or latest_pkg.draft or "",
+                    "draft_response": latest_pkg.draft_response or latest_pkg.draft or "",
+                    "citations": list(latest_pkg.citations or []),
+                    "missing_facts": list(latest_pkg.missing_facts or []),
+                    "next_step": latest_pkg.next_step,
+                    "status": str(latest_pkg.package_status or "HOLD").upper(),
+                    "hold_reason": latest_pkg.hold_reason,
+                    "hold_reason_code": latest_pkg.hold_reason_code,
+                    "manual_fallback": latest_pkg.manual_fallback,
+                    "procedural_metadata": dict(latest_pkg.procedural_metadata or {}),
+                    "is_hazard_escalated": True,
+                },
+            )
+        cached_entry = _APPROVAL_CACHE[cache_key]
+        cached_meta = (
+            dict(cached_entry.get("procedural_metadata"))
+            if isinstance(cached_entry.get("procedural_metadata"), dict)
+            else {}
+        )
+        cached_meta["emergency_escalation"] = emergency_meta
+        cached_entry["is_hazard_escalated"] = True
+        cached_entry["procedural_metadata"] = cached_meta
+        cached_entry["whitelist_verification"] = cached_meta
+        cached_entry["emergency_escalation"] = emergency_meta
+        cached_entry["is_approval_valid"] = False
+        cached_entry["can_export"] = False
+
     new_recipient = ticket_repository.resolve_ticket_recipient(ticket)
     new_device_or_content = (
         ticket.subject,
@@ -574,9 +746,14 @@ async def update_ticket(
         ticket.product_id,
     )
 
-    # CRM-92 / REV 07: Auto-invalidate active approval when recipient, device, or symptom changes.
+    # CRM-92 / CRM-147 / REV 07: Auto-invalidate active approval when hazard-escalated, recipient, device, or symptom changes.
     inv_reason: Optional[str] = None
-    if new_recipient != old_recipient:
+    if ticket.is_hazard_escalated and (payload.is_hazard_escalated is True or not old_hazard):
+        inv_reason = (
+            f"Phê duyệt bị vô hiệu hóa do ticket chuyển cấp an toàn khẩn cấp: "
+            f"{ticket.hazard_reason or 'Safety hazard escalated'} (REV 07)."
+        )
+    elif new_recipient != old_recipient:
         inv_reason = (
             f"Phê duyệt bị vô hiệu hóa do thay đổi người nhận ticket "
             f"('{old_recipient}' -> '{new_recipient}') (REV 07)."
@@ -590,14 +767,20 @@ async def update_ticket(
         await ticket_repository.invalidate_ticket_approvals(db, ticket_id, inv_reason)
         from app.api.v1.camunda_workflow import _APPROVAL_CACHE
 
-        if str(ticket_id) in _APPROVAL_CACHE and _APPROVAL_CACHE[str(ticket_id)].get("approval_status") == "APPROVED":
+        if str(ticket_id) in _APPROVAL_CACHE and (
+            _APPROVAL_CACHE[str(ticket_id)].get("approval_status") == "APPROVED"
+            or ticket.is_hazard_escalated
+        ):
             _APPROVAL_CACHE[str(ticket_id)]["invalidation_reason"] = inv_reason
 
-    ticket.updated_at = datetime.now(timezone.utc)
+    ticket.updated_at = now_dt
     await db.commit()
     await db.refresh(ticket)
 
     serialized = _serialize_ticket(ticket)
+    if emergency_meta is not None:
+        serialized["emergency_escalation"] = emergency_meta
+        serialized["process_instance_id"] = emergency_meta["process_instance_id"]
     return {
         **serialized,
         "message": "Ticket updated successfully",
@@ -605,14 +788,14 @@ async def update_ticket(
     }
 
 
-# 5. PATCH /api/tickets/{ticket_id}/approve hoặc /copilot/approve: Chỉ ENGINEER, MANAGER
+# 5. PATCH /api/tickets/{ticket_id}/approve hoặc /copilot/approve: Chỉ ENGINEER (REV 02: đồng bộ quyền xuất PDF)
 @router.patch("/{ticket_id}/approve", status_code=200)
 @router.patch("/{ticket_id}/copilot/approve", status_code=200)
 async def approve_ticket_response(
     ticket_id: str,
     payload: Optional[dict[str, Any]] = Body(default=None),
     db: AsyncSession = Depends(get_db),
-    current_user=Depends(require_role(UserRole.ENGINEER, UserRole.MANAGER)),
+    current_user=Depends(require_role(UserRole.ENGINEER)),
 ):
     from app.api.v1.camunda_workflow import (
         _APPROVAL_CACHE,
@@ -690,6 +873,11 @@ async def approve_ticket_response(
 
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
+    if bool(getattr(ticket, "is_hazard_escalated", False)):
+        raise HTTPException(
+            status_code=409,
+            detail="Ticket is hazard-escalated and cannot be approved for customer export",
+        )
     pkg_res = await db.execute(
         select(CopilotPackage)
         .where(CopilotPackage.ticket_id == ticket.id)
@@ -733,7 +921,7 @@ async def approve_ticket_response(
     if recipient_val and not getattr(ticket, "intended_recipient", None):
         ticket.intended_recipient = str(recipient_val).strip()
 
-    ticket.status = "RESOLVED"
+    # CRM-147 / REV 05: Approval is strictly separated from ticket resolution (do NOT auto-set RESOLVED).
     ticket.assigned_to = approver_str
     ticket.updated_at = now_dt
 
@@ -839,7 +1027,7 @@ async def get_ticket_copilot_approval_alias(
     from app.api.v1.camunda_workflow import get_approval_state
 
     response.headers["Cache-Control"] = "no-store"
-    return await get_approval_state(str(ticket_id), db=db)
+    return await get_approval_state(str(ticket_id), db=db, current_user=current_user)
 
 
 # 5c. Alias PATCH /api/tickets/{ticket_id}/copilot/reject (CRM-58: Chỉ ENGINEER, MANAGER)

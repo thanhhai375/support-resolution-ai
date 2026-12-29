@@ -11,12 +11,13 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.main import get_db
-from app.repositories import ticket_repository
+from app.repositories import revocation_repository, ticket_repository
+from app.services import auth_service
 
 router = APIRouter(prefix="/api/v1/dashboard", tags=["Dashboard"])
 
@@ -43,7 +44,17 @@ async def get_dashboard_summary(
     `outcome_lifecycle` (9 REV 05 states), and `operations_health`.
     """
     response.headers["Cache-Control"] = "no-store"
-    return await ticket_repository.get_dashboard_summary(
-        db,
-        include_governance_details=_can_view_governance_details(current_user),
-    )
+    try:
+        return await ticket_repository.get_dashboard_summary(
+            db,
+            include_governance_details=_can_view_governance_details(current_user),
+            current_user=current_user,
+        )
+    except (
+        revocation_repository.RevocationStoreUnavailableError,
+        auth_service.PolicyServiceUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc

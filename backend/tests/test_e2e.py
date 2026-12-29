@@ -47,13 +47,14 @@ def e2e_ingested(e2e_client, e2e_tokens):
 
     Flow 2 và 3 dùng kho tri thức đã được nạp bởi fixture này (dữ liệu thật, không mock).
     """
-    staff = e2e_tokens["staff"]
+    staff, manager = e2e_tokens["staff"], e2e_tokens["manager"]
     # Lần GET đầu cũng khởi tạo sản phẩm DRIVES/MOTORS (cần cho khóa ngoại khi ghi CSV).
     before = _knowledge_items(e2e_client, staff)["total"]
     res = e2e_client.post(
         "/api/v1/ingestion/upload",
         files={"file": ("curated_knowledge_passages.csv", e2e_sample_csv(), "text/csv")},
         data={"import_type": "increment"},
+        headers=manager,
     )
     after = _knowledge_items(e2e_client, staff)["total"]
     return {"response": res, "before": before, "after": after}
@@ -141,16 +142,20 @@ def test_flow2_negated_hazard_is_not_escalated(e2e_client, e2e_tokens):
 # ───────────────────────────── Flow 3 ─────────────────────────────
 
 def test_flow3_engineer_can_approve_and_staff_cannot(e2e_client, e2e_tokens, e2e_ingested):
-    """Phân quyền duyệt: STAFF bị 403, ENGINEER duyệt được và ticket chuyển RESOLVED."""
-    staff, engineer = e2e_tokens["staff"], e2e_tokens["engineer"]
+    """Phân quyền duyệt (REV 02 / REV 05): STAFF & MANAGER bị 403, ENGINEER duyệt được và ticket giữ OPEN."""
+    staff, engineer, manager = e2e_tokens["staff"], e2e_tokens["engineer"], e2e_tokens["manager"]
     ticket_id = _create_ticket(e2e_client, staff, NORMAL_TEXT, title="E2E approve RBAC")
 
     denied = e2e_client.patch(f"/api/tickets/{ticket_id}/copilot/approve", headers=staff)
     assert denied.status_code == 403, denied.text
 
+    denied_mgr = e2e_client.patch(f"/api/tickets/{ticket_id}/copilot/approve", headers=manager)
+    assert denied_mgr.status_code == 403, denied_mgr.text
+
     ok = e2e_client.patch(f"/api/tickets/{ticket_id}/copilot/approve", headers=engineer)
     assert ok.status_code == 200, ok.text
-    assert ok.json()["status"] == "RESOLVED"
+    assert ok.json()["approval_status"] == "APPROVED"
+    assert ok.json()["status"] == "OPEN"
 
 
 def test_flow3_approval_status_persisted_as_approved(e2e_client, e2e_tokens, e2e_users, e2e_sql, e2e_ingested):

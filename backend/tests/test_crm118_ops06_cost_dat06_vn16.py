@@ -156,6 +156,9 @@ def crm118_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     engineer_headers = register_headers(
         "eng.crm118@songnhat.vn", "Eng118@123", "technical_approver", "Engineer CRM118"
     )
+    manager_headers = register_headers(
+        "mgr.crm118@songnhat.vn", "Mgr118@123", "knowledge_steward", "Manager CRM118"
+    )
 
     try:
         with TestClient(app) as client:
@@ -165,6 +168,7 @@ def crm118_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
                 "session_factory": test_session_local,
                 "staff_headers": staff_headers,
                 "engineer_headers": engineer_headers,
+                "manager_headers": manager_headers,
                 "drives_id": ids["drives_id"],
             }
     finally:
@@ -275,9 +279,10 @@ def test_1_ops06_monthly_vnd_cost_cap_blocks_third_package_and_meters_all_status
     assert meter_row is not None
     assert Decimal(str(meter_row.estimated_cost_vnd)) == Decimal("1000.00")
 
-    # Kiểm tra cả 2 đường dẫn /api/copilot/budget và /api/v1/copilot/budget
+    # Kiểm tra cả 2 đường dẫn /api/copilot/budget và /api/v1/copilot/budget (chỉ cho MANAGER/ADMIN)
     for budget_path in ("/api/copilot/budget", "/api/v1/copilot/budget"):
-        b_res = client.get(budget_path, headers=staff_headers)
+        assert client.get(budget_path, headers=staff_headers).status_code == 403
+        b_res = client.get(budget_path, headers=crm118_env["manager_headers"])
         assert b_res.status_code == 200, b_res.text
         b_json = b_res.json()
         assert b_json["estimated_cost_vnd"] == 1000.0
