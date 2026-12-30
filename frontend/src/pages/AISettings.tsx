@@ -3,12 +3,13 @@ import { useCallback, useEffect, useState } from 'react'
 import { useBeforeUnload, useBlocker } from 'react-router-dom'
 import { AlertCircle, ArrowDownToLine, ArrowUpFromLine, Bot, CheckCircle2, Gauge, Info, LockKeyhole, RotateCcw, Save, ShieldCheck, Sparkles, Tags } from 'lucide-react'
 import { useAuth } from '../auth/AuthProvider'
+import { useDashboardSummary } from '../context/DashboardSummaryProvider'
 import WorkspacePageHeader from '../components/WorkspacePageHeader'
 import WorkspaceState from '../components/WorkspaceState'
 import { isCopilotDemo } from '../services/copilotService'
 import {
-  downloadExitExportZip, getAiKillSwitch, getCopilotBudget, updateAiKillSwitch,
-  type AiKillSwitchState, type CopilotBudget,
+  downloadExitExportZip, getAiKillSwitch, updateAiKillSwitch,
+  type AiKillSwitchState,
 } from '../services/adminService'
 
 interface AIConfig {
@@ -126,7 +127,7 @@ function ServerAISettings({ token }: { token: string | null }) {
         </WorkspaceState>
       )}
 
-      <div className="ai-policy-layout">
+      <div className="enterprise-settings-grid ai-policy-layout">
         <section className="panel enterprise-settings-card" aria-labelledby="ai-policy-title" aria-busy={loading}>
           <div className="enterprise-settings-heading">
             <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
@@ -138,43 +139,14 @@ function ServerAISettings({ token }: { token: string | null }) {
             <div><dt><ArrowUpFromLine size={16} aria-hidden="true" /> {t("Giới hạn token đầu ra")}</dt><dd>{formatTokenLimit(policy?.max_output_tokens)}</dd></div>
           </dl>
         </section>
-        <section className="panel enterprise-settings-card" aria-labelledby="server-ai-safety-title">
-            <div className="enterprise-settings-heading">
-              <span className="enterprise-icon"><ShieldCheck size={22} aria-hidden="true" /></span>
-              <h2 id="server-ai-safety-title">{t("Kiểm tra an toàn")}</h2>
-            </div>
-            <div className="enterprise-setting">
-              <h3>{t("Trạng thái bộ kiểm tra an toàn")}</h3>
-              <p className="subtitle">{t("Chưa có dữ liệu")}</p>
-            </div>
-            <div className="enterprise-setting">
-              <h3 className="enterprise-icon-title"><Tags size={17} aria-hidden="true" /> {t("Từ khóa cảnh báo")}</h3>
-              <p className="subtitle">{t("Chưa có dữ liệu")}</p>
-            </div>
-        </section>
-
-        <section className="panel enterprise-settings-card" aria-labelledby="server-ai-routing-title">
-            <div className="enterprise-settings-heading">
-              <span className="enterprise-icon"><Bot size={22} aria-hidden="true" /></span>
-              <h2 id="server-ai-routing-title">{t("Phân loại yêu cầu")}</h2>
-            </div>
-            <div className="enterprise-setting">
-              <h3>{t("Mô hình phân loại")}</h3>
-              <p className="subtitle">{t("Chưa có dữ liệu")}</p>
-            </div>
-            <div className="enterprise-setting">
-              <h3 className="enterprise-icon-title"><Gauge size={17} aria-hidden="true" /> {t("Ngưỡng độ tin cậy")}</h3>
-              <p className="subtitle">{t("Chưa có dữ liệu")}</p>
-            </div>
-        </section>
+        {token && (role === 'ADMIN' || role === 'MANAGER') && (
+          <>
+            <BudgetPanel />
+            <KillSwitchPanel token={token} isAdmin={role === 'ADMIN'} />
+            {role === 'ADMIN' && <ExitExportPanel token={token} />}
+          </>
+        )}
       </div>
-      {token && (role === 'ADMIN' || role === 'MANAGER') && (
-        <div className="enterprise-settings-grid">
-          <BudgetPanel token={token} />
-          <KillSwitchPanel token={token} isAdmin={role === 'ADMIN'} />
-          {role === 'ADMIN' && <ExitExportPanel token={token} />}
-        </div>
-      )}
     </div>
   )
 }
@@ -204,19 +176,11 @@ function BudgetUsage({ label, used, cap }: { label: string; used: number; cap: n
   </div>
 }
 
-function BudgetPanel({ token }: { token: string }) {
+function BudgetPanel() {
   const t = useTranslate()
-  const [budget, setBudget] = useState<CopilotBudget | null>(null)
-  const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    let active = true
-    getCopilotBudget(token).then(value => {
-      if (active) setBudget(value)
-    }).catch(cause => { if (active) setError(errorMessage(cause)) })
-    return () => { active = false }
-  }, [token, attempt])
-  const vndPerPackage = 500
+  const { budget: state, retryBudget } = useDashboardSummary()
+  if (state.status === 'restricted') return null
+  const budget = state.status === 'success' ? state.data : null
   return (
     <section className="panel enterprise-settings-card" aria-labelledby="budget-title">
       <div className="enterprise-settings-heading">
@@ -228,10 +192,10 @@ function BudgetPanel({ token }: { token: string }) {
         <dl className="ai-policy-values">
           <BudgetUsage label={t("Gói đã dùng / hạn mức")} used={budget.package_count} cap={budget.max_monthly_packages} />
           <BudgetUsage label={t("Lượt gọi AI / hạn mức")} used={budget.total_calls} cap={budget.max_monthly_calls} />
-          <div><dt>{t("Chi phí dự toán / trần tháng (500 VND/gói)")}</dt><dd>{formatTokenLimit(budget.package_count * vndPerPackage)} / {formatTokenLimit(budget.max_monthly_packages * vndPerPackage)} VND</dd></div>
+          <BudgetUsage label={t("Chi phí (VND)")} used={budget.estimated_cost_vnd} cap={budget.max_monthly_cost_vnd} />
         </dl>
-      </> : error ? <WorkspaceState status="error" title={t("Không tải được hạn mức")} description={t(error)} compact>
-        <button className="secondary-button" onClick={() => { setError(''); setAttempt(n => n + 1) }}>{t("Thử lại")}</button>
+      </> : state.status === 'error' ? <WorkspaceState status="error" title={t("Không tải được hạn mức")} description={t(state.message)} compact>
+        <button type="button" className="secondary-button" onClick={retryBudget}>{t("Thử lại")}</button>
       </WorkspaceState> : <p role="status">{t("Đang tải hạn mức…")}</p>}
     </section>
   )
@@ -239,6 +203,7 @@ function BudgetPanel({ token }: { token: string }) {
 
 function KillSwitchPanel({ token, isAdmin }: { token: string; isAdmin: boolean }) {
   const t = useTranslate()
+  const { refresh: refreshDashboardSummary } = useDashboardSummary()
   const english = useSettings().language === 'en'
   const [state, setState] = useState<AiKillSwitchState | null>(null)
   const [error, setError] = useState('')
@@ -262,8 +227,10 @@ function KillSwitchPanel({ token, isAdmin }: { token: string; isAdmin: boolean }
     try {
       const saved = await updateAiKillSwitch(token, { enabled: target, reason: reason.trim() })
       setState(saved)
-      if (saved.enabled === target) setMessage(saved.enabled ? 'Đã bật chức năng sinh AI.' : 'Đã tắt chức năng sinh AI.')
-      else setError('Máy chủ chưa áp dụng thay đổi. Vui lòng kiểm tra trạng thái hiện tại.')
+      if (saved.enabled === target) {
+        setMessage(saved.enabled ? 'Đã bật chức năng sinh AI.' : 'Đã tắt chức năng sinh AI.')
+        refreshDashboardSummary()
+      } else setError('Máy chủ chưa áp dụng thay đổi. Vui lòng kiểm tra trạng thái hiện tại.')
     } catch (cause) {
       setState(null)
       setError(errorMessage(cause))

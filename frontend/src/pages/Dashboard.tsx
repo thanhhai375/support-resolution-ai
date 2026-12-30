@@ -43,6 +43,7 @@ export default function Dashboard() {
   const canViewGovernance = role === 'MANAGER' || role === 'ADMIN'
   const { loading: ticketsLoading, ticketLoadFailed, dataSource } = useTickets()
   const summary = useDashboardSummary()
+  const budget = summary.budget.status === 'success' ? summary.budget.data : null
   const loading = summary.status === 'loading'
   const kpis = summary.data?.kpis
   const health = summary.data?.operations_health
@@ -158,18 +159,23 @@ export default function Dashboard() {
           {summary.status === 'unavailable' && <p className="subtitle">{t("Chưa có nguồn dữ liệu tổng hợp.")}</p>}
           {summary.status === 'error' && <button type="button" className="secondary-button" onClick={summary.retry}>{t("Thử tải lại")}</button>}
         </section>
-        <section className="panel" aria-labelledby="dashboard-quota-title">
+        <section className="panel" aria-labelledby="dashboard-quota-title" aria-busy={summary.budget.status === 'loading'}>
           <h2 id="dashboard-quota-title" className="enterprise-icon-title"><Database size={21} aria-hidden="true" /> {canViewGovernance ? t("Hạn mức tháng") : english ? 'Operations' : 'Vận hành'}</h2>
           <dl className="dashboard-details">
             {canViewGovernance && <>
-              {quotaRow(t("Gói Copilot"), health?.monthly_packages_used, health?.monthly_package_cap)}
-              {quotaRow(t("Lượt gọi AI"), health?.monthly_calls_used, health?.monthly_call_cap)}
-              {quotaRow(english ? 'Cost (VND)' : 'Chi phí (VND)', health?.monthly_cost_vnd, health?.monthly_cost_cap_vnd)}
+              {quotaRow(t("Gói Copilot"), budget?.package_count, budget?.max_monthly_packages)}
+              {quotaRow(t("Lượt gọi AI"), budget?.total_calls, budget?.max_monthly_calls)}
+              {quotaRow(t("Chi phí (VND)"), budget?.estimated_cost_vnd, budget?.max_monthly_cost_vnd)}
               <div><dt>Kill-Switch</dt><dd>{killSwitch}</dd></div>
             </>}
             <div><dt>{english ? 'Active revocations' : 'Lệnh thu hồi còn hiệu lực'}</dt><dd>{count(health?.active_revocations)}</dd></div>
             <div><dt>{t("Độ trễ P95")}</dt><dd>{health?.p95_latency_ms == null ? '—' : `${count(health.p95_latency_ms)} ms`}</dd></div>
           </dl>
+          {canViewGovernance && summary.budget.status === 'loading' && <p className="subtitle" role="status">{t('Đang tải hạn mức…')}</p>}
+          {canViewGovernance && summary.budget.status === 'error' && <>
+            <p className="subtitle" role="alert">{t('Không tải được hạn mức')} · {t(summary.budget.message)}</p>
+            <button type="button" className="secondary-button" onClick={summary.retryBudget}>{t('Thử lại')}</button>
+          </>}
         </section>
       </div>
     </div>

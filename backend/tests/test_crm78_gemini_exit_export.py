@@ -380,10 +380,19 @@ def test_gemini_fallback_on_errors_timeout_and_low_grounding(monkeypatch, error_
             )
         )
 
-    assert pkg.status == "COMPLETED"
-    assert "fallback" in pkg.model_version.lower()
-    assert pkg.grounding_score >= 0.95
-    assert "FAKE-999" not in pkg.draft
+    if error_mode == "timeout":
+        assert pkg.status == "HOLD"
+        assert pkg.hold_reason_code == "PROVIDER_TIMEOUT"
+        assert pkg.manual_fallback
+    elif error_mode in {"http_429", "http_500", "network_error"}:
+        assert pkg.status == "HOLD"
+        assert pkg.hold_reason_code == "PROVIDER_UNAVAILABLE"
+        assert pkg.manual_fallback
+    else:
+        assert pkg.status == "COMPLETED"
+        assert "fallback" in pkg.model_version.lower()
+        assert pkg.grounding_score >= 0.95
+        assert "FAKE-999" not in pkg.draft
 
 
 # ===========================================================================

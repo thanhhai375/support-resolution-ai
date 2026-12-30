@@ -288,8 +288,12 @@ class TestCRM51RevisionApplicability:
         Session = sessionmaker(bind=temp_engine, expire_on_commit=False)
         sess = Session()
         try:
+            prod = Product(id=uuid.uuid4(), code="DRIVES", name="Biến tần")
+            sess.add(prod)
+            sess.flush()
             p = KnowledgePassage(
                 id=uuid.uuid4(),
+                product_id=prod.id,
                 document_name="SD700 manual",
                 passage_content="SD700 nội dung cũ",
                 passage_metadata={"version": "rev.A", "revision": "rev.A", "effective_status": "current", "product_model": "SD700"},
@@ -313,8 +317,12 @@ class TestCRM51RevisionApplicability:
         Session = sessionmaker(bind=temp_engine, expire_on_commit=False)
         sess = Session()
         try:
+            prod = Product(id=uuid.uuid4(), code="DRIVES", name="Biến tần")
+            sess.add(prod)
+            sess.flush()
             p = KnowledgePassage(
                 id=uuid.uuid4(),
+                product_id=prod.id,
                 document_name="Manual rev.D mới",
                 passage_content="Nội dung rev.D",
                 passage_metadata={"version": "rev.D", "revision": "rev.D", "effective_status": "current"},

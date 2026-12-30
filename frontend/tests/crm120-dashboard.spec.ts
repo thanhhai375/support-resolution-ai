@@ -11,8 +11,34 @@ const dashboardTickets = [
 type DashboardTicketFixture = Omit<(typeof dashboardTickets)[number], 'created_at'> & { created_at: string | null }
 
 const kpi = (page: Page, name: string) => page.locator('.dashboard-stats .stat-card').filter({ hasText: name }).locator('.stat-value')
-const batch = (page: Page) => page.locator('.topbar').getByRole('status')
+const batch = (page: Page) => page.locator('.topbar').getByRole('status').locator('span').first()
 const queue = (page: Page) => page.getByRole('region', { name: 'Hàng đợi cần xử lý ưu tiên' })
+
+function summary(tickets: DashboardTicketFixture[]) {
+  const active = tickets.filter(ticket => ticket.status !== 'RESOLVED')
+  return {
+    kpis: {
+      open_tickets: active.length, pending_review_count: active.filter(ticket => ticket.status === 'PENDING_REVIEW').length,
+      hazard_escalated_count: active.filter(ticket => ticket.is_hazard_escalated).length, hold_count: 0,
+      new_in_latest_batch: 0, expiring_within_24h_count: 0, useful_packages: 0, total_packages: 0,
+      useful_assistance_rate: 0, escalation_rate: 0,
+    },
+    priority_queue: active.map(ticket => ({
+      ticket_id: ticket.id, ticket_number: ticket.ticket_number, subject: ticket.subject, priority: ticket.priority,
+      customer_name: null, product_code: null, control_status: ticket.is_hazard_escalated ? 'HAZARD_ESCALATED'
+        : ticket.status === 'PROCESSING' ? 'EXPIRING_SOON' : 'PENDING_REVIEW',
+      approval_expires_at: ticket.status === 'PROCESSING' ? '2026-12-12T05:00:00Z' : null,
+    })),
+    outcome_lifecycle: {
+      draft: 0, approved: 0, exported: 0, action_reported: 0, action_verified: 0,
+      awaiting_customer: 0, customer_confirmed_resolved: 0, administratively_closed: 0, reopened: 0,
+    },
+    operations_health: {
+      last_batch_accepted: 0, last_batch_quarantined: 0, active_approved_passages: 0, passage_cap: 500,
+      active_revocations: 0, p95_latency_ms: null, latest_batch_at: null, batch_freshness_ok: false, ai_generation_enabled: true,
+    },
+  }
+}
 
 async function workspace(page: Page, role = 'ADMIN', tickets: DashboardTicketFixture[] | null = dashboardTickets) {
   await page.clock.setFixedTime(new Date('2026-12-12T03:00:00Z'))
@@ -27,9 +53,9 @@ async function workspace(page: Page, role = 'ADMIN', tickets: DashboardTicketFix
   await page.route('**/api/tickets/danger-id', route => route.fulfill({ json: dashboardTickets[1] }))
   await page.route('**/api/tickets/danger-id/notes', route => route.fulfill({ json: [] }))
   await page.route('**/api/tickets/danger-id/copilot/approval', route => route.fulfill({ status: 404, json: { detail: "No Copilot approval package found for ticket 'danger-id'" } }))
-  await page.route('**/api/v1/admin/dashboard/kpis', route => route.fulfill({ json: {
-    total_packages: 5, useful_packages: 0, escalated_packages: 0, total_tickets: 4,
-    useful_assistance_rate: 0, escalation_rate: 0,
+  await page.route('**/api/v1/copilot/budget', route => route.fulfill({ json: {
+    year_month: '2026-12', package_count: 7, max_monthly_packages: 800,
+    total_calls: 8, max_monthly_calls: 1600, estimated_cost_vnd: 0, max_monthly_cost_vnd: 800000,
   } }))
   return token
 }
@@ -71,7 +97,8 @@ for (const [status, message] of [
     if (status === 401) {
       await expect(page.getByRole('region', { name: 'Batch & Tri thức' })).toContainText('Vui lòng đăng nhập lại.')
     }
-    await expect(kpi(page, 'Tổng ticket đang mở')).toHaveText('3')
+    await expect(kpi(page, 'Tổng ticket đang mở')).toHaveText('—')
+    await expect(page.getByRole('button', { name: '12/12 · 1 ticket' })).toBeVisible()
   })
 }
 
@@ -111,16 +138,16 @@ test('keeps global ticket search and account sign-out available', async ({ page 
 
 test('filters the priority queue, opens TicketDetail and the two quick actions', async ({ page }) => {
   await workspace(page)
-  await page.route(summaryEndpoint, route => route.fulfill({ status: 404 }))
+  await page.route(summaryEndpoint, route => route.fulfill({ json: summary([dashboardTickets[1], dashboardTickets[0], dashboardTickets[2]]) }))
   await page.goto('/dashboard')
   await expect(queue(page).getByRole('link')).toHaveText(['TK-DANGER', 'TK-PENDING', 'TK-PROCESSING'])
   const urgentRow = queue(page).getByRole('row').filter({ hasText: 'TK-DANGER' })
   await expect(urgentRow.getByText('Khẩn cấp')).toHaveCSS('background-color', 'rgb(255, 240, 241)')
-  await expect(queue(page).getByRole('row').filter({ hasText: 'TK-PROCESSING' })).toContainText('2 ngày 22 giờ')
+  await expect(queue(page).getByRole('row').filter({ hasText: 'TK-PROCESSING' }).locator('time')).toHaveAttribute('datetime', '2026-12-12T05:00:00Z')
   await queue(page).getByRole('button', { name: 'HOLD', exact: true }).click()
-  await expect(queue(page)).toContainText('Chưa có dữ liệu HOLD cho hàng đợi.')
+  await expect(queue(page)).toContainText('Không có ticket phù hợp.')
   await queue(page).getByRole('button', { name: 'Chờ duyệt', exact: true }).click()
-  await expect(queue(page).getByRole('link')).toHaveText(['TK-DANGER', 'TK-PENDING'])
+  await expect(queue(page).getByRole('link')).toHaveText(['TK-PENDING'])
   await queue(page).getByRole('button', { name: 'Nguy hiểm', exact: true }).click()
   await expect(queue(page).getByRole('link')).toHaveText(['TK-DANGER'])
   await queue(page).getByRole('button', { name: 'Tất cả', exact: true }).click()
@@ -141,23 +168,23 @@ test('filters the priority queue, opens TicketDetail and the two quick actions',
 
 test('distinguishes actual zeros, missing metrics, and eight Vietnam calendar days', async ({ page }) => {
   await workspace(page, 'ADMIN', [])
-  await page.route(summaryEndpoint, route => route.fulfill({ status: 204 }))
+  await page.route(summaryEndpoint, route => route.fulfill({ json: summary([]) }))
   await page.goto('/dashboard')
   await expect(page.locator('.dashboard-stats .stat-card')).toHaveCount(4)
   await expect(kpi(page, 'Tổng ticket đang mở')).toHaveText('0')
   await expect(kpi(page, 'Chờ duyệt & thẩm định')).toHaveText('0')
   await expect(kpi(page, 'Tỷ lệ hỗ trợ hữu ích')).toHaveText('0%')
-  await expect(kpi(page, 'Cảnh báo an toàn / HOLD')).toHaveText('—')
+  await expect(kpi(page, 'Cảnh báo an toàn / HOLD')).toHaveText('0 / 0')
   await expect(queue(page)).toContainText('Không có ticket phù hợp.')
   await expect(page.getByRole('group', { name: 'Số ticket trong 8 ngày gần nhất' }).getByRole('button')).toHaveCount(8)
   await expect(page.getByRole('button', { name: '12/12 · 0 ticket' })).toBeVisible()
-  await expect(page.getByRole('region', { name: 'Phân tách kết quả xử lý (REV 05)' })).toContainText('Chưa có dữ liệu')
+  await expect(page.getByRole('region', { name: 'Phân tách kết quả xử lý (REV 05)' }).locator('.dashboard-outcome-ring')).toHaveText('0')
 })
 
 test('missing receipt dates do not become newly received tickets or zero wait times', async ({ page }) => {
   const withoutReceipt = { ...dashboardTickets[0], created_at: null, updated_at: '2026-12-12T02:00:00Z' }
   await workspace(page, 'ADMIN', [withoutReceipt])
-  await page.route(summaryEndpoint, route => route.fulfill({ status: 404 }))
+  await page.route(summaryEndpoint, route => route.fulfill({ json: summary([withoutReceipt]) }))
   await page.goto('/dashboard')
   await expect(kpi(page, 'Tổng ticket đang mở')).toHaveText('1')
   await expect(queue(page).getByRole('row').filter({ hasText: 'TK-PENDING' }).getByRole('cell').last()).toHaveText('—')
@@ -219,3 +246,61 @@ for (const width of [390, 768, 1280, 1440, 1920]) {
     await page.screenshot({ path: testInfo.outputPath('dashboard.png'), fullPage: true })
   })
 }
+
+test.describe('CSV reconciliation independent of the browser time zone', () => {
+  test.use({ timezoneId: 'UTC' })
+
+  for (const language of ['vi', 'en']) {
+    test(`normalizes the multipart file name and shows finished_at in UTC+7 (${language})`, async ({ page }) => {
+      await workspace(page)
+      await page.addInitScript(language => localStorage.setItem('songnhat.preferences.v1', JSON.stringify({ language })), language)
+      let summaries = 0
+      let uploads = 0
+      const finished = '2026-12-11T18:02:03Z'
+      const file = 'customer_product_links.csv'
+      const csv = [
+        'link_id,account_key,product_code,serial_number,link_status,confidence_score,link_source,confirmed_by,confirmed_at,conflict_note,batch_id,record_version,owner,access_label,permitted_audience',
+        'LNK-151,ACC-151,MOTORS,SN-151,approved,1.0,crm_registration,knowledge_steward,2026-12-10T09:00:00+07:00,,B-151,1,knowledge_steward,INTERNAL,knowledge_steward',
+      ].join('\n')
+      await page.route(summaryEndpoint, route => {
+        summaries++
+        return route.fulfill({ json: summary(dashboardTickets) })
+      })
+      await page.route('**/api/v1/ingestion/stats?*', route => route.fulfill({ json: { total_quarantined: 0, by_reason: {} } }))
+      await page.route('**/api/v1/ingestion/quarantine?*', route => route.fulfill({ json: [] }))
+      await page.route('**/api/v1/ingestion/upload', async route => {
+        uploads++
+        const req = route.request()
+        expect(req.method()).toBe('POST')
+        const body = await new Response(req.postDataBuffer()?.toString('utf8'), { headers: { 'Content-Type': req.headers()['content-type'] } }).formData()
+        const uploaded = body.get('file') as File
+        expect(uploaded.name).toBe(file)
+        expect(await uploaded.text()).toBe(csv)
+        expect(body.get('import_type')).toBe('increment')
+        expect(body.get('batch_id')).toBe('B-151')
+        await route.fulfill({ json: {
+          batch_id: 'B-151', source_file: file, import_type: 'increment', total_rows: 1, accepted: 1,
+          inserted_rows: 1, quarantined: 0, quarantined_rows: 0, db_available: true, reconciliation_ok: true,
+          finished_at: finished, message: 'OK',
+        } })
+      })
+      await page.goto('/ingestion')
+      const choose = (name: string) => page.locator('#ingestion-file').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(csv) })
+      const submit = page.getByRole('button', { name: language === 'vi' ? 'Nạp CSV' : 'Import CSV', exact: true })
+      await choose('unsupported (1).csv')
+      await submit.click()
+      await expect(page.getByRole('alert').filter({ hasText: /CSV/ })).toBeVisible()
+      expect(uploads).toBe(0)
+      expect(summaries).toBe(1)
+      await choose('customer_product_links (1).csv')
+      await page.locator('form:has(#ingestion-file) input[name="batch_id"]').fill('B-151')
+      await submit.click()
+      const time = new Intl.DateTimeFormat(language === 'vi' ? 'vi-VN' : 'en-GB', {
+        dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Ho_Chi_Minh',
+      }).format(new Date(finished))
+      const label = language === 'vi' ? 'Thời điểm hoàn tất' : 'Completed at'
+      await expect(page.getByText(`${label} (UTC+7) · ${time}`, { exact: true })).toBeVisible()
+      await expect.poll(() => [uploads, summaries]).toEqual([1, 2])
+    })
+  }
+})

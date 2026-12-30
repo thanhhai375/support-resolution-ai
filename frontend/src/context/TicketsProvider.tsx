@@ -5,7 +5,7 @@ import { isCopilotDemo } from '../services/copilotService'
 import { createTicket as createTicketApi, deleteTicketApi, getTicketOptions, getTickets } from '../services/ticketService'
 import type { CreateTicketInput, TicketOptions } from '../services/ticketService'
 import type { Ticket } from '../types/ticket'
-import { isEscalatedStatus, isResolvedStatus, UNKNOWN_TICKET_DEVICE } from '../types/ticket'
+import { isEscalatedStatus, isResolvedStatus, ticketStatusLabels, UNKNOWN_TICKET_DEVICE } from '../types/ticket'
 
 function isTicket(value: unknown): value is Ticket {
   if (typeof value !== 'object' || value === null) return false
@@ -13,15 +13,7 @@ function isTicket(value: unknown): value is Ticket {
   return typeof ticket.id === 'string'
     && typeof ticket.title === 'string'
     && typeof ticket.customerName === 'string'
-    && ([
-  'PENDING_REVIEW',
-  'PROCESSING',
-  'HAZARD_ESCALATED',
-  'RESOLVED',
-  'AI_SOLVED',
-  'ESCALATED',
-  'CLOSED',
-] as string[]).includes(String(ticket.status))
+    && typeof ticket.status === 'string' && Object.prototype.hasOwnProperty.call(ticketStatusLabels, ticket.status)
     && (ticket.priority === 'LOW' || ticket.priority === 'MEDIUM' || ticket.priority === 'HIGH' || ticket.priority === 'URGENT')
     && typeof ticket.createdAt === 'string'
     && (ticket.device === undefined || typeof ticket.device === 'string')
@@ -97,7 +89,10 @@ function useTicketState() {
               const saved = localStorage.getItem('support-ai-demo-tickets-v3')
               if (saved) {
                 const parsed: unknown = JSON.parse(saved)
-              if (Array.isArray(parsed)) initialTickets = parsed.filter(isTicket).map(ticket => ({ ...ticket, device: ticket.device ?? UNKNOWN_TICKET_DEVICE, safetyLabel: ticket.safetyLabel ?? false }))
+                if (Array.isArray(parsed)) {
+                  initialTickets = parsed.filter(isTicket)
+                    .map(ticket => ({ ...ticket, device: ticket.device ?? UNKNOWN_TICKET_DEVICE, safetyLabel: ticket.safetyLabel ?? false }))
+                }
               }
             } catch { /* Bỏ qua dữ liệu local bị lỗi định dạng */ }
           }
@@ -113,6 +108,8 @@ function useTicketState() {
         }
       } catch {
         if (isMounted) {
+          // A failed list request must not switch direct API ticket links to demo mode.
+          if (!demo) setDataSource('api')
           setTicketLoadFailed(true)
           setErrorMessage('Không thể tải dữ liệu ticket.')
         }
@@ -169,8 +166,7 @@ function useTicketState() {
               ...detail,
               id: item.id,
               createdAt: detail.createdAt || item.createdAt,
-              productId: detail.productId ?? item.productId,
-              device: detail.device === UNKNOWN_TICKET_DEVICE && (!detail.productId || detail.productId === item.productId)
+              device: detail.device === UNKNOWN_TICKET_DEVICE && detail.productId === item.productId
                 ? item.device
                 : detail.device,
               replies: item.replies,
@@ -199,14 +195,12 @@ function useTicketState() {
 
   const metrics = useMemo(() => {
     const total = ticketRecords.length
-    const pendingReview = ticketRecords.filter(ticket => ticket.status === 'PENDING_REVIEW').length
     const safetyAlerts = ticketRecords.filter(ticket => ticket.safetyLabel).length
     const escalated = ticketRecords.filter(ticket => isEscalatedStatus(ticket.status)).length
     const resolved = ticketRecords.filter(ticket => isResolvedStatus(ticket.status)).length
 
     return {
       total,
-      pendingReview,
       safetyAlerts,
       escalated,
       resolved,
