@@ -11,10 +11,10 @@ const layouts = [
 
 const email = 'admin-crm111@example.test'
 const staff = [
-  { id: 'admin', email, full_name: 'Nguyễn Thanh Tùng', role: 'ADMIN' },
-  { id: 'engineer', email: 'ky-su@example.test', full_name: 'Lê Minh', role: 'ENGINEER' },
-  { id: 'manager', email: 'quan-ly@example.test', full_name: 'Trần Bình', role: 'MANAGER' },
-  { id: 'staff', email: 'ho-tro@example.test', full_name: 'Nguyễn An', role: 'STAFF' },
+  { id: 'admin', email, full_name: 'Nguyễn Thanh Tùng', role: 'ADMIN', is_protected: true },
+  { id: 'engineer', email: 'ky-su@example.test', full_name: 'Lê Minh', role: 'ENGINEER', is_protected: false },
+  { id: 'manager', email: 'quan-ly@example.test', full_name: 'Trần Bình', role: 'MANAGER', is_protected: false },
+  { id: 'staff', email: 'ho-tro@example.test', full_name: 'Nguyễn An', role: 'STAFF', is_protected: false },
 ]
 const samples = [
   'Động cơ ghi nhận nhiệt độ bất thường', 'Đọc nhật ký lỗi biến tần', 'Yêu cầu tài liệu bảo dưỡng',
@@ -46,9 +46,6 @@ async function mockWorkspace(page: Page, role = 'ADMIN') {
   await page.addInitScript(token => localStorage.setItem('access_token', token), `e30.${claims}.test`)
   await page.route('**/api/auth/me', route => route.fulfill({ json: { ...staff[0], role } }))
   await page.route('**/api/v1/dashboard/summary', route => route.fulfill({ status: 404 }))
-  await page.route('**/api/v1/admin/dashboard/kpis', route => route.fulfill({ json: {
-    useful_assistance_rate: 80, escalation_rate: 20, total_packages: 5, useful_packages: 4, escalated_packages: 1, total_tickets: tickets.length,
-  } }))
   await page.route('**/api/tickets?*', route => {
     const category = new URL(route.request().url()).searchParams.get('category_id')
     return route.fulfill({ json: category ? { total: category === 'inspection' ? 5 : 4 } : { items: tickets, total: tickets.length } })
@@ -179,7 +176,7 @@ test('ticket and knowledge controls preserve filtering and navigation', async ({
   await expect(page).toHaveURL('/tickets/TK-1111')
 
   await page.getByRole('link', { name: 'Knowledge Base' }).click()
-  await page.getByRole('button', { name: /Biến tần \(Drives\)/ }).click()
+  await page.getByRole('button', { name: /Biến tần/ }).click()
   await expect(page.getByRole('article')).toHaveCount(2)
   await page.getByRole('searchbox', { name: 'Tìm đoạn trích' }).fill('DOC-111')
   await expect(page.getByRole('article')).toHaveCount(1)

@@ -15,7 +15,7 @@ import songNhatLogo from '../assets/songnhat/songnhat-logo.png'
 const roleLabels = {
   STAFF: 'Nhân viên hỗ trợ',
   ENGINEER: 'Kỹ sư',
-  MANAGER: 'Quản lý',
+  MANAGER: 'Người quản trị tri thức',
   ADMIN: 'Quản trị viên',
 }
 const navigation = [
@@ -120,8 +120,8 @@ export default function MainLayout() {
     ? 'Chi tiết ticket'
     : currentPage?.label ?? 'Không gian làm việc'
   useEffect(() => {
-    document.title = `${t(currentPage?.label ?? 'Workspace')} | Support AI`
-  }, [currentPage, t])
+    document.title = `${t(workspaceLocation)} | Support AI`
+  }, [workspaceLocation, t])
   const PageIcon = isTicketDetail ? TicketIcon : currentPage?.icon ?? House
   const sourceLabel = loading ? 'Đang tải' : ticketLoadFailed ? 'Không tải được dữ liệu' : dataSource === 'api' ? 'Backend API' : 'Dữ liệu minh họa'
   const [search, setSearch] = useState('')

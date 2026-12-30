@@ -29,17 +29,12 @@ const healthCounters = [
   'passage_cap', 'active_revocations',
 ] as const
 
-const nullableMetrics = [
-  'monthly_packages_used', 'monthly_package_cap', 'monthly_calls_used', 'monthly_call_cap',
-  'monthly_cost_vnd', 'monthly_cost_cap_vnd', 'p95_latency_ms',
-] as const
-
-export type OperationsHealth = Record<typeof healthCounters[number], number> &
-  Record<typeof nullableMetrics[number], number | null> & {
-    latest_batch_at: string | null
-    batch_freshness_ok: boolean
-    ai_generation_enabled: boolean | null
-  }
+export type OperationsHealth = Record<typeof healthCounters[number], number> & {
+  p95_latency_ms: number | null
+  latest_batch_at: string | null
+  batch_freshness_ok: boolean
+  ai_generation_enabled: boolean | null
+}
 
 export type DashboardSummary = {
   kpis: Record<typeof kpiKeys[number], number>
@@ -78,7 +73,7 @@ function isSummary(value: Record<string, unknown>): value is DashboardSummary {
     && Array.isArray(priority_queue) && priority_queue.every(isQueueItem)
     && isObject(outcome_lifecycle) && outcomeStatuses.every(key => Number.isFinite(outcome_lifecycle[key]))
     && isObject(health) && healthCounters.every(key => Number.isFinite(health[key]))
-    && nullableMetrics.every(key => health[key] === null || Number.isFinite(health[key]))
+    && (health.p95_latency_ms === null || Number.isFinite(health.p95_latency_ms))
     && isNullableDate(health.latest_batch_at)
     && typeof health.batch_freshness_ok === 'boolean'
     && (health.ai_generation_enabled === null || typeof health.ai_generation_enabled === 'boolean')

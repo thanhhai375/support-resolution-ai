@@ -38,4 +38,22 @@ export function useTranslate() {
   return useSettings().language === 'en' ? english : original
 }
 
+export function productLabel(name: string, t: (value: string) => string) {
+  if (name === 'Chưa xác định' || name === 'Đang tải tên thiết bị…' || name === 'Chưa tải được tên thiết bị') return t(name)
+  switch (name.trim().toLowerCase()) {
+    case 'motor':
+    case 'motors':
+    case 'động cơ':
+    case 'động cơ (motors)':
+      return t('Động cơ')
+    case 'drive':
+    case 'drives':
+    case 'biến tần':
+    case 'biến tần (drives)':
+      return t('Biến tần')
+    default:
+      return name
+  }
+}
+
 function original(value: string) { return value }
