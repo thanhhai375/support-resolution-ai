@@ -2,13 +2,13 @@
 # SONGNHAT COPILOT — Production stack
 #
 # Run from the repository root:
-#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+#   docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
 # Stop without deleting persistent data:
-#   docker compose --env-file .env.production -f docker-compose.prod.yml down
+#   docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml down
 #
 # Remove persistent data (DESTRUCTIVE):
-#   docker compose --env-file .env.production -f docker-compose.prod.yml down -v
+#   docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml down -v
 # ==============================================================
 
 name: songnhat-copilot-production
@@ -123,11 +123,11 @@ services:
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@example.com}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Admin@123}
       CAMUNDA_URL: http://camunda:8080
-      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost"]}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost","http://127.0.0.1","http://localhost:80","http://localhost:5173"]}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
     # Production command: deliberately no --reload.
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     volumes:
