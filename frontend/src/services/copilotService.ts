@@ -46,7 +46,19 @@ interface ProceduralMetadata {
   }
 }
 
+export type Citation = KnowledgeExcerpt & {
+  effectiveDate?: string
+  sourceUpdatedAt?: string
+  extractedAt?: string
+}
+
 export interface CopilotDraft {
+  summary?: { reported_symptom?: string; confirmed_observation?: string; outstanding_questions?: string }
+  conflicting_references?: Record<string, unknown>[]
+  commercial_routing?: Record<string, unknown>
+  intended_recipient?: string
+  approved_by?: string
+  approved_at?: string
   outcome_status?: OutcomeStatus
   outcome_evidence?: OutcomeEvidence
   approval_expires_at?: string | null
@@ -56,7 +68,7 @@ export interface CopilotDraft {
   can_export?: boolean
   intent: string
   draft: string
-  citations: KnowledgeExcerpt[]
+  citations: Citation[]
   approval_status?: 'PENDING' | 'APPROVED' | 'REJECTED'
   status?: 'COMPLETED' | 'HOLD'
   hold_reason?: string
@@ -66,7 +78,7 @@ export interface CopilotDraft {
   model_version?: string
   retrieval_latency_ms?: number
   generation_latency_ms?: number
-  emergencyRoute?: { queue?: string; task?: string; target?: string; contact?: string; routedAt?: string }
+  emergencyRoute?: { queue?: string; task?: string; processId?: string; target?: string; contact?: string; routedAt?: string }
   sourceWarning?: string
   source_versions?: Record<string, string>
   latency_ms?: number
@@ -185,37 +197,45 @@ function parseEvidence(value: unknown): OutcomeEvidence | undefined {
   })
   return { ...entry(item), history: Array.isArray(item.history) ? item.history.filter(v => v && typeof v === 'object' && !Array.isArray(v)).map(entry) : [] }
 }
-function emergencyRoute(metadata: unknown): CopilotDraft['emergencyRoute'] {
+function emergencyRoute(metadata: unknown, flagged = false): CopilotDraft['emergencyRoute'] {
   if (!metadata || typeof metadata !== 'object' || !('emergency_escalation' in metadata)) return
   const route = metadata.emergency_escalation
   if (!route || typeof route !== 'object') return
   const raw = route as Record<string, unknown>
-  if (raw.is_hazard_escalated !== true) return
-  return {
+  if (raw.is_hazard_escalated !== true && !(flagged && raw.is_hazard_escalated == null)) return
+  const details = {
     queue: optionalText(raw.triage_queue), task: optionalText(raw.service_task_id),
+    processId: optionalText(raw.process_instance_id),
     target: optionalText(raw.handoff_target), contact: optionalText(raw.handoff_contact),
     routedAt: optionalText(raw.routed_at),
   }
+  return Object.values(details).some(Boolean) ? details : undefined
 }
 
 function sourceWarning(item: Record<string, unknown>, citations: KnowledgeExcerpt[]): string | undefined {
   const warning = optionalText(item.superseded_warning)
-  if (warning) return warning
-  const sources = Array.isArray(item.superseded_sources) ? item.superseded_sources : []
+  const sources = [item.superseded_warnings, item.superseded_sources].flatMap(value =>
+    Array.isArray(value) ? value : value ? [value] : [])
   const labels = sources.flatMap(raw => {
-    if (!raw || typeof raw !== 'object') return []
-    const source = raw as Record<string, unknown>
-    const name = optionalText(source.document_code) ?? optionalText(source.document_title) ?? optionalText(source.passage_id)
-    const ref = optionalText(source.supersession_ref)
-    return [ref ? (name ?? 'Tài liệu') + ' → bản thay thế: ' + ref : name ?? 'Tài liệu']
+    if (typeof raw === 'string') return [raw]
+    if (!isRecord(raw)) return []
+    const name = optionalText(raw.document_code) ?? optionalText(raw.document_title) ?? optionalText(raw.passage_id)
+    const ref = optionalText(raw.supersession_ref) ?? optionalText(raw.replaced_by)
+    const replacement = isRecord(raw.replacement) ? raw.replacement : {}
+    const location = (code: unknown, rev: unknown, page: unknown) =>
+      [code, rev != null && rev !== '' ? 'Rev ' + String(rev).replace(/^Rev[.]? +/i, '') : '', page ? 'p. ' + page : ''].filter(Boolean).join(' · ')
+    const label = [location(name, raw.old_revision, raw.old_page_number),
+      location(replacement.document_code, replacement.revision, replacement.page_number) || ref].filter(Boolean).join(' → ')
+    const message = optionalText(raw.message) ?? optionalText(raw.warning) ?? optionalText(raw.warning_message)
+    return [label, message].filter((v): v is string => !!v)
   })
   if (!labels.length) {
     for (const c of citations) {
-      if (c.status === 'superseded') labels.push((c.documentCode ?? c.document) + (c.supersessionRef ? ' → bản thay thế: ' + c.supersessionRef : ''))
+      if (c.status === 'superseded') labels.push((c.documentCode ?? c.document) + (c.supersessionRef ? ' → ' + c.supersessionRef : ''))
     }
   }
-  if (labels.length || item.has_superseded_sources === true) {
-    return 'Tài liệu đã hết hiệu lực. Hãy kiểm tra bản hiện hành. ' + labels.join('; ')
+  if (warning || sources.length || labels.length || item.has_superseded_source === true || item.has_superseded_sources === true) {
+    return [warning ?? 'Tài liệu đã hết hiệu lực. Hãy kiểm tra bản hiện hành.', ...new Set(labels.filter(label => !warning?.includes(label)))].join(' · ')
   }
   if (citations.some(c => ['withdrawn', 'revoked', 'restricted', 'unapproved', 'draft'].includes(c.status ?? '')) ||
       /revok|withdraw|thu hồi|no longer approved|cannot be exported/i.test(optionalText(item.invalidation_reason) ?? '')) {
@@ -272,12 +292,40 @@ export function copilotSafetyDenial(cause: unknown): { message: string; reapprov
     reapproval: !/AI_EMERGENCY_DISABLED|emergency|kill.switch/i.test(value) && cause.status === 409 }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function parseSummary(raw: unknown): CopilotDraft['summary'] {
+  // Approval GET can serialize the three fields as labelled lines instead of a summary object.
+  if (typeof raw === 'string') {
+    const fields: Record<string, string> = {}
+    const sections = raw.split(/^[ \t]*(Triệu chứng|Quan sát|Câu hỏi)[ \t]*:[ \t]*/gim)
+    for (let i = 1; i < sections.length; i += 2) {
+      fields[sections[i].toLowerCase()] = sections[i + 1].trim()
+    }
+    raw = {
+      reported_symptom: fields['triệu chứng'],
+      confirmed_observation: fields['quan sát'],
+      outstanding_questions: fields['câu hỏi'],
+    }
+  }
+  if (!isRecord(raw)) return
+  const field = (value: unknown) => optionalText(value) ?? (textList(value).join(' • ') || undefined)
+  const summary = {
+    reported_symptom: field(raw.reported_symptom),
+    confirmed_observation: field(raw.confirmed_observation),
+    outstanding_questions: field(raw.outstanding_questions),
+  }
+  return Object.values(summary).some(Boolean) ? summary : undefined
+}
+
 function parsePackage(value: unknown, fromApproval = true): CopilotDraft {
   if (!value || typeof value !== 'object') throw new Error('Support Package không hợp lệ.')
   const item = value as Record<string, unknown>
   const status = item.status === 'HOLD' ? 'HOLD' : 'COMPLETED'
   if (typeof item.intent !== 'string' || (status !== 'HOLD' && typeof item.draft !== 'string')) throw new Error('Thiếu intent hoặc draft trong Support Package.')
-  const citations = Array.isArray(item.citations) ? item.citations.map((raw, index): KnowledgeExcerpt => {
+  const citations = Array.isArray(item.citations) ? item.citations.map((raw, index): Citation => {
     const c = raw as Record<string, unknown>
     if (!c || typeof c.document_title !== 'string' || typeof c.content_snippet !== 'string' || typeof c.page_number !== 'number') throw new Error('Trích dẫn từ Backend không hợp lệ.')
     const section = optionalText(c.section)
@@ -290,6 +338,9 @@ function parsePackage(value: unknown, fromApproval = true): CopilotDraft {
       productLine: 'Chưa xác định',
       section,
       documentCode: optionalText(c.document_code),
+      effectiveDate: optionalText(c.effective_date) ?? optionalText(c.effectiveDate),
+      sourceUpdatedAt: optionalText(c.source_updated_at) ?? optionalText(c.sourceUpdatedAt) ?? optionalText(c.updated_at),
+      extractedAt: optionalText(c.extracted_at) ?? optionalText(c.extractedAt),
       revision: optionalText(c.revision) ?? optionalText(c.version),
       status: optionalText(c.status)?.toLowerCase(),
       deepLink: optionalText(c.deep_link),
@@ -302,10 +353,18 @@ function parsePackage(value: unknown, fromApproval = true): CopilotDraft {
   if (fromApproval && status !== 'HOLD' && !decision) {
     throw new Error('Trạng thái phê duyệt từ Backend không hợp lệ.')
   }
+  const fallback = isRecord(item.manual_fallback) ? item.manual_fallback : undefined
+  const conflicts = item.conflicting_references ?? fallback?.conflicting_references
   const telemetry = item.telemetry && typeof item.telemetry === 'object' ? item.telemetry as Record<string, unknown> : undefined
   return { sourceWarning: sourceWarning(item, citations), intent: item.intent, draft: typeof item.draft === 'string' ? item.draft : '', citations,
+    summary: parseSummary(item.summary) ?? parseSummary(item.case_summary) ?? parseSummary(item.internal_summary),
+    conflicting_references: Array.isArray(conflicts) ? conflicts.filter(isRecord) : undefined,
+    commercial_routing: isRecord(item.commercial_routing) && Object.keys(item.commercial_routing).length ? item.commercial_routing : undefined,
+    intended_recipient: optionalText(item.intended_recipient),
+    approved_by: optionalText(item.approved_by),
+    approved_at: optionalText(item.approved_at),
     approval_status: decision,
-    emergencyRoute: emergencyRoute(item.procedural_metadata),
+    emergencyRoute: emergencyRoute(item.procedural_metadata, item.is_hazard_escalated === true) ?? emergencyRoute(item, item.is_hazard_escalated === true),
     outcome_status: parseOutcome(item.outcome_status),
     outcome_evidence: parseEvidence(item.outcome_evidence),
     approval_expires_at: optionalText(item.approval_expires_at) ?? null,
@@ -333,10 +392,28 @@ function parsePackage(value: unknown, fromApproval = true): CopilotDraft {
 
 function mergePackageMetadata(saved: CopilotDraft, previous: CopilotDraft): CopilotDraft {
   const matchingDraft = saved.intent === previous.intent && saved.draft === previous.draft
+  const sameCompleted = saved.status === 'COMPLETED' && previous.status === 'COMPLETED' && matchingDraft
   const sameHold = saved.status === 'HOLD' && previous.status === 'HOLD' &&
     saved.intent === previous.intent && (!saved.draft || !previous.draft || matchingDraft) &&
     (!saved.hold_reason || !previous.hold_reason || saved.hold_reason === previous.hold_reason) &&
     (!saved.hold_reason_code || !previous.hold_reason_code || saved.hold_reason_code === previous.hold_reason_code)
+  // Only enrich the same package. Never copy approval status or permissions from POST.
+  if (sameHold || sameCompleted) {
+    saved = {
+      ...saved,
+      summary: saved.summary ?? previous.summary,
+      emergencyRoute: saved.emergencyRoute ?? previous.emergencyRoute,
+      conflicting_references: saved.conflicting_references?.length ? saved.conflicting_references : previous.conflicting_references,
+      commercial_routing: saved.commercial_routing ?? previous.commercial_routing,
+      sourceWarning: [...new Set([saved.sourceWarning, previous.sourceWarning].filter(Boolean))].join(' · ') || undefined,
+      citations: saved.citations.map(c => {
+        const prior = previous.citations.find(p => p.id === c.id && p.document === c.document &&
+          p.page === c.page && p.revision === c.revision)
+        return { ...c, effectiveDate: c.effectiveDate ?? prior?.effectiveDate,
+          extractedAt: c.extractedAt ?? prior?.extractedAt, sourceUpdatedAt: c.sourceUpdatedAt ?? prior?.sourceUpdatedAt }
+      }),
+    }
+  }
   if (sameHold) {
     const keywords = saved.manual_fallback?.search_keywords
     const fallback = previous.manual_fallback
@@ -356,7 +433,7 @@ function mergePackageMetadata(saved: CopilotDraft, previous: CopilotDraft): Copi
       next_step: saved.next_step ?? previous.next_step,
     }
   }
-  if (saved.status === 'COMPLETED' && previous.status === 'COMPLETED' && matchingDraft) {
+  if (sameCompleted) {
     return { ...saved, model_version: saved.model_version ?? previous.model_version,
       retrieval_latency_ms: saved.retrieval_latency_ms ?? previous.retrieval_latency_ms,
       generation_latency_ms: saved.generation_latency_ms ?? previous.generation_latency_ms,
@@ -376,13 +453,14 @@ async function request(path: string, token: string | null, init?: RequestInit) {
 }
 // TicketUpdateSchema accepts the safety flag + required reason and CRITICAL priority.
 // This intentionally does not set Ticket.status or invoke any Copilot generation endpoint.
-export async function escalateTicketWithoutCopilot(ticket: Ticket, token: string | null): Promise<void> {
+export const manualEscalationReason = 'Nhân viên yêu cầu chuyển cấp khẩn thủ công (không sinh phản hồi AI).'
+export async function escalateTicketWithoutCopilot(ticket: Ticket, token: string | null): Promise<CopilotDraft['emergencyRoute']> {
   if (!token || !ticket.backendId || isCopilotDemo(token)) throw new Error('Cần kết nối Backend để chuyển cấp khẩn.')
   const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}`, token, {
     method: 'PATCH',
     body: JSON.stringify({
       is_hazard_escalated: true,
-      hazard_reason: 'Nhân viên yêu cầu chuyển cấp khẩn thủ công (không sinh phản hồi AI).',
+      hazard_reason: manualEscalationReason,
       priority: 'CRITICAL',
     }),
     signal: AbortSignal.timeout(15000),
@@ -392,6 +470,7 @@ export async function escalateTicketWithoutCopilot(ticket: Ticket, token: string
   if (saved?.id !== ticket.backendId || saved?.is_hazard_escalated !== true || saved?.priority !== 'CRITICAL') {
     throw new Error('Backend chưa xác nhận cờ chuyển cấp khẩn và mức ưu tiên. Vui lòng tải lại ticket để xác minh.')
   }
+  return emergencyRoute(saved, true) ?? emergencyRoute(saved.procedural_metadata, true)
 }
 
 export async function getCopilotOutcome(ticket: Ticket, token: string | null): Promise<Pick<CopilotDraft, 'outcome_status' | 'outcome_evidence'>> {
@@ -404,7 +483,7 @@ export async function getCopilotOutcome(ticket: Ticket, token: string | null): P
 }
 export async function updateCopilotOutcome(ticket: Ticket, token: string | null, input: OutcomeUpdate): Promise<void> {
   if (!token || !ticket.backendId || isCopilotDemo(token)) throw new Error('Cần kết nối Backend để ghi nhận kết quả.')
-  if (input.outcome_status === 'action_reported' || input.outcome_status === 'customer_confirmed_resolved') {
+  if (input.outcome_status === 'action_verified' || input.outcome_status === 'action_reported' || input.outcome_status === 'customer_confirmed_resolved') {
     if (!input.actor?.trim() || !input.timestamp || !Number.isFinite(Date.parse(input.timestamp)) || !input.evidence_source?.trim()) throw new Error('Vui lòng nhập đủ người ghi nhận, thời điểm và nguồn chứng cứ.')
   }
   const response = await request(`/api/tickets/${encodeURIComponent(ticket.backendId)}/copilot/outcome`, token, { method: 'PATCH', body: JSON.stringify(input) })
@@ -518,7 +597,11 @@ export async function reviewCopilot(ticket: Ticket, token: string | null, curren
   copilotPackageChanges.dispatchEvent(new Event('change'))
   const saved = await getCopilot(ticket, token)
   if (!saved || saved.approval_status !== 'APPROVED') throw new Error('Không thể đồng bộ bản duyệt từ Backend.')
-  return mergePackageMetadata({ ...saved, source_versions: saved.source_versions ?? sourceVersions(result.source_versions) }, current)
+  return mergePackageMetadata({ ...saved,
+    intended_recipient: saved.intended_recipient ?? optionalText(result.intended_recipient),
+    approved_by: saved.approved_by ?? optionalText(result.approved_by),
+    approved_at: saved.approved_at ?? optionalText(result.approved_at),
+    source_versions: saved.source_versions ?? sourceVersions(result.source_versions) }, current)
 }
 export async function exportCopilotPdf(ticket: Ticket, token: string | null, data: CopilotDraft): Promise<void> {
   if (ticket.safetyLabel || ['HAZARD_ESCALATED', 'ESCALATED'].includes(ticket.status)) throw new Error('Ticket đã chuyển cấp khẩn, không thể xuất PDF.')

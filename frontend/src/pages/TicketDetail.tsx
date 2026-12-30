@@ -17,7 +17,7 @@ import {
 } from '../services/ticketService'
 
 import type { UpdateTicketInput } from '../services/ticketService'
-import { copilotSafetyDenial, escalateTicketWithoutCopilot } from '../services/copilotService'
+import { copilotSafetyDenial, escalateTicketWithoutCopilot, manualEscalationReason, type CopilotDraft } from '../services/copilotService'
 
 const statuses: Partial<Record<TicketStatus, string>> = {
   PENDING_REVIEW: 'Chờ duyệt',
@@ -66,6 +66,7 @@ function TicketReceivedTime({ value }: { value: string }) {
 }
 
 function TicketOverview({ ticket }: { ticket: Ticket }) {
+  const english = useSettings().language === 'en'
   const t = useTranslate()
   return (
     <>
@@ -96,7 +97,9 @@ function TicketOverview({ ticket }: { ticket: Ticket }) {
           <div>
             <h2 id="ticket-safety-title">{t("Cảnh báo an toàn khẩn cấp")}</h2>
             <p>
-              {ticket.hazardReason?.trim()
+              {english && ticket.hazardReason?.trim() === manualEscalationReason
+                ? 'Staff requested manual emergency escalation without generating an AI response.'
+                : ticket.hazardReason?.trim()
                 || t('Chưa có mô tả nguy cơ đầy đủ. Cần xác minh tình trạng an toàn của thiết bị trước khi hướng dẫn khách hàng tiếp tục vận hành.')}
             </p>
           </div>
@@ -143,6 +146,7 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
   const [saveError, setSaveError] = useState('')
   const [saveSuccess, setSaveSuccess] = useState('')
   const [escalating, setEscalating] = useState(false)
+  const [handoff, setHandoff] = useState<{ id: string; token: typeof token; route: CopilotDraft['emergencyRoute'] }>()
   const [escalationAccepted, setEscalationAccepted] = useState(false)
   const [escalationError, setEscalationError] = useState('')
   const escalationRequest = useRef(false)
@@ -263,7 +267,8 @@ function toggleFact(fact: string) {
     setEscalating(true); setEscalationError('')
     try {
       if (!escalationAccepted) {
-        await escalateTicketWithoutCopilot(ticket, token)
+        const route = await escalateTicketWithoutCopilot(ticket, token)
+        setHandoff({ id: ticket.backendId, token, route })
         setEscalationAccepted(true)
       }
       const updated = await getTicketDetail(ticket.backendId)
@@ -374,7 +379,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
     <div style={{ display: 'grid', gap: 4, flex: '1 1 220px' }}>
       <strong className="enterprise-icon-title"><ShieldAlert size={20} aria-hidden="true" /> {alreadyEscalated ? t('Đã chuyển cấp khẩn') : t('Chuyển tuyến an toàn')}</strong>
       <span className="subtitle">{alreadyEscalated ? t('Cờ an toàn đã được ghi nhận. Chuyển xử lý chuyên trách, không cần sinh phản hồi AI.') : t('Ghi nhận cờ an toàn và ưu tiên khẩn cấp trực tiếp trên ticket.')}</span>
-      {alreadyEscalated && <span>{t('Người phụ trách')}: {ticket.assignee || t('Chưa phân công')}</span>}
+      {alreadyEscalated && <span>{t('Người phụ trách')}: {ticket.assignee && ticket.assignee !== 'Chưa phân công' ? ticket.assignee : t('Chưa phân công')}</span>}
     </div>
     {!alreadyEscalated && <button type="button" className="danger-button" style={{ whiteSpace: 'normal', minHeight: 44, padding: '8px 14px', fontWeight: 700 }}
       disabled={escalating || savingTicket || deletingTicket || !ticket.backendId || dataSource !== 'api'}
@@ -393,7 +398,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
       <section className="panel ticket-conversation" aria-labelledby="ticket-conversation-title">
         <div className="enterprise-section-heading">
           <h2 id="ticket-conversation-title" className="enterprise-icon-title"><MessageSquare size={18} aria-hidden="true" /> {t("Lịch sử trao đổi")}</h2>
-          <span className="enterprise-tag">{replies.length + 1} {t("tin nhắn")}</span>
+          <span className="enterprise-tag">{replies.length + 1} {english && !replies.length ? 'message' : t("tin nhắn")}</span>
         </div>
         <div className="conversation-history motion-content-ready" aria-live="polite">
           <article className="message customer-message">
@@ -449,6 +454,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
         ticket={ticket}
         refreshVersion={outcomeRefresh}
         escalationPending={escalationPending}
+        handoff={alreadyEscalated && handoff && handoff.id === ticket.backendId && handoff.token === token ? handoff.route : undefined}
         onSuggestionBlocked={setSuggestionBlocked}
         onApproved={async () => {
           if (!ticket.backendId || dataSource !== 'api') return
@@ -461,13 +467,13 @@ return <div className="enterprise-page enterprise-detail workspace-page">
         <h2 className="enterprise-icon-title"><Info size={18} aria-hidden="true" /> {t("Thông tin ticket")}</h2>
         <dl>
           <dt>{t("Người phụ trách")}</dt>
-          <dd>{ticket.assignee || t('Chưa phân công')}</dd>
+          <dd>{ticket.assignee && ticket.assignee !== 'Chưa phân công' ? ticket.assignee : t('Chưa phân công')}</dd>
 
           <dt>{t("Khách hàng")}</dt>
           <dd>{ticket.customerName}</dd>
 
           <dt>{t("Nhóm thiết bị")}</dt>
-          <dd>{getDeviceLabel(ticket)}</dd>
+          <dd>{t(getDeviceLabel(ticket))}</dd>
 
           <dt>Model</dt>
           <dd>{t("Chưa cung cấp")}</dd>
