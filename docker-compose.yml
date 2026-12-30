@@ -39,8 +39,8 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # Runs schema.sql once after PostgreSQL is healthy.
-  # schema.sql uses CREATE TABLE IF NOT EXISTS / ON CONFLICT and is re-runnable.
+  # Runs schema.sql (and seed_songnhat_demo.sql when SEED_DEMO_DATA=true) once after PostgreSQL is healthy.
+  # Both SQL scripts use CREATE TABLE IF NOT EXISTS / ON CONFLICT and are 100% re-runnable.
   db-init:
     image: ${POSTGRES_IMAGE:-postgres:17}
     restart: "no"
@@ -51,20 +51,20 @@ services:
         condition: service_healthy
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:-songnhat_dev}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
     volumes:
       - ./docs/database/schema.sql:/schema.sql:ro
+      - ./docs/database/seed_songnhat_demo.sql:/seed_songnhat_demo.sql:ro
     command:
-      - psql
-      - -h
-      - db
-      - -U
-      - ${POSTGRES_USER:-songnhat}
-      - -d
-      - ${POSTGRES_DB:-songnhat_copilot}
-      - -v
-      - ON_ERROR_STOP=1
-      - -f
-      - /schema.sql
+      - /bin/sh
+      - -ec
+      - |
+        psql -h db -U "${POSTGRES_USER:-songnhat}" -d "${POSTGRES_DB:-songnhat_copilot}" -v ON_ERROR_STOP=1 -f /schema.sql
+        case "$$SEED_DEMO_DATA" in
+          true|TRUE|1|yes|YES)
+            psql -h db -U "${POSTGRES_USER:-songnhat}" -d "${POSTGRES_DB:-songnhat_copilot}" -v ON_ERROR_STOP=1 -f /seed_songnhat_demo.sql
+            ;;
+        esac
     security_opt:
       - no-new-privileges:true
 
