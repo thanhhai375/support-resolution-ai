@@ -399,6 +399,8 @@ def parse_model_and_revision_constraints(query: str) -> dict[str, Any]:
         "chưa rõ firmware", "chưa biết firmware", "không rõ firmware", "không biết firmware",
         "chưa có firmware", "không có firmware", "thiếu firmware", "chưa rõ phiên bản firmware",
         "không rõ phiên bản firmware", "chưa biết phiên bản firmware",
+        "thiếu phiên bản firmware", "chưa có thông tin firmware", "chưa xác định firmware",
+        "firmware chưa rõ", "chưa rõ fw", "thiếu fw",
         "unknown firmware", "missing firmware", "firmware unknown", "firmware absent",
         "no firmware", "unspecified firmware", "without firmware",
     ]
@@ -406,6 +408,8 @@ def parse_model_and_revision_constraints(query: str) -> dict[str, Any]:
         "chua ro firmware", "chua biet firmware", "khong ro firmware", "khong biet firmware",
         "chua co firmware", "khong co firmware", "thieu firmware", "chua ro phien ban firmware",
         "khong ro phien ban firmware", "chua biet phien ban firmware",
+        "thieu phien ban firmware", "chua co thong tin firmware", "chua xac dinh firmware",
+        "firmware chua ro", "chua ro fw", "thieu fw",
     ]
     if any(cue in lowered for cue in missing_fw_cues) or any(cue in norm_lowered for cue in missing_fw_ascii):
         is_missing_firmware = True
@@ -426,7 +430,7 @@ def parse_model_and_revision_constraints(query: str) -> dict[str, Any]:
     if "ngoài dải áp dụng" in lowered or "ngoài phạm vi" in lowered:
         serial_out_of_range = True
 
-    # Kiểm tra revision (MODEL-04, MODEL-17, VN-09)
+    # Kiểm tra revision (MODEL-04, MODEL-17, VN-09, CRM-148 / DEMO-03)
     requested_revision = None
     req_match = re.search(
         r"(?:cần|xin|yêu cầu|lấy|bản)\s+(?:rev\.?\s*([A-Za-z0-9]+)|Rev\.?\s*([A-Za-z0-9]+)|v(\d+(?:\.\d+)?))",
@@ -436,10 +440,18 @@ def parse_model_and_revision_constraints(query: str) -> dict[str, Any]:
     if req_match:
         rev_val = req_match.group(1) or req_match.group(2) or req_match.group(3)
         requested_revision = f"rev.{rev_val}".lower() if not rev_val.lower().startswith("v") else f"v{rev_val}".lower()
-    elif "rev.c" in lowered or "rev. c" in lowered:
-        requested_revision = "rev.c"
-    elif "rev.b" in lowered or "rev. b" in lowered:
-        requested_revision = "rev.b"
+    else:
+        full_rev_match = re.search(
+            r"\b(?:revision|phiên\s*bản|phien\s*ban)\s*([0-9]+(?:\.[0-9]+)?)\b",
+            clean_query,
+            re.IGNORECASE | re.UNICODE,
+        )
+        if full_rev_match:
+            requested_revision = f"rev.{full_rev_match.group(1)}".lower()
+        elif "rev.c" in lowered or "rev. c" in lowered:
+            requested_revision = "rev.c"
+        elif "rev.b" in lowered or "rev. b" in lowered:
+            requested_revision = "rev.b"
 
     excluded_revision = None
     excl_match = re.search(
@@ -1397,6 +1409,20 @@ class KnowledgeRetriever:
                     )
                     has_diagram_val = meta.get("has_diagram") if isinstance(meta.get("has_diagram"), bool) else None
                     has_table_val = meta.get("has_table") if isinstance(meta.get("has_table"), bool) else None
+                    missing_diagram_val = (
+                        meta.get("missing_diagram")
+                        if isinstance(meta.get("missing_diagram"), bool)
+                        else (getattr(p, "missing_diagram", None) if isinstance(getattr(p, "missing_diagram", None), bool) else None)
+                    )
+                    truncated_table_val = (
+                        meta.get("truncated_table")
+                        if isinstance(meta.get("truncated_table"), bool)
+                        else (getattr(p, "truncated_table", None) if isinstance(getattr(p, "truncated_table", None), bool) else None)
+                    )
+                    if missing_diagram_val is True:
+                        has_diagram_val = False
+                    if truncated_table_val is True:
+                        has_table_val = False
                     applicable_fw_val = (
                         getattr(p, "applicable_firmware", None)
                         or meta.get("applicable_firmware")
@@ -1424,6 +1450,8 @@ class KnowledgeRetriever:
                             serial_range=str(serial_range_val) if serial_range_val else None,
                             has_diagram=has_diagram_val,
                             has_table=has_table_val,
+                            missing_diagram=missing_diagram_val,
+                            truncated_table=truncated_table_val,
                             applicable_firmware=str(applicable_fw_val) if applicable_fw_val else None,
                         )
                     )

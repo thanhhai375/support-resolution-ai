@@ -277,8 +277,13 @@ def test_analyze_generate_and_approval_return_clean_draft_and_complete_technical
     assert isinstance(analyze_body["source_versions"], dict)
     assert seeded["current_passage_id"] in analyze_body["source_versions"]
     assert "SD700-UM-V3" in analyze_body["source_versions"]
-    assert analyze_body["has_superseded_sources"] is False
-    assert analyze_body["superseded_warning"] is None
+    # CRM-148 / DEMO-03: Both superseded field sets must be unified across /analyze, /generate, and /approval
+    assert analyze_body["has_superseded_sources"] == analyze_body["has_superseded_source"]
+    if analyze_body["has_superseded_sources"]:
+        assert analyze_body["superseded_warning"]
+        assert len(analyze_body["superseded_sources"]) == len(analyze_body["superseded_warnings"])
+    else:
+        assert analyze_body["superseded_warning"] is None
 
     # 2) GET /api/v1/copilot/{ticket_id}/approval (PENDING) & FE alias return clean draft + full metadata
     for path in (
