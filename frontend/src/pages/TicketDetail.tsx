@@ -362,74 +362,6 @@ return <div className="enterprise-page enterprise-detail workspace-page">
   </section>}
 
   <div className="ticket-record-layout">
-    <div className="ticket-record-primary">
-      <section className="panel ticket-conversation" aria-labelledby="ticket-conversation-title">
-        <div className="enterprise-section-heading">
-          <h2 id="ticket-conversation-title" className="enterprise-icon-title"><MessageSquare size={18} aria-hidden="true" /> {t("Lịch sử trao đổi")}</h2>
-          <span className="enterprise-tag">{replies.length + 1} {t("tin nhắn")}</span>
-        </div>
-        <div className="conversation-history motion-content-ready" aria-live="polite">
-          <article className="message customer-message">
-            <span className="message-avatar"><UserRound size={17} aria-hidden="true" /></span>
-            <div className="message-content">
-              <div className="ticket-message-heading">
-                <strong>{ticket.customerName}</strong>
-                <TicketReceivedTime value={ticket.createdAt} />
-              </div>
-              <p>{ticket.description || ticket.title}</p>
-            </div>
-          </article>
-
-          {replies.map(message => (
-            <article className="message agent-message" key={message.id}>
-              <span className="message-avatar"><Headset size={17} aria-hidden="true" /></span>
-              <div className="message-content">
-                <div className="ticket-message-heading">
-                  <strong>{message.author ?? t('Nhân viên hỗ trợ')}</strong>
-                  <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('vi-VN')}</time>
-                </div>
-                <p>{message.content}</p>
-              </div>
-            </article>
-          ))}
-        </div>
-        <form className="reply-form" onSubmit={sendReply}>
-          {noteError && <p role="alert" className="enterprise-feedback is-error">{t(noteError)}</p>}
-          <label className="field-label" htmlFor="ticket-reply">
-            {t("Ghi chú nội bộ")}
-          </label>
-          <small id="ticket-note-warning">{t("Lưu ghi chú nội bộ sẽ vô hiệu hóa phê duyệt hiện hành.")}</small>
-          <textarea
-            id="ticket-reply"
-            aria-describedby="ticket-note-warning"
-            placeholder={t("Nhập ghi chú nội bộ...")}
-            value={reply}
-            onChange={event => setReply(event.target.value)}
-            required
-            maxLength={4000}
-            disabled={notePending}
-          />
-          {(notePending || !reply.trim()) && <small className="ticket-action-hint" id="ticket-note-hint">
-            {notePending ? t('Đang xử lý…') : english ? 'Enter a message to continue.' : 'Nhập nội dung để tiếp tục.'}
-          </small>}
-          <button className="primary-button" aria-describedby={notePending || !reply.trim() ? 'ticket-note-hint' : undefined} disabled={notePending || !reply.trim()}>
-            <Send size={16} aria-hidden="true" /> {dataSource === 'mock' ? t('Lưu ghi chú nội bộ (demo)') : t('Lưu ghi chú nội bộ')}
-          </button>
-        </form>
-      </section>
-
-      <ReviewApprovalPanel
-        key={ticket.id}
-        ticket={ticket}
-        refreshVersion={outcomeRefresh}
-        escalationPending={escalationPending}
-        onSuggestionBlocked={ignoreSuggestionStatus}
-        onApproved={async () => {
-          if (!ticket.backendId || dataSource !== 'api') return
-          syncTicketDetail(await getTicketDetail(ticket.backendId))
-        }}
-      />
-    </div>
     <TicketRecordContext>
       <section className="panel ticket-properties">
         <h2 className="enterprise-icon-title"><Info size={18} aria-hidden="true" /> {t("Thông tin ticket")}</h2>
@@ -544,6 +476,74 @@ return <div className="enterprise-page enterprise-detail workspace-page">
         </div>
       </section>
     </TicketRecordContext>
+    <div className="ticket-record-primary">
+      <section className="panel ticket-conversation" aria-labelledby="ticket-conversation-title">
+        <div className="enterprise-section-heading">
+          <h2 id="ticket-conversation-title" className="enterprise-icon-title"><MessageSquare size={18} aria-hidden="true" /> {t("Lịch sử trao đổi")}</h2>
+          <span className="enterprise-tag">{replies.length + 1} {t("tin nhắn")}</span>
+        </div>
+        <div className="conversation-history motion-content-ready" aria-live="polite">
+          <article className="message customer-message">
+            <span className="message-avatar"><UserRound size={17} aria-hidden="true" /></span>
+            <div className="message-content">
+              <div className="ticket-message-heading">
+                <strong>{ticket.customerName}</strong>
+                <TicketReceivedTime value={ticket.createdAt} />
+              </div>
+              <p>{ticket.description || ticket.title}</p>
+            </div>
+          </article>
+
+          {replies.map(message => (
+            <article className="message agent-message" key={message.id}>
+              <span className="message-avatar"><Headset size={17} aria-hidden="true" /></span>
+              <div className="message-content">
+                <div className="ticket-message-heading">
+                  <strong>{message.author ?? t('Nhân viên hỗ trợ')}</strong>
+                  <time dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString('vi-VN')}</time>
+                </div>
+                <p>{message.content}</p>
+              </div>
+            </article>
+          ))}
+        </div>
+        <form className="reply-form" onSubmit={sendReply}>
+          {noteError && <p role="alert" className="enterprise-feedback is-error">{t(noteError)}</p>}
+          <label className="field-label" htmlFor="ticket-reply">
+            {t("Ghi chú nội bộ")}
+          </label>
+          <small id="ticket-note-warning">{t("Lưu ghi chú nội bộ sẽ vô hiệu hóa phê duyệt hiện hành.")}</small>
+          <textarea
+            id="ticket-reply"
+            aria-describedby="ticket-note-warning"
+            placeholder={t("Nhập ghi chú nội bộ...")}
+            value={reply}
+            onChange={event => setReply(event.target.value)}
+            required
+            maxLength={4000}
+            disabled={notePending}
+          />
+          {(notePending || !reply.trim()) && <small className="ticket-action-hint" id="ticket-note-hint">
+            {notePending ? t('Đang xử lý…') : english ? 'Enter a message to continue.' : 'Nhập nội dung để tiếp tục.'}
+          </small>}
+          <button className="primary-button" aria-describedby={notePending || !reply.trim() ? 'ticket-note-hint' : undefined} disabled={notePending || !reply.trim()}>
+            <Send size={16} aria-hidden="true" /> {dataSource === 'mock' ? t('Lưu ghi chú nội bộ (demo)') : t('Lưu ghi chú nội bộ')}
+          </button>
+        </form>
+      </section>
+
+      <ReviewApprovalPanel
+        key={ticket.id}
+        ticket={ticket}
+        refreshVersion={outcomeRefresh}
+        escalationPending={escalationPending}
+        onSuggestionBlocked={ignoreSuggestionStatus}
+        onApproved={async () => {
+          if (!ticket.backendId || dataSource !== 'api') return
+          syncTicketDetail(await getTicketDetail(ticket.backendId))
+        }}
+      />
+    </div>
   </div>
 
   <div className="detail-footer">
