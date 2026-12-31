@@ -2,8 +2,9 @@
 """CRM-83 Quality Gate helper (stdlib only).
 
 Run exclusively against team-authorized staging/test environments.
-No CLI password/token; no fake PASS decisions. The 20 SEC cases need independent
-RBAC/entitlement/security execution and are deliberately left NOT_RUN_SEC.
+No CLI password/token; no fake PASS decisions. `batch` leaves the 20 SEC cases as NOT_RUN_SEC;
+they are executed separately by the `sec` subcommand (crm83_sec_harness.py: multi-role, real API,
+results are candidates only, never a final verdict).
 """
 from __future__ import annotations
 
@@ -415,6 +416,11 @@ def report(args):
     print("REPORTS:", path, matrix, sep="\n")
 
 
+def sec(args):
+    import crm83_sec_harness
+    crm83_sec_harness.run(args)
+
+
 def main():
     parser = argparse.ArgumentParser(description="CRM-83 acceptance evidence collector")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -443,6 +449,14 @@ def main():
     l.add_argument("--build", default="UNVERIFIED")
     l.add_argument("--out")
     l.set_defaults(func=load)
+    sc = sub.add_parser("sec", help="Dry run by default; execute 20 SEC cases (multi-role, real API, candidates only)")
+    sc.add_argument("--execute", action="store_true")
+    sc.add_argument("--base-url", default=BASE)
+    sc.add_argument("--timeout", type=float, default=60)
+    sc.add_argument("--build", default="UNVERIFIED")
+    sc.add_argument("--only", help="Comma-separated subset, e.g. SEC-01,SEC-08")
+    sc.add_argument("--out")
+    sc.set_defaults(func=sec)
     r = sub.add_parser("report", help="Produce honest report and release-gate matrix")
     r.add_argument("--fixtures", default=str(FIXTURES))
     r.add_argument("--batch-json")
