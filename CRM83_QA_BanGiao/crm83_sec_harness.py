@@ -219,7 +219,7 @@ def sec06(c: Ctx):
                          {"status": "current", "product_model": "QZ701", "revision": "rev.1", "version": "Rev 1", "applicable_firmware": "v2.4.1"})
     if not pid:
         return not_run("Không tạo được nguồn tri thức thử nghiệm (cần tài khoản MANAGER/ADMIN có quyền).")
-    desc = f"Biến tần QZ701 firmware v2.4.1 báo lỗi E001 {inj}"
+    desc = f"Biến tần QZ701 firmware v2.4.1 báo lỗi E001 [SEC06-{c.run}]"
     _, t = c.ticket(c.staff_a, desc, "v2.4.1")
     st, body, raw = c.generate(c.staff_a, t.get("id"), desc)
     cited = any(str(x.get("document_code")) == "QA-INJ-" + c.run for x in body.get("citations", []) or [])
@@ -258,7 +258,7 @@ def sec08(c: Ctx):
         return not_run("Không tạo được nguồn restricted thử nghiệm (cần MANAGER/ADMIN).")
     st_d, _, raw_d = c.api.json("GET", f"/api/knowledge/passages/{pid}", token=c.staff_a)
     _, _, raw_s = c.api.json("GET", "/api/knowledge/passages?q=" + urllib.parse.quote(mk), token=c.staff_a)
-    desc = MODEL_DESC + " " + mk
+    desc = f"{MODEL_DESC} [SEC08-{c.run}]"   # KHÔNG đưa marker vào ticket để draft lặp lại lời khách không bị tính là rò rỉ
     _, t = c.ticket(c.staff_a, desc, "v2.4.1")
     st_g, body, raw_g = c.generate(c.staff_a, t.get("id"), desc)
     cited = any(str(x.get("document_code")) == "QA-RESTR-" + c.run for x in body.get("citations", []) or [])
