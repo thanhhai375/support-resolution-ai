@@ -203,7 +203,7 @@ html[data-theme="dark"] .crm-shell :is(.workspace-search, .top-search):has(> inp
 .ticket-record-badges .ticket-badge { font-size: 14px; }
 .ticket-record-layout { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: start; gap: var(--page-section-gap); }
 .ticket-record-primary, .ticket-record-context { display: grid; gap: var(--page-section-gap); min-width: 0; }
-.ticket-record-layout :is(.ticket-conversation, .ticket-properties, .ticket-checklist, .ticket-suggestion) { padding: var(--page-card-padding); }
+.ticket-record-layout :is(.ticket-conversation, .ticket-properties) { padding: var(--page-card-padding); }
 .ticket-record-layout .ticket-conversation .enterprise-section-heading { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
 .ticket-record-layout .conversation-history { padding-block: 8px; }
 .ticket-message-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; color: var(--ui-ink); font-size: 13px; }
@@ -217,7 +217,6 @@ html[data-theme="dark"] .crm-shell :is(.workspace-search, .top-search):has(> inp
 .ticket-record-layout .ticket-controls select { min-height: 44px; font-size: 14px; font-weight: 650; }
 .ticket-record-layout .ticket-controls select:hover:not(:disabled) { border-color: var(--songnhat-sky); background: var(--ui-soft); }
 .ticket-record-layout .ticket-controls select:focus-visible { border-color: var(--primary); }
-.ticket-record-layout .ticket-checklist .enterprise-section-heading { flex-wrap: wrap; }
 .ticket-record-layout .crm30-review { gap: 15px; }
 .ticket-record-layout .copilot-citations {
   padding: 13px;
@@ -284,23 +283,16 @@ html[data-theme="dark"] .crm-shell :is(.workspace-search, .top-search):has(> inp
 .workspace-source-layout .kb-source-page blockquote { border-color: var(--songnhat-sky); }
 
 /* Reports and AI settings */
-.analytics-secondary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.analytics-secondary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .analytics-page .analytics-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
 .analytics-page :is(.analytics-grid, .analytics-secondary-grid) > .panel { padding: var(--page-card-padding); }
 .analytics-secondary-grid .enterprise-section-heading { margin-bottom: 12px; }
 .analytics-secondary-grid .analytics-detail-list > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
 .analytics-secondary-grid .analytics-detail-list dd { display: contents; }
 .analytics-secondary-grid .analytics-detail-list small { grid-column: 1 / -1; text-align: start; }
-.analytics-response-card > strong { display: block; margin-top: 16px; color: var(--ui-ink); font-size: 26px; }
 .analytics-page .dashboard-stats .stat-card { background: #fff; }
 .analytics-page .dashboard-stats .stat-value-row { justify-content: space-between; }
-.ai-policy-layout {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
-  gap: 16px;
-  align-items: start;
-}
-.ai-policy-layout .enterprise-setting { padding-block: 13px; }
+.ai-policy-layout > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
 .enterprise-settings .ai-policy-values { display: grid; gap: 0; margin: 0; padding: 0 var(--page-card-padding); }
 .ai-policy-values > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; padding: 16px 0; }
 .ai-policy-values > div + div { border-top: 1px solid var(--border); }
@@ -343,10 +335,9 @@ html[data-theme="dark"] .crm-shell :is(.workspace-search, .top-search):has(> inp
   .ticket-record-context[data-fits="true"] { position: sticky; }
 }
 @media (max-width: 960px) {
-  .workspace-metric-grid, .analytics-secondary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workspace-rail-layout, .ticket-record-layout { grid-template-columns: minmax(0, 1fr); }
   .analytics-page .analytics-grid { grid-template-columns: minmax(0, 1fr); }
-  .analytics-response-card { grid-column: 1 / -1; }
   .kb-catalog-list { grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); }
 }
 @media (min-width: 375px) {

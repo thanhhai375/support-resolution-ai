@@ -2,13 +2,13 @@
 # SONGNHAT COPILOT — Production stack
 #
 # Run from the repository root:
-#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+#   docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 #
 # Stop without deleting persistent data:
-#   docker compose --env-file .env.production -f docker-compose.prod.yml down
+#   docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml down
 #
 # Remove persistent data (DESTRUCTIVE):
-#   docker compose --env-file .env.production -f docker-compose.prod.yml down -v
+#   docker compose --env-file .env.production -f docker-compose.yml -f docker-compose.prod.yml down -v
 # ==============================================================
 
 name: songnhat-copilot-production
@@ -39,8 +39,8 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # Runs schema.sql once after PostgreSQL is healthy.
-  # schema.sql uses CREATE TABLE IF NOT EXISTS / ON CONFLICT and is re-runnable.
+  # Runs schema.sql (and seed_songnhat_demo.sql when SEED_DEMO_DATA=true) once after PostgreSQL is healthy.
+  # Both SQL scripts use CREATE TABLE IF NOT EXISTS / ON CONFLICT and are 100% re-runnable.
   db-init:
     image: ${POSTGRES_IMAGE:-postgres:17}
     restart: "no"
@@ -51,20 +51,20 @@ services:
         condition: service_healthy
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:-songnhat_dev}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
     volumes:
       - ./docs/database/schema.sql:/schema.sql:ro
+      - ./docs/database/seed_songnhat_demo.sql:/seed_songnhat_demo.sql:ro
     command:
-      - psql
-      - -h
-      - db
-      - -U
-      - ${POSTGRES_USER:-songnhat}
-      - -d
-      - ${POSTGRES_DB:-songnhat_copilot}
-      - -v
-      - ON_ERROR_STOP=1
-      - -f
-      - /schema.sql
+      - /bin/sh
+      - -ec
+      - |
+        psql -h db -U "${POSTGRES_USER:-songnhat}" -d "${POSTGRES_DB:-songnhat_copilot}" -v ON_ERROR_STOP=1 -f /schema.sql
+        case "$$SEED_DEMO_DATA" in
+          true|TRUE|1|yes|YES)
+            psql -h db -U "${POSTGRES_USER:-songnhat}" -d "${POSTGRES_DB:-songnhat_copilot}" -v ON_ERROR_STOP=1 -f /seed_songnhat_demo.sql
+            ;;
+        esac
     security_opt:
       - no-new-privileges:true
 
@@ -123,11 +123,11 @@ services:
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@example.com}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Admin@123}
       CAMUNDA_URL: http://camunda:8080
-      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost"]}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost","http://127.0.0.1","http://localhost:80","http://localhost:5173"]}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
     # Production command: deliberately no --reload.
-    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "2"]
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     volumes:

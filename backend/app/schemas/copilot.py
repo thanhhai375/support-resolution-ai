@@ -97,6 +97,14 @@ class CitationItem(BaseModel):
         default=None,
         description="Cờ metadata xác nhận đoạn trích chứa bảng thông số kỹ thuật (DAT 05 / CRM-130)",
     )
+    missing_diagram: Optional[bool] = Field(
+        default=None,
+        description="Cờ metadata đánh dấu đoạn trích thiếu sơ đồ gốc (DAT 05 / CRM-148)",
+    )
+    truncated_table: Optional[bool] = Field(
+        default=None,
+        description="Cờ metadata đánh dấu bảng thông số trong đoạn trích bị cắt cụt (DAT 05 / CRM-148)",
+    )
     applicable_firmware: Optional[str] = Field(
         default=None,
         description="Phiên bản hoặc dải firmware áp dụng của đoạn tài liệu (DAT 06)",
@@ -429,8 +437,34 @@ class CopilotPackageResponse(BaseModel):
             if detected_superseded:
                 self.superseded_sources = detected_superseded
 
+        if self.superseded_warnings and not self.superseded_sources:
+            self.superseded_sources = [dict(item) for item in self.superseded_warnings if isinstance(item, dict)]
+        elif self.superseded_sources and not self.superseded_warnings:
+            self.superseded_warnings = [dict(item) for item in self.superseded_sources if isinstance(item, dict)]
+        elif self.superseded_warnings and self.superseded_sources:
+            merged_sup: List[dict[str, Any]] = []
+            seen_sup: set[str] = set()
+            for item in list(self.superseded_warnings) + list(self.superseded_sources):
+                if not isinstance(item, dict):
+                    continue
+                skey = str(
+                    item.get("passage_id")
+                    or item.get("document_code")
+                    or item.get("document_title")
+                    or item.get("warning_message")
+                    or ""
+                )
+                if skey and skey in seen_sup:
+                    continue
+                if skey:
+                    seen_sup.add(skey)
+                merged_sup.append(dict(item))
+            self.superseded_warnings = merged_sup
+            self.superseded_sources = [dict(item) for item in merged_sup]
+
         if self.superseded_sources:
             self.has_superseded_sources = True
+            self.has_superseded_source = True
             if not self.superseded_warning:
                 labels: List[str] = []
                 for item in self.superseded_sources:
@@ -446,6 +480,9 @@ class CopilotPackageResponse(BaseModel):
                     + "; ".join(labels)
                     + ". Vui lòng đối chiếu phiên bản hiện hành trước khi phê duyệt."
                 )
+        else:
+            self.has_superseded_source = bool(self.has_superseded_source or self.superseded_warnings)
+            self.has_superseded_sources = bool(self.has_superseded_sources or self.has_superseded_source)
         return self
 
     @field_validator("draft", "draft_response", "customer_draft")

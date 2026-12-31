@@ -1,10 +1,11 @@
 import { useSettings, useTranslate } from '../preferences/settings'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  createUser, getUsers, getRevokedUsers, restoreUserAccess, revokeUserAccess,
+  createUser, getUsers, getRevokedUsers, restoreUserAccess, revokeUserAccess, updateUserRole,
   type ServerUserRole,
 } from '../services/userManagementService'
 import { useAuth } from '../auth/AuthProvider'
+import { useDashboardSummary } from '../context/DashboardSummaryProvider'
 import { isCopilotDemo } from '../services/copilotService'
 import {
   Users,
@@ -32,12 +33,13 @@ interface ManagedUser {
   email: string
   role: UserRole
   isActive: boolean
+  isProtected?: boolean
 }
 
 const roleLabels: Record<UserRole, string> = {
   STAFF: 'Nhân viên hỗ trợ',
   ENGINEER: 'Kỹ sư',
-  MANAGER: 'Quản lý',
+  MANAGER: 'Người quản trị tri thức',
   ADMIN: 'Quản trị viên',
 }
 
@@ -103,9 +105,12 @@ function normalizeEmail(email: string) {
 
 function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string | null }) {
   const t = useTranslate()
+  const { refresh: refreshDashboardSummary } = useDashboardSummary()
   const english = useSettings().language === 'en'
   const [page, setPage] = useState(1)
   const currentEmail = normalizeEmail(readClaims(token)?.sub ?? '')
+  const { role: currentRole } = useAuth()
+  const canManage = currentRole === 'ADMIN' && Boolean(token && currentEmail)
   const [search, setSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState('ALL')
   const [statusFilter, setStatusFilter] = useState('ALL')
@@ -113,6 +118,7 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
   const [revision, setRevision] = useState(0)
   const [editingUser, setEditingUser] = useState<ManagedUser | null>(null)
   const [newRole, setNewRole] = useState<UserRole>('STAFF')
+  const [confirmingRole, setConfirmingRole] = useState(false)
   const [statusUser, setStatusUser] = useState<ManagedUser | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const createForm = useRef<HTMLFormElement>(null)
@@ -137,6 +143,7 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
             fullName: account.full_name,
             email: account.email,
             role: account.role,
+            isProtected: account.is_protected,
             isActive: !revokedEmails.has(normalizeEmail(account.email)),
           })),
         })
@@ -166,22 +173,37 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
   const currentPage = Math.min(page, pageCount)
   const start = (currentPage - 1) * USERS_PER_PAGE
   const visibleUsers = filteredUsers.slice(start, start + USERS_PER_PAGE)
-  const roleTooltip = demo ? t('Thay đổi vai trò') : t('Đổi vai trò chưa được tích hợp trên màn hình này')
+  const roleTooltip = t('Thay đổi vai trò')
 
   function isProtected(user: ManagedUser) {
-    return demo ? user.id === '1' : normalizeEmail(user.email) === currentEmail
+    return demo ? user.id === '1' : user.isProtected !== false || normalizeEmail(user.email) === currentEmail
   }
 
   function openRoleModal(user: ManagedUser) {
-    if (!demo || isProtected(user)) return
+    if (!canManage || busy || isProtected(user)) return
+    setActionError('')
+    setMessage('')
+    setConfirmingRole(false)
     setEditingUser(user)
     setNewRole(user.role)
   }
 
   function saveRole() {
-    if (!demo || !editingUser || isProtected(editingUser) || !users) return
-    setList({ users: users.map(user => user.id === editingUser.id ? { ...user, role: newRole } : user) })
-    setEditingUser(null)
+    if (!canManage || busy || !editingUser || !users || isProtected(editingUser) || newRole === editingUser.role) return
+    if (demo) {
+      setList({ users: users.map(user => user.id === editingUser.id ? { ...user, role: newRole } : user) })
+      setEditingUser(null)
+      return
+    }
+    if (!confirmingRole) {
+      setConfirmingRole(true)
+      return
+    }
+    void saveAccountChange(async () => {
+      const saved = await updateUserRole(token, editingUser.id, newRole)
+      refreshDashboardSummary()
+      return `Đã đổi vai trò của ${saved.email}.`
+    })
   }
 
   function resetFilters() {
@@ -197,12 +219,13 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
   }
 
   async function saveAccountChange(operation: () => Promise<string>) {
-    if (busy || !token || demo) return
+    if (busy || !token || demo || !canManage) return
     setBusy(true)
     setActionError('')
     setMessage('')
     try {
       setMessage(await operation())
+      setEditingUser(null)
       setCreateOpen(false)
       setStatusUser(null)
       refreshAccounts()
@@ -226,9 +249,11 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
     void saveAccountChange(async () => {
       if (user.isActive) {
         await revokeUserAccess(token, user.email, 'Vô hiệu hóa từ trang Quản lý người dùng')
+        refreshDashboardSummary()
         return `Đã vô hiệu hóa tài khoản ${user.email}.`
       }
       const restored = await restoreUserAccess(token, user.email)
+      if (restored) refreshDashboardSummary()
       return restored
         ? `Đã kích hoạt lại tài khoản ${user.email}.`
         : `Tài khoản ${user.email} đã ở trạng thái hoạt động.`
@@ -265,6 +290,7 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
     if (busy) return
     createForm.current?.reset()
     setCreateOpen(false)
+    setEditingUser(null)
     setStatusUser(null)
     setActionError('')
   }
@@ -279,12 +305,10 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
           </button>
         )} />
 
-      <p className="enterprise-notice" role="note">
+      {demo && <p className="enterprise-notice" role="note">
         <Info size={18} aria-hidden="true" />
-        {demo
-          ? t('Dữ liệu minh họa. Thay đổi chỉ áp dụng trong phiên hiện tại.')
-          : t('Màn hình này hiện chỉ hỗ trợ thiết lập vai trò khi tạo tài khoản.')}
-      </p>
+        {t('Dữ liệu minh họa. Thay đổi chỉ áp dụng trong phiên hiện tại.')}
+      </p>}
       {message && <p className="enterprise-notice is-success motion-content-ready" role="status"><ShieldCheck size={18} aria-hidden="true" /> {t(message)}</p>}
       <div className="user-stats-grid">
         <section className="panel user-stat-card">
@@ -363,7 +387,7 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
                           ) : (
                             <div className="user-row-actions">
                               <span title={roleTooltip}>
-                                <button type="button" disabled={!demo} className="user-action-button edit" title={roleTooltip}
+                                <button type="button" disabled={busy || !canManage} className="user-action-button edit" title={roleTooltip}
                                   aria-label={t(`Thay đổi vai trò của ${user.fullName}`)} onClick={() => openRoleModal(user)}>
                                   <Pencil size={17} aria-hidden="true" />
                                 </button>
@@ -443,12 +467,12 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
         )}
       </WorkspaceDialog>
 
-      <WorkspaceDialog open={editingUser !== null} labelledBy="user-role-modal-title" className="user-dialog user-directory-dialog" onClose={() => setEditingUser(null)}>
+      <WorkspaceDialog open={editingUser !== null} labelledBy="user-role-modal-title" className="user-dialog user-directory-dialog" onClose={closeAccountDialog} fallbackFocus={pageHeading}>
         {editingUser && <>
           <div className="enterprise-dialog-heading">
             <span className="enterprise-icon"><ShieldCheck size={21} aria-hidden="true" /></span>
-            <h2 id="user-role-modal-title">{t("Thay đổi vai trò")}</h2>
-            <button type="button" className="enterprise-icon-button" aria-label={t("Đóng")} onClick={() => setEditingUser(null)}><X size={19} aria-hidden="true" /></button>
+            <h2 id="user-role-modal-title">{confirmingRole ? t('Xác nhận đổi vai trò?') : t('Thay đổi vai trò')}</h2>
+            <button type="button" className="enterprise-icon-button" aria-label={t("Đóng")} onClick={closeAccountDialog} disabled={busy}><X size={19} aria-hidden="true" /></button>
           </div>
           <div className="enterprise-dialog-content">
             <div className="user-dialog-identity">
@@ -456,15 +480,21 @@ function UserManagementWorkspace({ demo, token }: { demo: boolean; token: string
               <span className={`user-role-badge ${editingUser.role.toLowerCase()}`}>{t(roleLabels[editingUser.role])}</span>
             </div>
             <label className="field-label">{t("Vai trò mới")}
-              <select data-initial-focus value={newRole} onChange={event => setNewRole(event.target.value as UserRole)}>
+              <select data-initial-focus value={newRole} disabled={busy || confirmingRole} onChange={event => setNewRole(event.target.value as UserRole)}>
                 {Object.entries(roleLabels).map(([role, label]) => <option key={role} value={role}>{t(label)} ({role})</option>)}
               </select>
             </label>
-            <p className="enterprise-notice"><Info size={16} aria-hidden="true" /> {t("Thay đổi chỉ áp dụng trên dữ liệu minh họa.")}</p>
+            {demo && <p className="enterprise-notice"><Info size={16} aria-hidden="true" /> {t("Thay đổi chỉ áp dụng trên dữ liệu minh họa.")}</p>}
+            {confirmingRole && <p className="enterprise-notice" role="status">
+              <Info size={16} aria-hidden="true" /> {t('Xác nhận thay đổi quyền truy cập của tài khoản này.')}
+            </p>}
+            {actionError && <p className="enterprise-notice is-error" role="alert">{t(actionError)}</p>}
           </div>
           <div className="form-actions enterprise-dialog-actions">
-            <button type="button" className="secondary-button" onClick={() => setEditingUser(null)}>{t("Hủy")}</button>
-            <button type="button" className="primary-button" onClick={saveRole} disabled={newRole === editingUser.role}>{t("Áp dụng minh họa")}</button>
+            <button type="button" className="secondary-button" onClick={closeAccountDialog} disabled={busy}>{t("Hủy")}</button>
+            <button type="button" className="primary-button" onClick={saveRole} disabled={busy || !canManage || newRole === editingUser.role}>
+              {busy ? t('Đang xử lý…') : demo ? t('Áp dụng minh họa') : confirmingRole ? t('Xác nhận') : t('Lưu thay đổi')}
+            </button>
           </div>
         </>}
       </WorkspaceDialog>

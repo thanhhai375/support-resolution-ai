@@ -144,6 +144,29 @@ def crm85_db():
                 product_id=prod_drives.id,
             )
         )
+    # CRM-148 / SUP 02: Seed a ticket row with valid firmware_version so E001 queries satisfy prerequisite check
+    from models import Category, Ticket
+
+    cat = Category(
+        id=uuid.UUID("85000000-0000-0000-0000-000000000002"),
+        code="TECHNICAL_ESCALATION",
+        name="Tech Escalation",
+        is_active=True,
+    )
+    session.add(cat)
+    session.add(
+        Ticket(
+            id=uuid.UUID("85000000-0000-0000-0000-000000000099"),
+            ticket_number="CRM85-E001",
+            product_id=prod_drives.id,
+            category_id=cat.id,
+            subject="SD700 E001",
+            description=TICKET_E001_QUERY,
+            firmware_version="v3.0",
+            priority="MEDIUM",
+            status="OPEN",
+        )
+    )
     session.commit()
     yield session
     session.close()
@@ -203,6 +226,7 @@ def test_pipeline_offline_fallback_e001_draft_citations_and_pdf(crm85_db, monkey
     pkg = asyncio.run(
         run_copilot_pipeline(
             ticket_description=TICKET_E001_QUERY,
+            ticket_id=uuid.UUID("85000000-0000-0000-0000-000000000099"),
             db=crm85_db,
             api_key="",
             limit=3,
@@ -249,6 +273,7 @@ def test_pipeline_gemini_mock_e001_draft_citations_and_pdf(crm85_db):
         pkg = asyncio.run(
             run_copilot_pipeline(
                 ticket_description=TICKET_E001_QUERY,
+                ticket_id=uuid.UUID("85000000-0000-0000-0000-000000000099"),
                 db=crm85_db,
                 api_key="fake-gemini-key",
                 limit=3,

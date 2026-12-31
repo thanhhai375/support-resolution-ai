@@ -46,6 +46,13 @@ async function request(
     throw new Error('Phiên đăng nhập không hợp lệ.')
   }
 
+  if (init?.method === 'PATCH' && !response.ok) {
+    if (response.status === 400) throw new Error('Không thể đổi vai trò của tài khoản được bảo vệ hoặc tài khoản của bạn.')
+    if (response.status === 404) throw new Error('Không tìm thấy tài khoản này.')
+    if (response.status === 422) throw new Error('Thông tin tài khoản hoặc vai trò không hợp lệ.')
+    if (response.status >= 500) throw new Error('Máy chủ không thể xác nhận thay đổi vai trò. Vui lòng tải lại danh sách.')
+  }
+
   if (response.status === 409 && path === '/api/auth/users' && init?.method === 'POST') {
     throw new Error('Email này đã được đăng ký.')
   }
@@ -141,6 +148,10 @@ interface ServerUser {
   role: UserRole
 }
 
+interface ManagedAccount extends ServerUser {
+  is_protected: boolean
+}
+
 export interface CreateUserInput {
   full_name: string
   email: string
@@ -151,7 +162,7 @@ export interface CreateUserInput {
 export async function getUsers(
   token: string | null,
   signal?: AbortSignal,
-): Promise<ServerUser[]> {
+): Promise<ManagedAccount[]> {
   const response = await request(
     '/api/auth/users',
     token,
@@ -164,7 +175,22 @@ export async function getUsers(
     throw new Error('Danh sách người dùng không hợp lệ.')
   }
 
-  return payload.map(parseUser)
+  return payload.map(parseManagedAccount)
+}
+
+export async function updateUserRole(token: string | null, id: string, role: UserRole): Promise<ManagedAccount> {
+  if (!id.trim() || !role || normalizeRole(role) !== role) {
+    throw new Error('Thông tin tài khoản hoặc vai trò không hợp lệ.')
+  }
+  const response = await request(`/api/auth/users/${encodeURIComponent(id)}`, token, {
+    method: 'PATCH',
+    body: JSON.stringify({ role }),
+  })
+  const account = parseManagedAccount(await response.json().catch(() => null))
+  if (account.id !== id || account.role !== role || account.is_protected) {
+    throw new Error('Máy chủ chưa xác nhận vai trò mới. Vui lòng tải lại danh sách.')
+  }
+  return account
 }
 
 export async function createUser(
@@ -183,11 +209,19 @@ export async function createUser(
   return parseUser(await response.json())
 }
 
+function parseManagedAccount(value: unknown): ManagedAccount {
+  const user = parseUser(value)
+  if (!value || typeof value !== 'object' || !('is_protected' in value) || typeof value.is_protected !== 'boolean') {
+    throw new Error('Dữ liệu tài khoản không hợp lệ.')
+  }
+  return { ...user, is_protected: value.is_protected }
+}
+
 function parseUser(value: unknown): ServerUser {
   if (typeof value === 'object' && value !== null) {
     const { id, email, full_name, role } = value as Record<string, unknown>
     const normalizedRole = normalizeRole(role)
-    if (typeof id === 'string' && typeof email === 'string' && typeof full_name === 'string' && normalizedRole) {
+    if (typeof id === 'string' && id.trim() && typeof email === 'string' && email.trim() && typeof full_name === 'string' && normalizedRole) {
       return { id, email, full_name, role: normalizedRole }
     }
   }

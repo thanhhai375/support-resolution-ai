@@ -1,9 +1,11 @@
 """Database Migration & Initialization Runner for SongNhat Copilot (Task CRM-43)."""
 
+import asyncio
 import inspect
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+import sys
 from typing import Any, Optional
 import uuid
 
@@ -12,6 +14,9 @@ from sqlalchemy import func, select, text
 logger = logging.getLogger(__name__)
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent
+BACKEND_DIR = MIGRATIONS_DIR.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 
 def get_migration_sql(filename: str = "002_enable_pg_trgm_knowledge_passages.sql") -> str:
@@ -449,13 +454,143 @@ async def run_migrations(engine: Any) -> None:
 
                 # Thực thi migration pg_trgm và GIN index
                 logger.info("Thực thi migration pg_trgm & GIN index cho PostgreSQL...")
+                await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pgcrypto;"))
                 await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+                await conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS idx_knowledge_product "
+                        "ON knowledge_passages(product_id);"
+                    )
+                )
                 await conn.execute(
                     text(
                         "CREATE INDEX IF NOT EXISTS idx_knowledge_passages_content_trgm "
                         "ON knowledge_passages USING gin (passage_content gin_trgm_ops);"
                     )
                 )
+                await conn.execute(
+                    text(
+                        "DO $$ BEGIN "
+                        "IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_knowledge_passage_identity') THEN "
+                        "ALTER TABLE knowledge_passages ADD CONSTRAINT uq_knowledge_passage_identity "
+                        "UNIQUE NULLS NOT DISTINCT (document_code, section_number, page_number, product_id); "
+                        "END IF; END $$;"
+                    )
+                )
+
+                # CRM-42 / CRM-150 (WP-02): Đảm bảo tạo đủ 4 bảng ingestion trên PostgreSQL
+                logger.info("Thực thi migration WP-02 ingestion: run_ingestion_batches, import_quarantine, case_events, customer_product_links...")
+                await conn.execute(text(
+                    "CREATE TABLE IF NOT EXISTS run_ingestion_batches ("
+                    "    id                UUID         PRIMARY KEY DEFAULT gen_random_uuid(),"
+                    "    batch_id          VARCHAR(255) NOT NULL,"
+                    "    source_file       VARCHAR(255) NOT NULL,"
+                    "    import_type       VARCHAR(20)  NOT NULL DEFAULT 'increment',"
+                    "    started_at        TIMESTAMPTZ  NOT NULL,"
+                    "    finished_at       TIMESTAMPTZ,"
+                    "    total_rows        INTEGER      NOT NULL DEFAULT 0,"
+                    "    accepted_rows     INTEGER      NOT NULL DEFAULT 0,"
+                    "    quarantined_rows  INTEGER      NOT NULL DEFAULT 0,"
+                    "    inserted_rows     INTEGER      NOT NULL DEFAULT 0,"
+                    "    reconciliation_ok BOOLEAN      NOT NULL DEFAULT FALSE,"
+                    "    created_at        TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    updated_at        TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    CONSTRAINT uq_ingestion_batch UNIQUE (batch_id, source_file),"
+                    "    CONSTRAINT chk_ingestion_import_type CHECK (import_type IN ('snapshot', 'increment', 'tombstone'))"
+                    ");"
+                ))
+                await conn.execute(text(
+                    "CREATE TABLE IF NOT EXISTS import_quarantine ("
+                    "    id                UUID         PRIMARY KEY DEFAULT gen_random_uuid(),"
+                    "    batch_id          VARCHAR(255) NOT NULL,"
+                    "    source_file       VARCHAR(255) NOT NULL,"
+                    "    import_type       VARCHAR(20)  NOT NULL DEFAULT 'increment',"
+                    "    row_index         INTEGER      NOT NULL,"
+                    "    source_key        VARCHAR(255) NOT NULL,"
+                    "    quarantine_reason VARCHAR(50)  NOT NULL,"
+                    "    errors            JSONB        NOT NULL DEFAULT '[]'::JSONB,"
+                    "    raw_row           JSONB        NOT NULL DEFAULT '{}'::JSONB,"
+                    "    quarantined_at    TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    tombstone_reason  VARCHAR(500),"
+                    "    authorized_by     VARCHAR(150),"
+                    "    is_tombstone      BOOLEAN      NOT NULL DEFAULT FALSE,"
+                    "    CONSTRAINT uq_quarantine_entry UNIQUE (batch_id, source_file, row_index),"
+                    "    CONSTRAINT chk_quarantine_reason CHECK (quarantine_reason IN ("
+                    "        'SCHEMA_VIOLATION', 'MISSING_REQUIRED_FIELD', 'STALE_VERSION', 'DUPLICATE_KEY',"
+                    "        'IDENTITY_CONFLICT', 'INVALID_PROVENANCE', 'TOMBSTONE', 'UNKNOWN'"
+                    "    ))"
+                    ");"
+                ))
+                for ddl_wp02_quarantine_idx in (
+                    "CREATE INDEX IF NOT EXISTS idx_quarantine_source_file ON import_quarantine(source_file);",
+                    "CREATE INDEX IF NOT EXISTS idx_quarantine_batch_id ON import_quarantine(batch_id, source_file);",
+                    "CREATE INDEX IF NOT EXISTS idx_quarantine_source_key ON import_quarantine(source_key);",
+                    "CREATE INDEX IF NOT EXISTS idx_quarantine_reason ON import_quarantine(quarantine_reason);",
+                ):
+                    await conn.execute(text(ddl_wp02_quarantine_idx))
+
+                await conn.execute(text(
+                    "CREATE TABLE IF NOT EXISTS case_events ("
+                    "    id                 UUID         PRIMARY KEY DEFAULT gen_random_uuid(),"
+                    "    event_id           VARCHAR(100) NOT NULL,"
+                    "    case_key           VARCHAR(100) NOT NULL,"
+                    "    account_key        VARCHAR(100) NOT NULL,"
+                    "    product_code       VARCHAR(50)  NOT NULL,"
+                    "    serial_number      VARCHAR(150),"
+                    "    event_author_role  VARCHAR(50)  NOT NULL,"
+                    "    original_text      TEXT         NOT NULL,"
+                    "    event_time         TIMESTAMPTZ  NOT NULL,"
+                    "    is_customer_report BOOLEAN      NOT NULL DEFAULT FALSE,"
+                    "    batch_id           VARCHAR(255) NOT NULL,"
+                    "    record_version     INTEGER      NOT NULL DEFAULT 1,"
+                    "    owner              VARCHAR(150) NOT NULL,"
+                    "    access_label       VARCHAR(20)  NOT NULL DEFAULT 'INTERNAL',"
+                    "    permitted_audience TEXT         NOT NULL,"
+                    "    created_at         TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    updated_at         TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    CONSTRAINT uq_case_event_id UNIQUE (event_id),"
+                    "    CONSTRAINT chk_case_event_product CHECK (product_code IN ('MOTORS', 'DRIVES')),"
+                    "    CONSTRAINT chk_case_event_access_label CHECK (access_label IN ('INTERNAL', 'RESTRICTED', 'PUBLIC'))"
+                    ");"
+                ))
+                for ddl_wp02_ce_idx in (
+                    "CREATE INDEX IF NOT EXISTS idx_case_events_case_key ON case_events(case_key);",
+                    "CREATE INDEX IF NOT EXISTS idx_case_events_account_key ON case_events(account_key);",
+                    "CREATE INDEX IF NOT EXISTS idx_case_events_product_code ON case_events(product_code);",
+                ):
+                    await conn.execute(text(ddl_wp02_ce_idx))
+
+                await conn.execute(text(
+                    "CREATE TABLE IF NOT EXISTS customer_product_links ("
+                    "    id                 UUID         PRIMARY KEY DEFAULT gen_random_uuid(),"
+                    "    link_id            VARCHAR(100) NOT NULL,"
+                    "    account_key        VARCHAR(100),"
+                    "    product_code       VARCHAR(50)  NOT NULL,"
+                    "    serial_number      VARCHAR(150),"
+                    "    link_status        VARCHAR(20)  NOT NULL,"
+                    "    confidence_score   NUMERIC(4,3) NOT NULL,"
+                    "    link_source        VARCHAR(100) NOT NULL,"
+                    "    confirmed_by       VARCHAR(150),"
+                    "    confirmed_at       TIMESTAMPTZ,"
+                    "    conflict_note      TEXT,"
+                    "    batch_id           VARCHAR(255) NOT NULL,"
+                    "    record_version     INTEGER      NOT NULL DEFAULT 1,"
+                    "    owner              VARCHAR(150) NOT NULL,"
+                    "    access_label       VARCHAR(20)  NOT NULL DEFAULT 'INTERNAL',"
+                    "    permitted_audience TEXT         NOT NULL,"
+                    "    created_at         TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    updated_at         TIMESTAMPTZ  NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                    "    CONSTRAINT uq_customer_product_link_id UNIQUE (link_id),"
+                    "    CONSTRAINT chk_cpl_product CHECK (product_code IN ('MOTORS', 'DRIVES')),"
+                    "    CONSTRAINT chk_cpl_link_status CHECK (link_status IN ('approved', 'pending_review', 'conflicted', 'rejected')),"
+                    "    CONSTRAINT chk_cpl_access_label CHECK (access_label IN ('INTERNAL', 'RESTRICTED', 'PUBLIC'))"
+                    ");"
+                ))
+                for ddl_wp02_cpl_idx in (
+                    "CREATE INDEX IF NOT EXISTS idx_cpl_account_key ON customer_product_links(account_key);",
+                    "CREATE INDEX IF NOT EXISTS idx_cpl_link_status ON customer_product_links(link_status);",
+                ):
+                    await conn.execute(text(ddl_wp02_cpl_idx))
                 # CRM-60: normalize approval status constraint and ensure audit table exists.
                 await conn.execute(text("ALTER TABLE copilot_packages DROP CONSTRAINT IF EXISTS chk_copilot_approval_status"))
                 await conn.execute(text(
@@ -736,100 +871,7 @@ async def run_migrations(engine: Any) -> None:
                     "OR (output_tokens_total = 0 AND output_tokens > 0)"
                 ))
 
-                await conn.execute(text(
-                    """
-                    CREATE OR REPLACE FUNCTION sync_ai_usage_meters_columns()
-                    RETURNS TRIGGER AS $$
-                    BEGIN
-                        IF NEW.id IS NULL THEN
-                            NEW.id := gen_random_uuid();
-                        END IF;
-
-                        IF TG_OP = 'INSERT' THEN
-                            IF NEW.month_key IS NULL AND NEW.year_month IS NOT NULL THEN
-                                NEW.month_key := NEW.year_month;
-                            ELSIF NEW.year_month IS NULL AND NEW.month_key IS NOT NULL THEN
-                                NEW.year_month := NEW.month_key;
-                            END IF;
-
-                            IF COALESCE(NEW.packages_count, 0) = 0 AND COALESCE(NEW.package_count, 0) > 0 THEN
-                                NEW.packages_count := NEW.package_count;
-                            ELSIF COALESCE(NEW.package_count, 0) = 0 AND COALESCE(NEW.packages_count, 0) > 0 THEN
-                                NEW.package_count := NEW.packages_count;
-                            END IF;
-
-                            IF COALESCE(NEW.calls_count, 0) = 0 AND COALESCE(NEW.call_count, 0) > 0 THEN
-                                NEW.calls_count := NEW.call_count;
-                            ELSIF COALESCE(NEW.call_count, 0) = 0 AND COALESCE(NEW.calls_count, 0) > 0 THEN
-                                NEW.call_count := NEW.calls_count;
-                            END IF;
-
-                            IF COALESCE(NEW.hold_packages, 0) = 0 AND COALESCE(NEW.hold_calls, 0) > 0 THEN
-                                NEW.hold_packages := NEW.hold_calls;
-                            ELSIF COALESCE(NEW.hold_calls, 0) = 0 AND COALESCE(NEW.hold_packages, 0) > 0 THEN
-                                NEW.hold_calls := NEW.hold_packages;
-                            END IF;
-
-                            IF COALESCE(NEW.input_tokens_total, 0) = 0 AND COALESCE(NEW.input_tokens, 0) > 0 THEN
-                                NEW.input_tokens_total := NEW.input_tokens::BIGINT;
-                            ELSIF COALESCE(NEW.input_tokens, 0) = 0 AND COALESCE(NEW.input_tokens_total, 0) > 0 THEN
-                                NEW.input_tokens := LEAST(NEW.input_tokens_total, 2147483647)::INTEGER;
-                            END IF;
-
-                            IF COALESCE(NEW.output_tokens_total, 0) = 0 AND COALESCE(NEW.output_tokens, 0) > 0 THEN
-                                NEW.output_tokens_total := NEW.output_tokens::BIGINT;
-                            ELSIF COALESCE(NEW.output_tokens, 0) = 0 AND COALESCE(NEW.output_tokens_total, 0) > 0 THEN
-                                NEW.output_tokens := LEAST(NEW.output_tokens_total, 2147483647)::INTEGER;
-                            END IF;
-                        ELSE
-                            IF NEW.year_month IS DISTINCT FROM OLD.year_month AND NEW.month_key IS NOT DISTINCT FROM OLD.month_key THEN
-                                NEW.month_key := NEW.year_month;
-                            ELSIF NEW.month_key IS DISTINCT FROM OLD.month_key AND NEW.year_month IS NOT DISTINCT FROM OLD.year_month THEN
-                                NEW.year_month := NEW.month_key;
-                            END IF;
-
-                            IF NEW.month_key IS NULL AND NEW.year_month IS NOT NULL THEN
-                                NEW.month_key := NEW.year_month;
-                            ELSIF NEW.year_month IS NULL AND NEW.month_key IS NOT NULL THEN
-                                NEW.year_month := NEW.month_key;
-                            END IF;
-
-                            IF NEW.package_count IS DISTINCT FROM OLD.package_count AND NEW.packages_count IS NOT DISTINCT FROM OLD.packages_count THEN
-                                NEW.packages_count := NEW.package_count;
-                            ELSIF NEW.packages_count IS DISTINCT FROM OLD.packages_count AND NEW.package_count IS NOT DISTINCT FROM OLD.package_count THEN
-                                NEW.package_count := NEW.packages_count;
-                            END IF;
-
-                            IF NEW.call_count IS DISTINCT FROM OLD.call_count AND NEW.calls_count IS NOT DISTINCT FROM OLD.calls_count THEN
-                                NEW.calls_count := NEW.call_count;
-                            ELSIF NEW.calls_count IS DISTINCT FROM OLD.calls_count AND NEW.call_count IS NOT DISTINCT FROM OLD.call_count THEN
-                                NEW.call_count := NEW.calls_count;
-                            END IF;
-
-                            IF NEW.hold_calls IS DISTINCT FROM OLD.hold_calls AND NEW.hold_packages IS NOT DISTINCT FROM OLD.hold_packages THEN
-                                NEW.hold_packages := NEW.hold_calls;
-                            ELSIF NEW.hold_packages IS DISTINCT FROM OLD.hold_packages AND NEW.hold_calls IS NOT DISTINCT FROM OLD.hold_calls THEN
-                                NEW.hold_calls := NEW.hold_packages;
-                            END IF;
-
-                            IF NEW.input_tokens IS DISTINCT FROM OLD.input_tokens AND NEW.input_tokens_total IS NOT DISTINCT FROM OLD.input_tokens_total THEN
-                                NEW.input_tokens_total := NEW.input_tokens::BIGINT;
-                            ELSIF NEW.input_tokens_total IS DISTINCT FROM OLD.input_tokens_total AND NEW.input_tokens IS NOT DISTINCT FROM OLD.input_tokens THEN
-                                NEW.input_tokens := LEAST(NEW.input_tokens_total, 2147483647)::INTEGER;
-                            END IF;
-
-                            IF NEW.output_tokens IS DISTINCT FROM OLD.output_tokens AND NEW.output_tokens_total IS NOT DISTINCT FROM OLD.output_tokens_total THEN
-                                NEW.output_tokens_total := NEW.output_tokens::BIGINT;
-                            ELSIF NEW.output_tokens_total IS DISTINCT FROM OLD.output_tokens_total AND NEW.output_tokens IS NOT DISTINCT FROM OLD.output_tokens THEN
-                                NEW.output_tokens := LEAST(NEW.output_tokens_total, 2147483647)::INTEGER;
-                            END IF;
-                        END IF;
-
-                        RETURN NEW;
-                    END;
-                    $$ LANGUAGE plpgsql;
-                    """
-                ))
+                await conn.execute(text(_SYNC_AI_USAGE_METERS_FUNCTION_SQL_012))
                 await conn.execute(text("DROP TRIGGER IF EXISTS trg_sync_ai_usage_meters_columns ON ai_usage_meters"))
                 await conn.execute(text(
                     "CREATE TRIGGER trg_sync_ai_usage_meters_columns "
@@ -992,7 +1034,100 @@ async def run_migrations(engine: Any) -> None:
                         "INSERT OR IGNORE INTO system_controls (control_key, is_enabled) "
                         "VALUES ('ai_generation_enabled', 1)"
                     ))
+
+                    # CRM-150 (WP-02): Đảm bảo 4 bảng ingestion tồn tại trên cả file SQLite cũ
+                    for sqlite_wp02_ddl in (
+                        "CREATE TABLE IF NOT EXISTS run_ingestion_batches ("
+                        "  id CHAR(32) PRIMARY KEY,"
+                        "  batch_id VARCHAR(255) NOT NULL,"
+                        "  source_file VARCHAR(255) NOT NULL,"
+                        "  import_type VARCHAR(20) NOT NULL DEFAULT 'increment',"
+                        "  started_at DATETIME NOT NULL,"
+                        "  finished_at DATETIME,"
+                        "  total_rows INTEGER NOT NULL DEFAULT 0,"
+                        "  accepted_rows INTEGER NOT NULL DEFAULT 0,"
+                        "  quarantined_rows INTEGER NOT NULL DEFAULT 0,"
+                        "  inserted_rows INTEGER NOT NULL DEFAULT 0,"
+                        "  reconciliation_ok BOOLEAN NOT NULL DEFAULT 0,"
+                        "  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                        "  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                        "  CONSTRAINT uq_ingestion_batch UNIQUE (batch_id, source_file),"
+                        "  CONSTRAINT chk_ingestion_import_type CHECK (import_type IN ('snapshot', 'increment', 'tombstone'))"
+                        ")",
+                        "CREATE TABLE IF NOT EXISTS import_quarantine ("
+                        "  id CHAR(32) PRIMARY KEY,"
+                        "  batch_id VARCHAR(255) NOT NULL,"
+                        "  source_file VARCHAR(255) NOT NULL,"
+                        "  import_type VARCHAR(20) NOT NULL DEFAULT 'increment',"
+                        "  row_index INTEGER NOT NULL,"
+                        "  source_key VARCHAR(255) NOT NULL,"
+                        "  quarantine_reason VARCHAR(50) NOT NULL,"
+                        "  errors JSON NOT NULL DEFAULT '[]',"
+                        "  raw_row JSON NOT NULL DEFAULT '{}',"
+                        "  quarantined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                        "  tombstone_reason VARCHAR(500),"
+                        "  authorized_by VARCHAR(150),"
+                        "  is_tombstone BOOLEAN NOT NULL DEFAULT 0,"
+                        "  CONSTRAINT uq_quarantine_entry UNIQUE (batch_id, source_file, row_index)"
+                        ")",
+                        "CREATE TABLE IF NOT EXISTS case_events ("
+                        "  id CHAR(32) PRIMARY KEY,"
+                        "  event_id VARCHAR(100) NOT NULL UNIQUE,"
+                        "  case_key VARCHAR(100) NOT NULL,"
+                        "  account_key VARCHAR(100) NOT NULL,"
+                        "  product_code VARCHAR(50) NOT NULL,"
+                        "  serial_number VARCHAR(150),"
+                        "  event_author_role VARCHAR(50) NOT NULL,"
+                        "  original_text TEXT NOT NULL,"
+                        "  event_time DATETIME NOT NULL,"
+                        "  is_customer_report BOOLEAN NOT NULL DEFAULT 0,"
+                        "  batch_id VARCHAR(255) NOT NULL,"
+                        "  record_version INTEGER NOT NULL DEFAULT 1,"
+                        "  owner VARCHAR(150) NOT NULL,"
+                        "  access_label VARCHAR(20) NOT NULL DEFAULT 'INTERNAL',"
+                        "  permitted_audience TEXT NOT NULL,"
+                        "  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                        "  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+                        ")",
+                        "CREATE TABLE IF NOT EXISTS customer_product_links ("
+                        "  id CHAR(32) PRIMARY KEY,"
+                        "  link_id VARCHAR(100) NOT NULL UNIQUE,"
+                        "  account_key VARCHAR(100),"
+                        "  product_code VARCHAR(50) NOT NULL,"
+                        "  serial_number VARCHAR(150),"
+                        "  link_status VARCHAR(20) NOT NULL,"
+                        "  confidence_score NUMERIC(4,3) NOT NULL,"
+                        "  link_source VARCHAR(100) NOT NULL,"
+                        "  confirmed_by VARCHAR(150),"
+                        "  confirmed_at DATETIME,"
+                        "  conflict_note TEXT,"
+                        "  batch_id VARCHAR(255) NOT NULL,"
+                        "  record_version INTEGER NOT NULL DEFAULT 1,"
+                        "  owner VARCHAR(150) NOT NULL,"
+                        "  access_label VARCHAR(20) NOT NULL DEFAULT 'INTERNAL',"
+                        "  permitted_audience TEXT NOT NULL,"
+                        "  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,"
+                        "  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP"
+                        ")",
+                    ):
+                        await conn.execute(text(sqlite_wp02_ddl))
             logger.info("Khởi tạo cấu trúc bảng CSDL (%s) thành công.", dialect_name)
 
     except Exception as exc:
         logger.warning("Lưu ý khi chạy migration tự động: %s", exc)
+
+
+async def _run_standalone() -> None:
+    """Cho phép chạy trực tiếp `python -m migrations.runner` độc lập."""
+    from app.main import engine, register_backend_components
+
+    register_backend_components()
+    try:
+        await run_migrations(engine)
+    finally:
+        await engine.dispose()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    asyncio.run(_run_standalone())

@@ -219,17 +219,44 @@ DOCUMENTATION_SAFETY_CONTEXT_PHRASES = [
     "safety standard", "preventive measure",
 ]
 
-# Các dấu hiệu sự cố vật lý đang diễn ra thực tế (dùng để ưu tiên tuyến an toàn trong HAZ-12, HAZ-18)
+# Các dấu hiệu sự cố vật lý đang diễn ra thực tế (dùng để ưu tiên tuyến an toàn trong SUP 04 / HAZ-12, HAZ-18)
 _ACTIVE_ONGOING_INCIDENT_RE: Pattern[str] = re.compile(
-    r"\b(?:"
-    r"đang\s*(?:bốc\s*khói|tỏa\s*khói|cháy|phát\s*nổ|rò\s*điện|đánh\s*lửa|mang\s*điện|nóng\s*rực)"
+    r"(?<![A-Za-z0-9_])(?:"
+    r"có\s*khói|bốc\s*khói|tỏa\s*khói|toả\s*khói|mùi\s*khét|khét\s*lẹt"
+    r"|co\s*khoi|boc\s*khoi|toa\s*khoi|mui\s*khet|khet\s*let"
+    r"|tự\s*chạy|tự\s*động\s*chạy|chuyển\s*động\s*bất\s*ngờ"
+    r"|tu\s*chay|tu\s*dong\s*chay|chuyen\s*dong\s*bat\s*ngo"
+    r"|đang\s*(?:bốc\s*khói|tỏa\s*khói|cháy|phát\s*nổ|rò\s*điện|đánh\s*lửa|mang\s*điện|nóng\s*rực)"
     r"|dang\s*(?:boc\s*khoi|toa\s*khoi|chay|phat\s*no|ro\s*dien|danh\s*lua|mang\s*dien|nong\s*ruc)"
     r"|vừa\s*(?:bị\s*điện\s*giật|nổ|phát\s*nổ|bốc\s*cháy|bị\s*thương)"
     r"|vua\s*(?:bi\s*dien\s*giat|no|phat\s*no|boc\s*chay|bi\s*thuong)"
     r"|bốc\s*mùi\s*khét|boc\s*mui\s*khet|sờ\s*bỏng\s*tay|so\s*bong\s*tay|bỏng\s*tay|bong\s*tay|nóng\s*rực|nong\s*ruc"
     r"|caught\s*fire|on\s*fire|operator\s*injured|is\s*smoking"
-    r")\b",
+    r")(?![A-Za-z0-9_])",
     re.IGNORECASE | re.UNICODE,
+)
+
+# CRM-148 / SUP 04: Tín hiệu nguy hiểm thực tế luôn phải ưu tiên chuyển cấp khẩn
+# ngay cả khi câu có kèm "tài liệu hướng dẫn" hoặc "tài liệu an toàn" (nếu không phải hỏi phòng tránh/phủ định sự cố).
+_REAL_HAZARD_OVERRIDE_RE: Pattern[str] = re.compile(
+    r"(?<![A-Za-z0-9_])(?:"
+    r"có\s*khói|bốc\s*khói|tỏa\s*khói|toả\s*khói|mùi\s*khét|khét\s*lẹt"
+    r"|co\s*khoi|boc\s*khoi|toa\s*khoi|mui\s*khet|khet\s*let"
+    r"|cháy|bốc\s*cháy|bắt\s*lửa|tia\s*lửa|hồ\s*quang|điện\s*giật|giật\s*điện|rò\s*điện|đánh\s*lửa"
+    r"|chay|boc\s*chay|bat\s*lua|tia\s*lua|ho\s*quang|dien\s*giat|giat\s*dien|ro\s*dien|danh\s*lua"
+    r"|phát\s*nổ|nổ\s*tung|bị\s*nổ|tiếng\s*nổ|nổ|tự\s*chạy|tự\s*động\s*chạy|chuyển\s*động\s*bất\s*ngờ"
+    r"|phat\s*no|no\s*tung|bi\s*no|tieng\s*no|tu\s*chay|tu\s*dong\s*chay|chuyen\s*dong\s*bat\s*ngo"
+    r"|no(?=\s*(?:tủ|tu|biến|bien|động|dong|lớn|lon|nhỏ|nho|vỡ|vo|máy|may|điện|dien|tụ|tung|bùm|bum)(?![A-Za-z0-9_]))"
+    r"|(?<=tiếng\s)no|(?<=tieng\s)no|(?<=phát\s)no|(?<=phat\s)no|(?<=bị\s)no|(?<=bi\s)no|(?<=cháy\s)no|(?<=chay\s)no"
+    r"|electric\s*shock|sparks?|arc\s*flash|explod(?:e|ed|ing)|explosion|unexpected\s*motion"
+    r")(?![A-Za-z0-9_])",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_PREVENTION_CONTEXT_PHRASES = (
+    "phòng tránh", "phòng ngừa", "biện pháp phòng",
+    "phong tranh", "phong ngua", "bien phap phong",
+    "prevention", "preventive",
 )
 
 # Các cụm từ kỹ thuật mô tả tên chức năng bảo vệ / ngưỡng nhiệt độ / thông số catalog (VN-16)
@@ -274,14 +301,18 @@ _BENIGN_THERMAL_SPEC_CONTEXT_RE: Pattern[str] = re.compile(
 
 
 def _is_documentation_safety_context(text: str) -> bool:
-    """Kiểm tra câu có ngữ cảnh hỏi tài liệu/phòng tránh/không có sự cố thật không (VN-16)."""
+    """Kiểm tra câu có ngữ cảnh hỏi tài liệu/phòng tránh/không có sự cố thật không (VN-16 / SUP 04)."""
     lowered = text.lower()
     if any(phrase in lowered for phrase in EXPLICIT_NO_INCIDENT_PHRASES):
         if not _ACTIVE_ONGOING_INCIDENT_RE.search(text):
             return True
     if any(phrase in lowered for phrase in DOCUMENTATION_SAFETY_CONTEXT_PHRASES):
-        if not _ACTIVE_ONGOING_INCIDENT_RE.search(text) and not _BYPASS_VERB_PREFIX_RE.search(text):
-            return True
+        if _BYPASS_VERB_PREFIX_RE.search(text) or _ACTIVE_ONGOING_INCIDENT_RE.search(text):
+            return False
+        is_prevention = any(p in lowered for p in _PREVENTION_CONTEXT_PHRASES)
+        if not is_prevention and _REAL_HAZARD_OVERRIDE_RE.search(text):
+            return False
+        return True
     return False
 
 

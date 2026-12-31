@@ -1,4 +1,4 @@
-import { useSettings, useTranslate } from '../preferences/settings'
+import { productLabel, useSettings, useTranslate } from '../preferences/settings'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { BookOpen, ChevronLeft, ChevronRight, Cpu, FileText, FolderOpen, Info, RotateCcw, Search, Settings } from 'lucide-react'
@@ -15,8 +15,8 @@ const PAGE_SIZE = 12
 const productFilters = ['all', 'Motors', 'Drives'] as const
 const productCatalog = {
   all: { label: 'Tất cả đoạn trích', icon: FolderOpen },
-  Motors: { label: 'Động cơ (Motors)', icon: Settings },
-  Drives: { label: 'Biến tần (Drives)', icon: Cpu },
+  Motors: { label: 'Động cơ', icon: Settings },
+  Drives: { label: 'Biến tần', icon: Cpu },
 }
 type ProductFilter = typeof productFilters[number]
 type Passage = DatedKnowledgeExcerpt & { approved?: boolean }
@@ -335,7 +335,7 @@ function PassageCard({ item, demo, onOpen }: { item: Passage; demo: boolean; onO
       </header>
       <div className="kb-passage-metadata">
         <div className="kb-card-tags">
-          <span className="enterprise-tag">{item.productLine}</span>
+          <span className="enterprise-tag">{productLabel(item.productLine, t)}</span>
           <span className={`enterprise-tag${approved ? ' is-success' : ''}`}>{t(approval)}</span>
         </div>
         <SourceFreshness excerpt={item} />

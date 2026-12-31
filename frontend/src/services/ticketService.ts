@@ -17,22 +17,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function normalizeStatus(value: unknown): TicketStatus {
-  const status = String(value ?? 'PROCESSING').toUpperCase()
+function normalizeStatus(value: unknown): Ticket['status'] {
+  const status = String(value ?? 'PROCESSING').trim().toUpperCase()
 
-  if (status === 'OPEN' || status === 'PENDING' || status === 'PENDING_REVIEW') {
+  if (status === 'OPEN' || status === 'AI_SOLVED' || status === 'RESOLVED' || status === 'CLOSED') return status
+
+  if (status === 'PENDING' || status === 'PENDING_REVIEW') {
     return 'PENDING_REVIEW'
   }
 
   if (status === 'IN_PROGRESS' || status === 'PROCESSING') {
     return 'PROCESSING'
   }
-
-  if (status === 'CLOSED') return 'CLOSED'
-
-if (status === 'RESOLVED') return 'RESOLVED'
-
-if (status === 'AI_SOLVED') return 'AI_SOLVED'
 
   if (status === 'ESCALATED' || status === 'HAZARD_ESCALATED') {
     return 'HAZARD_ESCALATED'
@@ -54,6 +50,10 @@ function normalizePriority(value: unknown): TicketPriority {
     : 'MEDIUM'
 }
 
+function optionalText(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.trim() || undefined : undefined
+}
+
 function normalizeTicket(raw: unknown, index: number): Ticket {
   if (!isRecord(raw)) throw new Error(`Ticket tại vị trí ${index} không hợp lệ`)
   const responseTime = raw.responseTimeMinutes
@@ -65,7 +65,9 @@ function normalizeTicket(raw: unknown, index: number): Ticket {
   return {
     id: String(raw.ticket_number ?? raw.id ?? raw.ticketId ?? raw.caseId ?? `TK-${index + 1}`),
     backendId: typeof raw.id === 'string' ? raw.id : undefined,
-    productId: typeof raw.product_id === 'string' ? raw.product_id : undefined,
+    productId: optionalText(raw.product_id ?? raw.productId),
+    model: optionalText(raw.model) ?? optionalText(raw.product_model)
+      ?? (isRecord(raw.product) ? optionalText(raw.product.model) : undefined),
     title: String(raw.subject ?? raw.title ?? 'Chưa có tiêu đề').trim(),
     customerName: String(
       raw.customerName
@@ -81,14 +83,13 @@ function normalizeTicket(raw: unknown, index: number): Ticket {
     responseTimeMinutes: typeof responseTime === 'number' && Number.isFinite(responseTime) && responseTime >= 0 ? responseTime : null,
     device: device?.trim() ?? UNKNOWN_TICKET_DEVICE,
 
-      safetyLabel: safetyLabel === true || safetyLabel === 'true',
-
-      serialNumber: String(raw.serial_number ?? raw.serialNumber ?? ''),
-
-      hazardReason: String(raw.hazard_reason ?? raw.hazardReason ?? ''),
-
-      description: typeof raw.description === 'string' ? raw.description : '',
-      assignee: String(
+    safetyLabel: safetyLabel === true || safetyLabel === 'true',
+    serialNumber: optionalText(raw.serial_number ?? raw.serialNumber),
+    firmwareVersion: optionalText(raw.firmware_version ?? raw.firmwareVersion),
+    intendedRecipient: optionalText(raw.intended_recipient ?? raw.intendedRecipient),
+    hazardReason: String(raw.hazard_reason ?? raw.hazardReason ?? ''),
+    description: typeof raw.description === 'string' ? raw.description : '',
+    assignee: String(
       raw.assignee
       ?? raw.assigned_to
       ?? 'Chưa phân công'
@@ -191,6 +192,7 @@ export function createTicketNote(id: string, content: string): Promise<TicketNot
 export interface TicketOption {
   id: string
   name: string
+  model?: string
 }
 
 export interface TicketOptions {
@@ -232,11 +234,10 @@ async function fetchTicketOptions(token: string | null): Promise<TicketOptions> 
   }
 
   return {
-    products: payload.products.filter(
-      (item): item is TicketOption =>
-        isRecord(item)
-        && typeof item.id === 'string'
-        && typeof item.name === 'string'
+    products: payload.products.flatMap(item =>
+      isRecord(item) && typeof item.id === 'string' && typeof item.name === 'string'
+        ? [{ id: item.id, name: item.name, model: optionalText(item.model) }]
+        : []
     ),
     categories: payload.categories.filter(
       (item): item is TicketOption =>
@@ -248,11 +249,14 @@ async function fetchTicketOptions(token: string | null): Promise<TicketOptions> 
 }
 export interface CreateTicketInput {
   title: string
-  customerName: string
+  customerName?: string
   description: string
   priority: TicketPriority
-  productId: string
-  categoryId: string
+  productId?: string
+  categoryId?: string
+  serialNumber?: string
+  firmwareVersion?: string
+  intendedRecipient?: string
   isHazardEscalated: boolean
   hazardReason: string
 }
@@ -267,15 +271,18 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
     },
     body: JSON.stringify({
-    subject: input.title,
-    description: input.description,
-    product_id: input.productId,
-    category_id: input.categoryId,
-    priority: input.priority === 'URGENT' ? 'CRITICAL' : input.priority,
-    created_by: input.customerName,
-    is_hazard_escalated: input.isHazardEscalated,
-    hazard_reason: input.isHazardEscalated ? input.hazardReason : null,
-  }),
+      subject: input.title.trim(),
+      description: input.description,
+      product_id: optionalText(input.productId) ?? null,
+      category_id: optionalText(input.categoryId) ?? null,
+      serial_number: optionalText(input.serialNumber) ?? null,
+      firmware_version: optionalText(input.firmwareVersion) ?? null,
+      intended_recipient: optionalText(input.intendedRecipient) ?? null,
+      priority: input.priority === 'URGENT' ? 'CRITICAL' : input.priority,
+      created_by: optionalText(input.customerName) ?? null,
+      is_hazard_escalated: input.isHazardEscalated,
+      hazard_reason: input.isHazardEscalated ? input.hazardReason : null,
+    }),
     signal: AbortSignal.timeout(15000),
   })
 
@@ -295,14 +302,20 @@ export async function createTicket(input: CreateTicketInput): Promise<Ticket> {
 
   return {
     ...ticket,
-    productId: ticket.productId ?? input.productId,
-    customerName: input.customerName,
+    customerName: optionalText(input.customerName) ?? ticket.customerName,
     priority: input.priority,
   }
 }
 
+export class TicketDetailError extends Error {
+  constructor(readonly status: number) {
+    super(status === 404 ? 'Không tìm thấy ticket' : `Không tải được chi tiết ticket: HTTP ${status}`)
+  }
+}
+
 export async function getTicketDetail(
-  backendId: string
+  backendId: string,
+  signal?: AbortSignal
 ): Promise<Ticket> {
   const token = getStoredToken()
 
@@ -313,19 +326,19 @@ export async function getTicketDetail(
       headers: token
         ? { Authorization: `Bearer ${token}` }
         : {},
-      signal: AbortSignal.timeout(15000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
     }
   )
 
-  if (!response.ok) {
-    throw new Error(
-      `Không tải được chi tiết ticket: HTTP ${response.status}`
-    )
-  }
+  if (!response.ok) throw new TicketDetailError(response.status)
 
   const payload: unknown = await response.json()
 
-  return normalizeTicket(payload, 0)
+  const ticket = normalizeTicket(payload, 0)
+  if (ticket.backendId?.toLowerCase() !== backendId.toLowerCase()) {
+    throw new Error('Không thể tải chi tiết ticket.')
+  }
+  return ticket
 }
 
 export interface UpdateTicketInput {
