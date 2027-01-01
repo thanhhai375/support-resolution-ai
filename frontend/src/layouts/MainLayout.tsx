@@ -192,7 +192,7 @@ export default function MainLayout() {
       }
     }
     window.addEventListener('keydown', onKey)
-    const desktop = window.matchMedia('(min-width: 721px)')
+    const desktop = window.matchMedia('(min-width: 961px)')
     const closeOnDesktop = () => { if (desktop.matches) setMenuOpen(false) }
     desktop.addEventListener('change', closeOnDesktop)
     return () => {

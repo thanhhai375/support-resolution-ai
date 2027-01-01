@@ -173,3 +173,550 @@ html[data-theme="dark"] :is(.auth-wordmark strong, .table-footer > span) {
   color: #e8f1ff !important;
   text-shadow: none;
 }
+
+/* Song Nhat / Industrial operations. Presentation only; loaded after page CSS.
+   Keep existing role checks, state, routes, accessible names and API contracts. */
+.crm-shell {
+  --songnhat-radius: 6px;
+  --ui-elevation: none;
+  --shell-sidebar-width: 238px;
+  --page-gutter: clamp(18px, 2vw, 32px);
+  font-size: 14px;
+}
+
+/* Keep Song Nhat's original sidebar palette and lighter navigation styling. */
+.crm-shell .sidebar { padding: 24px 14px 18px; }
+.crm-shell .sidebar-heading {
+  padding: 0 3px 20px;
+  margin: 0 0 17px;
+  border-bottom: 1px solid var(--border);
+}
+.crm-shell .workspace-brand { gap: 10px; }
+.crm-shell .workspace-logo {
+  width: 42px;
+  height: 42px;
+  border-radius: 3px;
+}
+.crm-shell .workspace-wordmark {
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: .025em;
+  white-space: normal;
+}
+.crm-shell .workspace-wordmark small { font-size: 11px; letter-spacing: 0; }
+.crm-shell .navigation { gap: 3px; }
+.crm-shell .sidebar .nav-item {
+  min-height: 44px;
+  position: relative;
+  padding: 9px 12px;
+  border-radius: 4px;
+  gap: 11px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+.crm-shell .sidebar .nav-item svg { width: 18px; height: 18px; }
+.crm-shell .sidebar .nav-item.active { font-weight: 700; }
+.crm-shell .sidebar .nav-item[href="/analytics"] { margin-top: 14px; }
+.crm-shell .sidebar .nav-item[href="/analytics"]::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: -8px;
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+.crm-shell .sidebar-account { padding-top: 16px; }
+.crm-shell .sidebar .staff-avatar { border-radius: 5px; }
+.crm-shell .sidebar :is(.logout-button, .sidebar-close, #account-options button) { border-radius: 4px; }
+
+/* Flat working surfaces. Semantic warning styles are not overridden. */
+.crm-shell .topbar {
+  background: var(--surface);
+  box-shadow: none;
+  border-bottom: 1px solid var(--border);
+}
+.crm-shell .workspace-location strong { font-size: clamp(14px, 1.3vw, 19px); font-weight: 700; }
+.crm-shell .workspace-location > svg { color: var(--ui-muted); }
+.crm-shell .top-search { border-radius: 4px; background: var(--ui-soft); }
+.crm-shell .batch-status { border-radius: 4px; }
+.crm-shell .page-content { padding-top: 22px; max-width: 1800px; }
+.crm-shell :is(.enterprise-page .panel, .enterprise-table-card, .stat-card, .user-stat-card) {
+  border-radius: var(--songnhat-radius);
+  box-shadow: none;
+}
+.crm-shell .stat-card:hover { transform: none; box-shadow: none; }
+.crm-shell .enterprise-page.workspace-page {
+  --page-section-gap: 14px;
+  --page-card-padding: clamp(14px, 1.4vw, 20px);
+}
+.crm-shell .workspace-page-header {
+  padding: var(--page-card-padding);
+  gap: 13px;
+}
+.crm-shell .workspace-page-heading { gap: 12px; }
+.crm-shell .workspace-page-heading > .enterprise-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+}
+.crm-shell .workspace-page-heading h1 {
+  font-size: clamp(23px, 2vw, 30px);
+  font-weight: 720;
+  letter-spacing: -.025em;
+}
+.crm-shell .enterprise-page h2 { font-size: 16px; letter-spacing: -.015em; }
+.crm-shell .enterprise-icon-title > svg { width: 18px; height: 18px; }
+.crm-shell .enterprise-page :is(.primary-button, .secondary-button, .danger-button, .danger-ghost) {
+  border-radius: 4px;
+  box-shadow: none;
+}
+.crm-shell .enterprise-page :is(.workspace-search, select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"])) {
+  border-radius: 4px;
+}
+.crm-shell .enterprise-page .enterprise-tag { border-radius: 3px; }
+.crm-shell .workspace-page .workspace-data-card th,
+.crm-shell .corporate-dashboard .dashboard-queue-table th {
+  font-weight: 650;
+  border-bottom: 1px solid var(--border);
+}
+/* Use the same instrument-strip treatment in ticket and reporting workspaces. */
+.crm-shell .workspace-metric-grid {
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.crm-shell .workspace-metric-grid .workspace-metric {
+  border: 0;
+  border-inline-end: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.crm-shell .workspace-metric-grid .workspace-metric:last-child { border-inline-end: 0; }
+.crm-shell .workspace-metric-grid .workspace-metric .enterprise-icon {
+  border-radius: 0;
+}
+.crm-shell .workspace-metric-grid .workspace-metric dd { font-variant-numeric: tabular-nums; }
+@media (max-width: 960px) {
+  .crm-shell .workspace-metric-grid .workspace-metric:nth-child(2n) { border-inline-end: 0; }
+  .crm-shell .workspace-metric-grid .workspace-metric:nth-child(-n+2):not(:last-child) { border-bottom: 1px solid var(--border); }
+}
+.crm-shell .workspace-page .workspace-data-card td { border-bottom-color: var(--border); }
+
+/* Dashboard: original welcome banner; compact grouped KPI strip below. */
+.crm-shell .enterprise-dashboard .dashboard-overview { border-radius: 12px; }
+.crm-shell .dashboard-actions :is(.primary-button, .secondary-button) { border-radius: 8px; }
+.crm-shell .corporate-dashboard .dashboard-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+  margin-bottom: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.crm-shell .corporate-dashboard .dashboard-stats .stat-card {
+  border: 0;
+  border-radius: 0;
+  min-height: 120px;
+  padding: 16px 18px;
+  gap: 5px 8px;
+  align-content: center;
+  border-inline-end: 1px solid var(--border);
+}
+.crm-shell .corporate-dashboard .dashboard-stats .stat-card:last-child { border-inline-end: 0; }
+.crm-shell .corporate-dashboard .stat-label { font-size: 12px; font-weight: 650; margin: 0; min-height: 0; }
+.crm-shell .corporate-dashboard .stat-value { font-size: clamp(27px, 2.5vw, 36px); font-weight: 730; font-variant-numeric: tabular-nums; letter-spacing: -.045em; }
+.crm-shell .corporate-dashboard .stat-helper { font-size: 12px; margin: 0; }
+.crm-shell .corporate-dashboard .stat-icon { width: 28px; height: 28px; border-radius: 4px; }
+.crm-shell .corporate-dashboard .stat-icon svg { width: 21px; height: 21px; }
+html[data-theme="dark"] .crm-shell .corporate-dashboard .dashboard-stats .stat-card { background-color: var(--surface) !important; }
+
+.crm-shell .corporate-dashboard :is(.dashboard-panels, .dashboard-operations) { gap: 14px; margin-bottom: 14px; }
+.crm-shell .corporate-dashboard .dashboard-panels { grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); align-items: start; }
+.crm-shell .corporate-dashboard .panel { padding: 17px; min-width: 0; }
+.crm-shell .corporate-dashboard .dashboard-queue { border-top: 3px solid var(--primary); padding-top: 15px; }
+.crm-shell .dashboard-queue-table { border-radius: 3px; }
+.crm-shell .dashboard-queue-table :is(th, td) { padding: 11px 8px; border-color: var(--border); }
+.crm-shell .dashboard-queue-table td { font-size: 12px; }
+.crm-shell .dashboard-filters { gap: 5px; }
+.crm-shell .dashboard-filters button {
+  border-radius: 3px;
+  padding-inline: 10px;
+}
+.crm-shell .dashboard-filters button[aria-pressed="true"] {
+  border-color: var(--primary);
+  box-shadow: inset 0 -2px var(--primary);
+}
+.crm-shell .dashboard-filters button:disabled { opacity: .5; cursor: not-allowed; }
+.crm-shell .dashboard-queue-table .ticket-id,
+.crm-shell .ticket-feed .ticket-id-button,
+.crm-shell .ticket-record-id { font-variant-numeric: tabular-nums; font-weight: 650; }
+.crm-shell .dashboard-outcome-content {
+  display: grid;
+  grid-template-columns: minmax(74px, .35fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.crm-shell .dashboard-outcome-ring { width: 100%; max-width: 108px; }
+.crm-shell .dashboard-outcome-content .dashboard-details dt { min-width: 0; overflow-wrap: anywhere; }
+.crm-shell .dashboard-outcome-content .dashboard-details { min-width: 0; font-size: 12px; }
+.crm-shell .dashboard-details dd { font-variant-numeric: tabular-nums; }
+
+/* Ticket workbench — metadata as a reference sheet, not another hero card. */
+.crm-shell .enterprise-detail .ticket-record-header {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 10px 0 18px;
+  background: transparent;
+  margin: 0;
+}
+html[data-theme="dark"] .crm-shell .enterprise-detail .ticket-record-header {
+  background: transparent !important;
+}
+.crm-shell .enterprise-detail .ticket-record-title h1 { font-size: clamp(22px, 2vw, 30px); text-wrap: wrap; letter-spacing: -.025em; }
+.crm-shell .ticket-record-header > .enterprise-icon { width: 42px; height: 42px; border-radius: 4px; }
+.crm-shell .ticket-record-badges > div { border-radius: 4px; border-color: var(--border); min-width: 106px; padding: 8px 10px; }
+.crm-shell .ticket-record-layout { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
+.crm-shell .ticket-record-layout .ticket-conversation { border-top: 2px solid var(--primary); }
+.crm-shell .ticket-record-layout .ticket-properties dl {
+  padding: 10px 11px;
+  border-radius: 4px;
+  gap: 9px 12px;
+}
+.crm-shell .ticket-record-layout .ticket-properties dd { overflow-wrap: anywhere; min-width: 0; }
+.crm-shell .ticket-record-layout .message p {
+  border-radius: 4px;
+  line-height: 1.65;
+}
+.crm-shell .ticket-record-layout .customer-message p {
+  border-inline-start: 3px solid var(--songnhat-sky);
+}
+.crm-shell .ticket-record-layout .copilot-citations { border-radius: 4px; }
+.crm-shell .enterprise-detail .evidence-source-button { border-radius: 4px; }
+
+/* Restore the warning row in dark mode; do not neutralize risk semantics. */
+html[data-theme="dark"] .crm-shell .enterprise-tickets .ticket-feed .ticket-row-danger td {
+  background-color: #392831 !important;
+}
+html[data-theme="dark"] .crm-shell .enterprise-tickets .ticket-feed .ticket-row-danger:hover td {
+  background-color: #49303a !important;
+}
+html[data-theme="dark"] .crm-shell .enterprise-tickets .ticket-feed .ticket-row-danger td:first-child {
+  box-shadow: inset 3px 0 #ef8296;
+}
+@media (max-width: 1200px) {
+  .crm-shell .corporate-dashboard .dashboard-panels { grid-template-columns: minmax(0, 1fr); }
+  .crm-shell .dashboard-outcome-content { grid-template-columns: minmax(90px, 125px) minmax(0, 1fr); }
+}
+@media (max-width: 1100px) {
+  .crm-shell { --shell-sidebar-width: 204px; }
+  .crm-shell .sidebar { padding-inline: 12px; }
+  .crm-shell .workspace-logo { width: 36px; height: 36px; }
+  .crm-shell .workspace-wordmark { font-size: 14px; }
+  .crm-shell .corporate-dashboard .dashboard-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .crm-shell .corporate-dashboard .dashboard-stats .stat-card { min-height: 106px; }
+  .crm-shell .corporate-dashboard .dashboard-stats .stat-card:nth-child(2n) { border-inline-end: 0; }
+  .crm-shell .corporate-dashboard .dashboard-stats .stat-card:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
+}
+@media (max-width: 1040px) {
+  .crm-shell .ticket-record-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .crm-shell { --shell-sidebar-width: 0px; --page-gutter: 14px; }
+  .crm-shell .sidebar { padding: 20px 14px; }
+  .crm-shell .workspace-logo { width: 42px; height: 42px; }
+  .crm-shell .workspace-wordmark { font-size: 16px; }
+  .crm-shell .corporate-dashboard .panel { padding: 13px; }
+  .crm-shell .corporate-dashboard .dashboard-stats .stat-card { padding: 12px; min-height: 118px; }
+  .crm-shell .corporate-dashboard .stat-label { min-height: 2.5em; }
+  .crm-shell .corporate-dashboard .stat-helper { font-size: 11px; }
+  .crm-shell .workspace-page-heading h1 { font-size: 23px; }
+}
+@media (max-width: 420px) {
+  .crm-shell .dashboard-outcome-content { grid-template-columns: minmax(0, 1fr); }
+  .crm-shell .dashboard-outcome-ring { width: 90px; justify-self: center; }
+  .crm-shell .corporate-dashboard .stat-icon { width: 18px; height: 18px; }
+  .crm-shell .corporate-dashboard .stat-icon svg { width: 18px; height: 18px; }
+}
+/* End Song Nhat industrial workspace */
+
+/* Responsive workspace refinement. Preserve brand, welcome hero and auth pages. */
+.crm-shell .sidebar .workspace-wordmark small,
+.crm-shell .corporate-dashboard .stat-helper,
+.crm-shell .enterprise-table-card .enterprise-table-hint,
+.crm-shell .workspace-page .subtitle,
+.crm-shell .page-footer {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.crm-shell .corporate-dashboard .stat-label,
+.crm-shell .dashboard-outcome-content .dashboard-details,
+.crm-shell .dashboard-queue-table :is(th, td),
+.crm-shell .workspace-page .workspace-data-card :is(th, td) {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.crm-shell .enterprise-page :is(.ticket-badge, .user-role-badge, .user-status-badge, .enterprise-tag) {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.enterprise-detail .ticket-record-badges .ticket-badge:not(.ticket-status-badge) { font-size: 14px; }
+.crm-shell .enterprise-page .ticket-badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.crm-shell .enterprise-tickets .ticket-feed .ticket-id-button { font-size: 13px; }
+.crm-shell .ticket-record-layout .ticket-properties dl { font-size: 14px; }
+.crm-shell .kb-passage-title h3 { text-wrap: balance; }
+.crm-shell .kb-passage-actions .subtitle { text-wrap: pretty; }
+
+/* The context comes first in source order for single-column layouts.
+   Keep the existing desktop conversation-left / context-right arrangement. */
+@media (min-width: 1041px) {
+  .crm-shell .ticket-record-layout > .ticket-record-context { grid-column: 2; grid-row: 1; }
+  .crm-shell .ticket-record-layout > .ticket-record-primary { grid-column: 1; grid-row: 1; }
+}
+
+/* Dark mode uses the existing semantic colors on subdued surfaces.
+   Only authenticated workspace elements are affected. */
+html[data-theme="dark"] .crm-shell {
+  --sn-status-neutral-bg: #293b50;
+  --sn-status-neutral-ink: #d5e3f4;
+  --sn-status-info-bg: #1e3b56;
+  --sn-status-info-ink: #b5dbff;
+  --sn-status-ok-bg: #143b32;
+  --sn-status-ok-ink: #a4e9c9;
+  --sn-status-warn-bg: #42331c;
+  --sn-status-warn-ink: #ffdc98;
+  --sn-status-danger-bg: #48292e;
+  --sn-status-danger-ink: #ffc5ce;
+}
+html[data-theme="dark"] .crm-shell .ticket-badge:is([data-tone="low"], [data-tone="closed"], [data-tone="escalated"]) {
+  --badge-bg: var(--sn-status-neutral-bg);
+  --badge-ink: var(--sn-status-neutral-ink);
+}
+html[data-theme="dark"] .crm-shell .ticket-badge:is([data-tone="medium"], [data-tone="processing"]) {
+  --badge-bg: var(--sn-status-info-bg);
+  --badge-ink: var(--sn-status-info-ink);
+}
+html[data-theme="dark"] .crm-shell .ticket-badge:is([data-tone="high"], [data-tone="pending"]) {
+  --badge-bg: var(--sn-status-warn-bg);
+  --badge-ink: var(--sn-status-warn-ink);
+}
+html[data-theme="dark"] .crm-shell .ticket-badge:is([data-tone="urgent"], [data-tone="danger"]) {
+  --badge-bg: var(--sn-status-danger-bg);
+  --badge-ink: var(--sn-status-danger-ink);
+}
+html[data-theme="dark"] .crm-shell .ticket-badge[data-tone="resolved"] {
+  --badge-bg: var(--sn-status-ok-bg);
+  --badge-ink: var(--sn-status-ok-ink);
+}
+html[data-theme="dark"] .crm-shell :is(.user-role-badge, .user-avatar, .enterprise-tag, .copilot-detail-badge, .user-status-badge.inactive) {
+  background: var(--sn-status-neutral-bg) !important;
+  color: var(--sn-status-neutral-ink) !important;
+  border-color: var(--border);
+}
+html[data-theme="dark"] .crm-shell :is(.user-role-badge.admin, .user-role-badge.manager, .user-role-badge.staff,
+  .user-avatar.admin, .user-avatar.manager, .user-avatar.staff, .status-processing, .priority-medium) {
+  background: var(--sn-status-info-bg) !important;
+  color: var(--sn-status-info-ink) !important;
+}
+html[data-theme="dark"] .crm-shell :is(.user-role-badge.engineer, .user-avatar.engineer, .user-status-badge.active,
+  .enterprise-tag.is-success, .copilot-detail-badge.is-verified, .crm30-status-approved, .enterprise-notice.is-success,
+  .enterprise-icon.is-success, .status-resolved, .crm22-safety.no) {
+  background: var(--sn-status-ok-bg) !important;
+  color: var(--sn-status-ok-ink) !important;
+  border-color: #376b58 !important;
+}
+html[data-theme="dark"] .crm-shell :is(.crm30-status-pending, .copilot-detail-badge.is-unverified,
+  .status-pending, .priority-high, .source-notice, .batch-status[data-status="error"],
+  .copilot-hold-alert, .copilot-hold-lock, .copilot-hold-icon) {
+  background: var(--sn-status-warn-bg) !important;
+  color: var(--sn-status-warn-ink) !important;
+  border-color: #81633b !important;
+}
+html[data-theme="dark"] .crm-shell .copilot-hold-alert :is(h3, h4, p, strong, .copilot-hold-icon) {
+  color: var(--sn-status-warn-ink) !important;
+}
+html[data-theme="dark"] .crm-shell :is(.enterprise-notice.is-error, .enterprise-icon.is-error,
+  .crm30-status-rejected, .user-status-badge.inactive, .status-hazard, .priority-urgent, .crm22-safety.yes,
+  .kb-source-warning, .enterprise-tag.kb-outdated) {
+  background: var(--sn-status-danger-bg) !important;
+  color: var(--sn-status-danger-ink) !important;
+  border-color: #98606b !important;
+}
+html[data-theme="dark"] .crm-shell .enterprise-notice.is-error strong { color: inherit !important; }
+html[data-theme="dark"] .crm-shell :is(.danger-ghost, .danger-button, .user-confirm-button.danger) {
+  color: var(--sn-status-danger-ink) !important;
+  background: var(--sn-status-danger-bg) !important;
+  border-color: #98606b !important;
+}
+html[data-theme="dark"] .crm-shell :is(.danger-ghost, .danger-button, .user-confirm-button.danger):hover:not(:disabled) {
+  background: #61343f !important;
+}
+html[data-theme="dark"] .crm-shell :is(.enterprise-feedback.is-error, .crm30-reason) { color: var(--sn-status-danger-ink); }
+html[data-theme="dark"] .crm-shell .enterprise-feedback.is-success { color: var(--sn-status-ok-ink); }
+html[data-theme="dark"] .crm-shell :is(.ticket-properties dl, .ticket-record-badges > div, .copilot-facts, .trend-empty) {
+  background: var(--field);
+  border-color: var(--border);
+}
+html[data-theme="dark"] .crm-shell .ticket-id-button { color: var(--songnhat-accent); }
+
+/* Reuse the existing off-canvas sidebar and modal interaction on tablets. */
+@media (min-width: 721px) and (max-width: 960px) {
+  .crm-shell { --shell-sidebar-width: 0px; }
+  .crm-shell .topbar { gap: 12px; }
+  .crm-shell .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    width: min(284px, calc(100vw - 35px));
+    padding: 20px 14px;
+    z-index: 60;
+    visibility: hidden;
+    transform: translateX(-100%);
+    transition: transform .2s ease, visibility .2s;
+  }
+  .crm-shell.menu-open .sidebar { visibility: visible; transform: translateX(0); }
+  .crm-shell :is(.mobile-menu-button, .sidebar-close) {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--ui-ink);
+    background: var(--ui-soft);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .crm-shell .sidebar-backdrop { position: fixed; inset: 0; z-index: 50; background: rgb(17 27 48 / 40%); }
+  .crm-shell .workspace-logo { width: 42px; height: 42px; }
+  .crm-shell .workspace-wordmark { font-size: 16px; }
+}
+
+/* These tables can still scroll when the sidebar returns above 960px. */
+@media (max-width: 1200px) {
+  .crm-shell .ticket-feed tr > :first-child:not([colspan]),
+  .crm-shell .user-management-table tr > :last-child:not([colspan]) {
+    position: sticky;
+    z-index: 1;
+  }
+  .crm-shell .ticket-feed tr > :first-child:not([colspan]) { left: 0; }
+  .crm-shell .user-management-table tr > :last-child:not([colspan]) { right: 0; }
+  /* Let row hover, focus and safety colors override the opaque base. */
+  .crm-shell :where(.ticket-feed td:first-child, .user-management-table td:last-child):not([colspan]) {
+    background-color: var(--surface);
+  }
+}
+
+/* Compact tables, retaining native table semantics and every column.
+   Keep the ticket identifier or account actions visible while scrolling. */
+@media (max-width: 960px) {
+  .crm-shell :is(.dashboard-queue-table, .ticket-feed .table-scroll, .user-table-wrapper) {
+    max-width: 100%;
+    overscroll-behavior-inline: contain;
+    scroll-padding-inline: 8px;
+  }
+  .crm-shell :is(.dashboard-queue-table table, .user-management-table) {
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .crm-shell .enterprise-tickets .ticket-feed table { min-width: 760px; }
+  .crm-shell .dashboard-queue-table table { min-width: 580px; }
+  .crm-shell .user-management-page .user-management-table { min-width: 600px; }
+  .crm-shell :is(.dashboard-queue-table, .ticket-feed, .user-table-wrapper) :is(th, td) { padding: 10px 8px; }
+  .crm-shell :is(.dashboard-queue-table, .ticket-feed, .user-table-wrapper) th { white-space: normal; }
+  .crm-shell .dashboard-queue-table tr > :first-child:not([colspan]) {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+  }
+  .crm-shell :is(.dashboard-queue-table, .ticket-feed) tr > :first-child:not([colspan]) {
+    width: 112px;
+    min-width: 112px;
+    max-width: 112px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    box-shadow: 1px 0 var(--border);
+  }
+  .crm-shell :is(.dashboard-queue-table, .ticket-feed) th:first-child { background: var(--ui-soft); z-index: 3; }
+  .crm-shell .dashboard-queue-table td:first-child:not([colspan]) { background-color: var(--surface); }
+  html:not([data-theme="dark"]) .crm-shell .enterprise-tickets .ticket-feed .ticket-row-danger td:first-child {
+    background-color: #fff6f7;
+    box-shadow: inset 3px 0 #a9253a, 1px 0 var(--border);
+  }
+  html:not([data-theme="dark"]) .crm-shell .enterprise-tickets .ticket-feed .ticket-row-danger:hover td:first-child {
+    background-color: #fff0f2;
+  }
+  .crm-shell .enterprise-tickets .ticket-feed .ticket-id-button { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+  .crm-shell .dashboard-queue-table .ticket-id { white-space: normal; overflow-wrap: anywhere; }
+  .crm-shell .enterprise-tickets .ticket-feed .ticket-title { min-width: 150px; width: 24%; }
+  .crm-shell .user-management-page .user-management-table tr > :last-child:not([colspan]) {
+    width: 104px;
+    min-width: 104px;
+    max-width: 104px;
+    box-shadow: -1px 0 var(--border);
+  }
+  .crm-shell .user-management-page .user-management-table th:last-child { background: var(--ui-soft); z-index: 2; }
+  .crm-shell .user-management-table .user-row-actions { gap: 4px; }
+  .crm-shell .user-management-table .user-action-button { width: 40px; height: 40px; }
+  .crm-shell .user-management-table .user-protected-label { white-space: normal; overflow-wrap: anywhere; }
+  .crm-shell .user-management-table .user-protected-label svg { flex-shrink: 0; }
+  .crm-shell .user-table-panel td:first-child { min-width: 170px; }
+  .crm-shell .enterprise-table-card :is(.pagination button, .ticket-page-size select) { min-height: 40px; }
+}
+
+@media (max-width: 600px) {
+  .crm-shell .ticket-record-layout .ticket-properties dl { padding: 9px; gap: 8px 10px; font-size: 13px; }
+  .crm-shell .ticket-record-layout .ticket-controls label { min-width: 0; }
+  .crm-shell .ticket-record-layout .ticket-controls select { width: 100%; min-width: 0; }
+  .crm-shell .kb-passage-row { gap: 9px; }
+  .crm-shell .kb-passage-metadata .kb-source-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+  .crm-shell .kb-passage-actions { gap: 6px 10px; }
+  .crm-shell .kb-passage-actions .subtitle { flex: 1 1 110px; text-align: start; }
+  .crm-shell .analytics-page .ticket-trend-figure .ticket-trend-chart:has(> :nth-child(8):last-child) {
+    grid-template-columns: repeat(8, minmax(27px, 1fr)) !important;
+    gap: 0;
+    padding-inline: 0;
+  }
+  .crm-shell .analytics-page .ticket-trend-chart:has(> :nth-child(8):last-child) .ticket-trend-column small {
+    font-size: 10px;
+  }
+}
+@media (max-width: 520px) {
+  /* Reserve the full first row for the page name. Keep the batch date visible
+     beside search, with the existing focusable freshness tooltip. */
+  .crm-shell .topbar { grid-template-columns: 40px minmax(0, 1fr) clamp(84px, 24vw, 120px) 40px; column-gap: 8px; }
+  .crm-shell .mobile-menu-button { grid-column: 1; grid-row: 1; }
+  .crm-shell .workspace-location { grid-column: 2 / 4; grid-row: 1; }
+  .crm-shell .workspace-location strong { white-space: normal; overflow: visible; line-height: 1.25; font-size: 14px; }
+  .crm-shell .top-actions { display: contents; }
+  .crm-shell .header-link { grid-column: 4; grid-row: 1; }
+  .crm-shell .top-search-wrap { grid-column: 1 / 3; grid-row: 2; }
+  .crm-shell .top-search { padding-inline: 8px; gap: 6px; }
+  .crm-shell .batch-status { grid-column: 3 / 5; grid-row: 2; max-width: 100%; width: 100%; justify-content: center; text-align: center; padding: 4px 5px; overflow-wrap: anywhere; }
+  .crm-shell .global-search-results { width: min(296px, calc(100vw - 24px)); left: 0; right: auto; }
+  .crm-shell .enterprise-tickets .ticket-feed .ticket-open-link > span { display: block; overflow: visible; }
+  .crm-shell .dashboard-queue-table .ticket-id,
+  .crm-shell .enterprise-tickets .ticket-feed .ticket-id-button { font-size: 12px; }
+  .crm-shell :is(.dashboard-queue-table, .ticket-feed) tr > :first-child:not([colspan]) { width: 100px; min-width: 100px; max-width: 100px; }
+  .crm-shell .analytics-page .analytics-resolution-body { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+  .crm-shell .analytics-page .analytics-donut { width: min(115px, 100%); }
+  .crm-shell .analytics-page .analytics-resolution-legend { width: 100%; }
+}
+@media (max-width: 374px) {
+  .crm-shell .ticket-record-layout .ticket-controls { grid-template-columns: minmax(0, 1fr); }
+  .crm-shell .kb-passage-metadata .kb-source-meta { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .crm-shell .sidebar { transition: none !important; }
+}
