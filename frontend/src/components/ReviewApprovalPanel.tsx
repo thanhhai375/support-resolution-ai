@@ -6,10 +6,10 @@ import type { UserRole } from '../auth/token'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { Ticket } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
-import { approvalBlockReason, copilotSafetyDenial, findDraftPlaceholders, outcomeLabels, getCopilotOutcome, updateCopilotOutcome, exportCopilotPdf, getCopilot, getWhitelistDraft, isCopilotDemo, printDemoCopilotPdf, reviewCopilot, type CopilotDraft, type OutcomeStatus } from '../services/copilotService'
-import SourceViewer, { DocumentVersion, DocumentVersionLabel } from './SourceViewer'
+import { approvalBlockReason, copilotSafetyDenial, findDraftPlaceholders, outcomeLabels, getCopilotOutcome, updateCopilotOutcome, exportCopilotPdf, getCopilot, getWhitelistDraft, isCopilotDemo, printDemoCopilotPdf, reviewCopilot, type Citation, type CopilotDraft, type OutcomeStatus } from '../services/copilotService'
+import SourceViewer, { displayReference, DocumentVersion, DocumentVersionLabel } from './SourceViewer'
 import WorkspaceState from './WorkspaceState'
-import { isOutdatedSource, type KnowledgeExcerpt } from '../data/knowledge'
+import { isOutdatedSource } from '../data/knowledge'
 import './ReviewApprovalPanel.css'
 
 const intentLabels: Record<string, string> = {
@@ -22,10 +22,15 @@ const rejectionCategories = ['Sai model/áp dụng', 'Thiếu điều kiện ti�
 
 function SafetyBanner({ message }: { message: string }) {
   const t = useTranslate()
+  const english = useSettings().language === 'en'
+  const notice = english ? message
+    .replace(/Tài liệu đã hết hiệu lực\. Hãy kiểm tra bản hiện hành\./g, 'This source is outdated. Check the current version.')
+    .replace('Nguồn đã bị thu hồi hoặc không được phép sử dụng. Hãy kiểm tra quyền và chọn nguồn hợp lệ.',
+      'The source was revoked or is unavailable. Check access and select a valid source.') : message
   return <div role="alert" className="enterprise-notice is-error">
     <ShieldAlert size={20} aria-hidden="true" />
     <div style={{ display: 'grid', gap: 8, minWidth: 0, overflowWrap: 'anywhere' }}>
-      <strong>{t(message)}</strong>
+      <strong>{t(notice)}</strong>
       <Link className="secondary-button copilot-kb-link" to="/knowledge-base"><BookOpen size={16} aria-hidden="true" /> {t("Mở Kho tri thức tra cứu thủ công")}</Link>
     </div>
   </div>
@@ -37,8 +42,88 @@ function ModelVersion({ value }: { value?: string }) {
   return <div><dt>{english ? 'AI model version' : 'Phiên bản mô hình AI'}</dt><dd>{value?.trim() || t('Chưa xác định')}</dd></div>
 }
 
+function formatTime(value: string, english: boolean) {
+  const date = new Date(value)
+  return Number.isFinite(date.getTime())
+    ? date.toLocaleString(english ? 'en-GB' : 'vi-VN', { dateStyle: 'medium', timeStyle: 'short' })
+    : value
+}
+
+const fieldNames: Record<string, [string, string]> = {
+  document_code: ['Mã tài liệu', 'Document code'], document_title: ['Tên tài liệu', 'Document title'],
+  policy_code: ['Mã chính sách', 'Policy code'], triggered: ['Đã kích hoạt', 'Triggered'],
+  categories: ['Nhóm yêu cầu', 'Categories'], has_approved_decision: ['Đã có quyết định phê duyệt', 'Approved decision available'],
+  routed_to: ['Chuyển đến', 'Routed to'], routed_owners: ['Các bên tiếp nhận', 'Receiving teams'],
+  routing_status: ['Trạng thái định tuyến', 'Routing status'], routing_reason: ['Lý do định tuyến', 'Routing reason'],
+  required_documents: ['Chứng từ cần bổ sung', 'Required documents'], stable_ref: ['Tham chiếu tra cứu', 'Reference'],
+  revision: ['Lần sửa đổi', 'Revision'], version: ['Phiên bản', 'Version'], section: ['Mục', 'Section'],
+  page_number: ['Trang', 'Page'], effective_date: ['Ngày hiệu lực', 'Effective date'],
+  passage_id: ['Mã đoạn trích', 'Passage ID'], content_snippet: ['Trích đoạn', 'Excerpt'],
+  reason: ['Lý do', 'Reason'], status: ['Trạng thái', 'Status'], owner: ['Phụ trách', 'Owner'],
+  route_to: ['Chuyển đến', 'Route to'], target: ['Đầu mối', 'Target'], queue: ['Hàng đợi', 'Queue'],
+  authority: ['Thẩm quyền', 'Authority'], required_role: ['Vai trò yêu cầu', 'Required role'],
+  message: ['Thông báo', 'Message'], requires_approval: ['Cần phê duyệt', 'Approval required'],
+}
+
+// The API allows nested attributes in commercial routing and conflicting references.
+function DetailValue({ value, english }: { value: unknown; english: boolean }) {
+  if (Array.isArray(value)) return <ul>{value.map((v, i) => <li key={i}><DetailValue value={v} english={english} /></li>)}</ul>
+  if (value && typeof value === 'object') return <dl className="copilot-detail-meta">
+    {Object.entries(value).filter(([key, v]) => v != null && v !== '' &&
+      !(key === 'version' && 'revision' in value && v === value.revision)).map(([key, v]) =>
+      <div key={key}><dt>{fieldNames[key]?.[english ? 1 : 0] ?? key.replace(/_/g, ' ')}</dt>
+        <dd><DetailValue value={key === 'stable_ref' && typeof v === 'string' ? displayReference(v) : v} english={english} /></dd></div>)}
+  </dl>
+  if (typeof value === 'boolean') return <>{english ? (value ? 'Yes' : 'No') : (value ? 'Có' : 'Không')}</>
+  return <>{String(value ?? '')}</>
+}
+
+function ReviewFacts({ data }: { data: CopilotDraft }) {
+  const english = useSettings().language === 'en'
+  const { summary, conflicting_references: conflicts, commercial_routing: routing } = data
+  const missing = english ? 'Not provided' : 'Chưa cung cấp'
+  return <>
+    {summary && <section className="copilot-detail-card">
+      <h3>{english ? 'Case summary' : 'Tóm tắt sự cố'}</h3>
+      <dl className="copilot-detail-meta">
+        <div><dt>{english ? 'Reported symptom' : 'Triệu chứng báo cáo'}</dt><dd>{summary.reported_symptom ?? missing}</dd></div>
+        <div><dt>{english ? 'Confirmed observation' : 'Quan sát đã xác nhận'}</dt><dd>{summary.confirmed_observation ?? missing}</dd></div>
+        <div><dt>{english ? 'Open questions' : 'Câu hỏi còn mở'}</dt><dd>{summary.outstanding_questions ?? missing}</dd></div>
+      </dl>
+    </section>}
+    {!!conflicts?.length && <section className="copilot-detail-card">
+      <h3>{english ? 'Conflicting references' : 'Nguồn xung đột'}</h3>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 16rem), 1fr))', gap: 12 }}>
+        {conflicts.map((ref, i) => <div key={i} style={{ overflowWrap: 'anywhere' }}>
+          <strong>{english ? 'Source' : 'Nguồn'} {i + 1}</strong>
+          <DetailValue value={ref} english={english} />
+        </div>)}
+      </div>
+    </section>}
+    {routing && Object.keys(routing).length > 0 && <section className="copilot-detail-card">
+      <h3>{english ? 'Commercial routing' : 'Định tuyến thương mại'}</h3>
+      <DetailValue value={routing} english={english} />
+    </section>}
+    {(data.approval_status === 'APPROVED' || data.intended_recipient || data.approved_by || data.approved_at) &&
+      <section className="copilot-detail-card">
+        <h3>{english ? 'Approval details' : 'Thông tin phê duyệt'}</h3>
+        <dl className="copilot-detail-meta">
+          <div><dt>{english ? 'Intended recipient' : 'Người nhận dự kiến'}</dt><dd>{data.intended_recipient ?? missing}</dd></div>
+          <div><dt>{english ? 'Approved by' : 'Người duyệt'}</dt><dd>{data.approved_by ?? missing}</dd></div>
+          <div><dt>{english ? 'Approved at' : 'Thời điểm duyệt'}</dt><dd>{data.approved_at ? formatTime(data.approved_at, english) : missing}</dd></div>
+        </dl>
+      </section>}
+  </>
+}
+
 function TechnicalMetadata({ data }: { data: CopilotDraft }) {
   const t = useTranslate()
+  // Collapse passage and document aliases only when their locked versions agree.
+  const versions = new Set(Object.entries(data.source_versions ?? {}).map(([key, version]) => {
+    const citation = data.citations.find(item => item.id === key)
+    return (citation?.documentCode ?? citation?.document ?? key) + ': ' + version
+  }))
+  const documents = new Map(data.citations.map(item => [JSON.stringify([item.documentCode, item.document, item.revision]), item]))
   const displayLatency = (value?: number) => value === undefined ? t('Backend chưa cung cấp') : `${value.toLocaleString('vi-VN')} ms`
   return <section className="copilot-detail-card" aria-labelledby="copilot-technical-title">
     <details className="copilot-technical" open>
@@ -47,16 +132,13 @@ function TechnicalMetadata({ data }: { data: CopilotDraft }) {
       <div><dt>{t("Thời gian truy xuất")}</dt><dd>{displayLatency(data.retrieval_latency_ms)}</dd></div>
       <div><dt>{t("Thời gian sinh")}</dt><dd>{displayLatency(data.generation_latency_ms)}</dd></div>
       {data.latency_ms !== undefined && (data.retrieval_latency_ms === undefined || data.generation_latency_ms === undefined) && <div><dt>{t("Tổng thời gian (API hiện tại)")}</dt><dd>{displayLatency(data.latency_ms)}</dd></div>}
-      <div><dt>{t("Phiên bản nguồn đã khóa")}</dt><dd>{Object.keys(data.source_versions ?? {}).length
-        ? <ul>{Object.entries(data.source_versions ?? {}).map(([key, version]) => {
-          const citation = data.citations.find(item => item.id === key || item.documentCode === key)
-          return <li key={key}>{citation ? citation.documentCode ?? citation.document : key}: {version || t('Chưa xác định')}</li>
-        })}</ul>
+      <div><dt>{t("Phiên bản nguồn đã khóa")}</dt><dd>{versions.size
+        ? <ul>{Array.from(versions, label => <li key={label}>{label}</li>)}</ul>
         : data.source_versions ? t('Chưa xác định') : t('Backend chưa cung cấp')}</dd></div>
       {data.status !== 'HOLD' && data.model_version && <ModelVersion value={data.model_version} />}
     </dl>
     {data.citations.length > 0 && <div><strong><DocumentVersionLabel /></strong>
-      <ul>{data.citations.map((item, index) => <li key={`${item.id}-${index}`}>{item.document}: <DocumentVersion value={item.revision} /></li>)}</ul>
+      <ul>{Array.from(documents, ([key, item]) => <li key={key}>{item.document}: <DocumentVersion value={item.revision} /></li>)}</ul>
     </div>}
     </details>
   </section>
@@ -264,23 +346,25 @@ function WhitelistDetails({ whitelist }: { whitelist: NonNullable<ReturnType<typ
   </section>
 }
 
-export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBlocked, refreshVersion = 0, escalationPending = false }: {
+export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBlocked, refreshVersion = 0, escalationPending = false, handoff }: {
   ticket: Ticket
   onApproved: () => Promise<void>
   onSuggestionBlocked: (blocked: boolean) => void
   refreshVersion?: number
   escalationPending?: boolean
+  handoff?: CopilotDraft['emergencyRoute']
 }) {
   const t = useTranslate()
   const { role, token, signIn } = useAuth()
   const english = useSettings().language === 'en'
-  const canReview = role === 'ENGINEER' || role === 'MANAGER'
+  const canReview = role === 'ENGINEER'
   const demo = isCopilotDemo(token)
   const canExport = demo ? canReview : role === 'STAFF' || role === 'ENGINEER' || role === 'ADMIN'
-  const ticketEscalated = ticket.safetyLabel || ['HAZARD_ESCALATED', 'ESCALATED'].includes(ticket.status)
+  const [data, setData] = useState<CopilotDraft | null>(null)
+  const ticketEscalated = ticket.safetyLabel || data?.is_hazard_escalated || Boolean(data?.emergencyRoute) ||
+    ['HAZARD_ESCALATED', 'ESCALATED'].includes(ticket.status)
   const ticketFinal = !demo && ['RESOLVED', 'CLOSED', 'AI_SOLVED'].includes(ticket.status)
   const copilotUnavailable = ticketEscalated || escalationPending
-  const [data, setData] = useState<CopilotDraft | null>(null)
   const [now, setNow] = useState(Date.now)
   const [exportDenial, setExportDenial] = useState<{ message: string; reapproval: boolean } | null>(null)
   const [target, setTarget] = useState<OutcomeStatus | ''>('')
@@ -297,12 +381,12 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
   const [reason, setReason] = useState('')
   const [reasonCategory, setReasonCategory] = useState('')
   const [reviewError, setReviewError] = useState('')
-  const [selected, setSelected] = useState<KnowledgeExcerpt | null>(null)
+  const [selected, setSelected] = useState<Citation | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const rejectButton = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const version = useRef(0)
-  const route = ticketEscalated ? data?.emergencyRoute : undefined
+  const route = data?.emergencyRoute ?? (!loading && !error && !exportDenial ? handoff : undefined)
   const isHold = data?.status === 'HOLD'
   const whitelist = data ? getWhitelistDraft(data) : undefined
   const placeholders = findDraftPlaceholders(draft, Boolean(whitelist))
@@ -320,12 +404,12 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
     setError(cause instanceof Error ? cause.message : fallback)
     return null
   }
-  const requiresEvidence = target === 'action_reported' || target === 'customer_confirmed_resolved'
+  const requiresEvidence = target === 'action_verified' || target === 'action_reported' || target === 'customer_confirmed_resolved'
   const canRecord = !demo && (role === 'STAFF' || role === 'ENGINEER')
   const reapproval = !copilotUnavailable && data?.approval_status === 'APPROVED' && Boolean(blocked || activeDenial?.reapproval || findDraftPlaceholders(data.draft, Boolean(whitelist)).length)
   const reviewable = data?.approval_status === 'PENDING' && !ticketFinal && !copilotUnavailable
   const allowedTargets: OutcomeStatus[] = data?.outcome_status === 'administratively_closed' || data?.outcome_status === 'customer_confirmed_resolved' ? ['reopened']
-    : data?.outcome_status === 'exported' ? ['action_reported', 'administratively_closed']
+    : data?.outcome_status === 'exported' ? ['action_reported', 'awaiting_customer', 'administratively_closed']
     : data?.outcome_status === 'action_reported' ? ['action_verified', 'awaiting_customer', 'customer_confirmed_resolved', 'administratively_closed']
     : data?.outcome_status === 'action_verified' ? ['awaiting_customer', 'customer_confirmed_resolved', 'administratively_closed']
     : data?.outcome_status === 'awaiting_customer' ? ['customer_confirmed_resolved', 'administratively_closed']
@@ -458,7 +542,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
         <option value="ADMIN">{t("ADMIN — chỉ xem")}</option>
         <option value="STAFF">{t("STAFF — chỉ xem")}</option>
         <option value="ENGINEER">{t("ENGINEER — chỉnh sửa và duyệt")}</option>
-        <option value="MANAGER">{t("MANAGER — chỉnh sửa và duyệt")}</option>
+        <option value="MANAGER">{english ? 'MANAGER — view only' : 'MANAGER — chỉ xem'}</option>
       </select>
     </label>}
     {loading && <div className={`detail-skeleton${generating ? ' copilot-generating' : ''}`}>
@@ -468,14 +552,23 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
       <span className="motion-skeleton skeleton-short" aria-hidden="true" />
       <span className="motion-skeleton skeleton-content" aria-hidden="true" />
     </div>}
-    {ticketEscalated && <SafetyBanner message={t("Ticket đã chuyển cấp khẩn. Không tạo, phê duyệt hoặc xuất nội dung Copilot.")} />}
+    {ticketEscalated && <SafetyBanner message={english ? 'Emergency escalation is active. Copilot generation, approval and export are blocked.' : 'Ticket đã chuyển cấp khẩn. Không tạo, phê duyệt hoặc xuất nội dung Copilot.'} />}
+    {ticketEscalated && !loading && !error && !exportDenied && !route && <p className="crm30-helper" role="status">
+      {english ? 'The API returned no handoff details. The receiving contact and task are unconfirmed.'
+        : 'API chưa trả thông tin bàn giao. Chưa xác minh được đầu mối tiếp nhận và tác vụ.'}
+    </p>}
     {route && <section className="copilot-detail-card">
-      <h3>{t('Thông tin chuyển cấp đã lưu')}</h3>
+      <h3>{english ? 'Saved escalation details' : 'Thông tin chuyển cấp đã lưu'}</h3>
       <dl className="copilot-detail-meta">
-        {route.queue && <div><dt>{t('Hàng đợi')}</dt><dd>{route.queue}</dd></div>}
-        {route.task && <div><dt>{t('Tác vụ')}</dt><dd>{route.task}</dd></div>}
-        {route.routedAt && <div><dt>{t('Thời điểm chuyển cấp')}</dt><dd>{route.routedAt}</dd></div>}
-        {(route.target || route.contact) && <div><dt>{t('Đầu mối tiếp nhận')}</dt><dd>{[route.target, route.contact].filter(Boolean).join(' · ')}</dd></div>}
+        {route.queue && <div><dt>{english ? 'Queue' : 'Hàng đợi'}</dt><dd>{route.queue}</dd></div>}
+        {route.processId && <div><dt>{english ? 'Process instance ID' : 'Mã phiên quy trình'}</dt><dd>{route.processId}</dd></div>}
+        {route.task && <div><dt>{english ? 'Task' : 'Tác vụ'}</dt><dd>{route.task}</dd></div>}
+        {route.routedAt && <div><dt>{english ? 'Escalated at' : 'Thời điểm chuyển cấp'}</dt><dd>{formatTime(route.routedAt, english)}</dd></div>}
+        <div><dt>{english ? 'Receiving team' : 'Đầu mối tiếp nhận'}</dt>
+          <dd>{english && route.target === 'Kỹ sư an toàn trực ca' ? 'On-duty safety engineer' : route.target || t('Chưa cung cấp')}</dd></div>
+        <div><dt>{english ? 'Receiving contact' : 'Liên hệ tiếp nhận'}</dt><dd>{route.contact || t('Chưa cung cấp')}</dd></div>
+        {route.processId?.startsWith('local-hazard-') && <div><dt>{english ? 'Verification' : 'Xác minh'}</dt>
+          <dd>{english ? 'Local ID. Camunda handoff is unconfirmed.' : 'Mã cục bộ. Chưa xác minh bàn giao trên Camunda.'}</dd></div>}
       </dl>
     </section>}
     {escalationPending && !ticketEscalated && <p className="enterprise-notice is-error"><ShieldAlert size={18} aria-hidden="true" /> {t("Đang xác minh chuyển cấp khẩn. Tạm khóa thao tác Copilot.")}</p>}
@@ -488,25 +581,26 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
     {error && <WorkspaceState status="error" title={data ? t('Không thể hoàn tất thao tác') : t('Không tải được bản nháp')} description={t(error)} compact />}
     {!loading && !data && <>
       {(error || exportDenied) && <button className="secondary-button" onClick={() => { if (safetyLocked) setExportDenial(null); setRetry(value => value + 1) }}>{t("Tải lại bản nháp")}</button>}
-      {!error && !exportDenied && <p className="crm30-helper">{t("Ticket chưa có bản nháp Copilot.")}</p>}
+      {!ticketEscalated && !error && !exportDenied && <p className="crm30-helper">{t("Ticket chưa có bản nháp Copilot.")}</p>}
       {!error && !exportDenied && !ticketFinal && !copilotUnavailable && ticket.backendId && <button className="primary-button" onClick={() => void generate()}><Sparkles size={16} aria-hidden="true" /> {t("Tạo bản nháp")}</button>}
     </>}
     {data && <>
       {isHold && <HoldDetails data={data} />}
+      <ReviewFacts data={data} />
       {!demo && (!isHold || data.outcome_status) && <section className="copilot-facts" aria-labelledby="crm86-outcome-title">
         <h3 id="crm86-outcome-title">{t("Vòng đời đầu ra")}</h3>
         <p aria-live="polite"><strong className="enterprise-tag">{data.outcome_status ? t(outcomeLabels[data.outcome_status]) : t('Chưa có dữ liệu trạng thái đầu ra')}</strong></p>
         <p className="crm30-helper">{t("Độc lập với trạng thái ticket. Xuất PDF không đồng nghĩa đã gửi/đã xử lý.")}</p>
-        {!isHold && data.approval_status === 'APPROVED' && <p>{t("Hạn phê duyệt (1 ngày làm việc):")} {data.approval_expires_at && Number.isFinite(Date.parse(data.approval_expires_at)) ? <time dateTime={data.approval_expires_at}>{new Date(data.approval_expires_at).toLocaleString('vi-VN')}</time> : t('Backend chưa cung cấp')}</p>}
+        {!isHold && data.approval_status === 'APPROVED' && <p>{t("Hạn phê duyệt (1 ngày làm việc):")} {data.approval_expires_at && Number.isFinite(Date.parse(data.approval_expires_at)) ? <time dateTime={data.approval_expires_at}>{formatTime(data.approval_expires_at, english)}</time> : t('Backend chưa cung cấp')}</p>}
         {data.outcome_evidence?.actor && <p>{t("Người ghi nhận gần nhất:")} {data.outcome_evidence.actor}</p>}
-        {data.outcome_evidence?.timestamp && <p>{t("Thời điểm:")} {new Date(data.outcome_evidence.timestamp).toLocaleString('vi-VN')}</p>}
+        {data.outcome_evidence?.timestamp && <p>{t("Thời điểm:")} {formatTime(data.outcome_evidence.timestamp, english)}</p>}
         {data.outcome_evidence?.evidence_source && <p>{t("Nguồn chứng cứ:")} {data.outcome_evidence.evidence_source}</p>}
-        {Boolean(data.outcome_evidence?.history?.length) && <details><summary>{t("Lịch sử ghi nhận")}</summary><ul>{data.outcome_evidence?.history?.map((entry, i) => <li key={i}>{entry.outcome_status ? t(outcomeLabels[entry.outcome_status]) : t('Ghi nhận')} — {entry.actor} {entry.timestamp && new Date(entry.timestamp).toLocaleString('vi-VN')} {entry.evidence_source && `— ${entry.evidence_source}`} {entry.note && `— ${entry.note}`}</li>)}</ul></details>}
+        {Boolean(data.outcome_evidence?.history?.length) && <details><summary>{t("Lịch sử ghi nhận")}</summary><ul>{data.outcome_evidence?.history?.map((entry, i) => <li key={i}>{entry.outcome_status ? t(outcomeLabels[entry.outcome_status]) : t('Ghi nhận')} — {entry.actor} {entry.timestamp && formatTime(entry.timestamp, english)} {entry.evidence_source && `— ${entry.evidence_source}`} {entry.note && `— ${entry.note}`}</li>)}</ul></details>}
         {!isHold && canRecord && allowedTargets.length > 0 && <form style={{ display: 'grid', gap: 10, margin: '12px 0' }} onSubmit={event => { event.preventDefault(); void recordOutcome() }}>
           <label className="crm30-label">{t("Cập nhật kết quả")}<select className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} value={target} disabled={busy} onChange={event => { setTarget(event.target.value as OutcomeStatus | ''); setActor(''); setEvidenceDate(''); setSource(''); setOutcomeNote('') }}><option value="">{t("Chọn trạng thái")}</option>{allowedTargets.map(value => <option key={value} value={value}>{t(outcomeLabels[value])}</option>)}</select></label>
           {target && <>
             {requiresEvidence && <>
-              <label className="crm30-label">{t("Người ghi nhận")}<input className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} required value={actor} disabled={busy} onChange={event => setActor(event.target.value)} /></label>
+              <label className="crm30-label">{target === 'action_verified' ? (english ? 'Performed by' : 'Người thực hiện') : t("Người ghi nhận")}<input className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} required value={actor} disabled={busy} onChange={event => setActor(event.target.value)} /></label>
               <label className="crm30-label">{t("Ngày và giờ chứng cứ")}<input className="crm30-editor" style={{ minHeight: 40, height: 40, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4, resize: 'none' }} type="datetime-local" required value={evidenceDate} disabled={busy} onChange={event => setEvidenceDate(event.target.value)} /></label>
               <label className="crm30-label">{t("Nguồn chứng cứ")}<textarea className="crm30-editor" style={{ minHeight: 72, padding: '8px 10px', boxSizing: 'border-box', marginTop: 4 }} required rows={2} value={source} disabled={busy} onChange={event => setSource(event.target.value)} placeholder={t("Email, biên bản hoặc mã chứng cứ")} /></label>
             </>}
@@ -587,7 +681,7 @@ export default function ReviewApprovalPanel({ ticket, onApproved, onSuggestionBl
       {!isHold && ticketFinal && data.approval_status === 'PENDING' && <p className="crm30-helper">
         {english ? 'This ticket is complete. Draft review is unavailable.' : 'Ticket đã xử lý nên không thể thẩm định bản nháp.'}
       </p>}
-      {!isHold && !canReview && <p className="enterprise-notice"><Info size={17} aria-hidden="true" /> {t("Kỹ sư và quản lý có quyền phê duyệt.")}</p>}
+      {!isHold && !canReview && <p className="enterprise-notice"><Info size={17} aria-hidden="true" /> {english ? 'Only engineers can approve technical drafts.' : 'Chỉ kỹ sư có quyền phê duyệt bản nháp kỹ thuật.'}</p>}
     </>}
     <dialog ref={dialog} className="copilot-reject-dialog" aria-labelledby="reject-title" onCancel={event => { if (busy) event.preventDefault() }} onClose={() => {
       if (dialog.current?.open) return

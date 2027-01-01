@@ -7,6 +7,11 @@ export const ingestionFiles = [
 export type IngestionFile = typeof ingestionFiles[number]
 export type ImportType = 'increment' | 'snapshot'
 
+export function normalizeIngestionFileName(name: string): IngestionFile | undefined {
+  const canonical = name.replace(/ \([1-9]\d*\)(?=\.csv$)/, '')
+  return ingestionFiles.find(file => file === canonical)
+}
+
 export interface UploadReport {
   batch_id: string
   source_file: IngestionFile
@@ -18,6 +23,7 @@ export interface UploadReport {
   quarantined_rows: number
   db_available: boolean
   reconciliation_ok: boolean
+  finished_at?: string | null
   message: string
 }
 
@@ -129,9 +135,11 @@ async function request<T>(token: string, path: string, options: RequestInit = {}
 }
 
 export const ingestionService = {
-  upload(token: string, file: File, importType: ImportType, batchId: string) {
+  async upload(token: string, file: File, importType: ImportType, batchId: string) {
+    const name = normalizeIngestionFileName(file.name)
+    if (!name) throw new IngestionError(422, [], 'INVALID_FILENAME')
     const body = new FormData()
-    body.set('file', file)
+    body.set('file', file, name)
     body.set('import_type', importType)
     if (batchId) body.set('batch_id', batchId)
     return request<UploadReport>(token, '/upload', { method: 'POST', body })

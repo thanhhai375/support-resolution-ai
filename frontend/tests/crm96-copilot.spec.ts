@@ -31,7 +31,7 @@ async function expectHoldActionsBlocked(page: Page) {
   for (const action of ['Phê duyệt', 'Duyệt lại', 'Từ chối', 'Xuất PDF']) {
     await expect(panel(page).getByRole('button', { name: action, exact: true })).toHaveCount(0)
   }
-  await expect(page.getByRole('button', { name: 'Dùng gợi ý' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Dùng gợi ý' })).toHaveCount(0)
   await expect(panel(page).getByText('Phê duyệt và xuất PDF đang bị khóa.')).toBeVisible()
 }
 

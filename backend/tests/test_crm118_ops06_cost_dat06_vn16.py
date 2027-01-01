@@ -257,7 +257,7 @@ def test_1_ops06_monthly_vnd_cost_cap_blocks_third_package_and_meters_all_status
     staff_headers = crm118_env["staff_headers"]
     session_factory = crm118_env["session_factory"]
 
-    desc = "Biến tần SN-G120 báo lỗi F0022 quá dòng phần cứng khi tăng tốc."
+    desc = "Biến tần SN-G120 firmware v2.4.1 báo lỗi F0022 quá dòng phần cứng khi tăng tốc."
 
     # 1a) Lượt 1 & Lượt 2: thành công, mỗi lượt 500 VND -> tổng 1,000 VND trong ai_usage_meters
     t1, pkg1 = _create_and_generate_ticket(

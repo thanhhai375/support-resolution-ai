@@ -270,13 +270,26 @@ def _normalize_package_response_payload(
         fallback_hint = ticket_hint or str(out.get("case_summary") or out.get("hold_reason") or clean_draft)
         out["manual_fallback"] = _normalize_manual_fallback(out.get("manual_fallback"), fallback_hint)
 
-    # Superseded source warnings (from live DB check and/or citations)
+    # Superseded source warnings (from live DB check, persisted procedural_metadata, and/or citations)
+    proc_meta_dict = out.get("procedural_metadata") if isinstance(out.get("procedural_metadata"), dict) else {}
+    persisted_superseded = list(proc_meta_dict.get("superseded_warnings") or [])
     superseded_list: list[dict[str, Any]] = []
     seen_sup: set[str] = set()
-    for src in list(extra_superseded_sources or []) + list(out.get("superseded_sources") or []):
+    for src in (
+        list(extra_superseded_sources or [])
+        + list(out.get("superseded_warnings") or [])
+        + list(out.get("superseded_sources") or [])
+        + persisted_superseded
+    ):
         if not isinstance(src, dict):
             continue
-        skey = str(src.get("passage_id") or src.get("document_code") or src.get("document_title") or "")
+        skey = str(
+            src.get("passage_id")
+            or src.get("document_code")
+            or src.get("document_title")
+            or src.get("warning_message")
+            or ""
+        )
         if skey and skey in seen_sup:
             continue
         if skey:
@@ -308,6 +321,8 @@ def _normalize_package_response_payload(
         out["emergency_escalation"] = dict(proc_meta_obj["emergency_escalation"])
     elif isinstance(out.get("emergency_escalation"), dict):
         out["emergency_escalation"] = dict(out["emergency_escalation"])
+    out["superseded_warnings"] = [dict(item) for item in superseded_list]
+    out["has_superseded_source"] = bool(superseded_list)
     out.setdefault("approval_expires_at", None)
     return out
 
@@ -362,6 +377,8 @@ def cache_copilot_package(ticket_id: str, package_dict: dict[str, Any]) -> None:
         "has_superseded_sources": normalized["has_superseded_sources"],
         "superseded_sources": list(normalized["superseded_sources"]),
         "superseded_warning": normalized["superseded_warning"],
+        "has_superseded_source": normalized["has_superseded_source"],
+        "superseded_warnings": list(normalized["superseded_warnings"]),
         "outcome_status": OutcomeStatusEnum.DRAFT.value,
         "outcome_evidence": {},
     }

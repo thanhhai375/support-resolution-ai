@@ -4,9 +4,19 @@
 -- Sinh boi script tam; khong sua schema/migrations.
 -- CRM-137: bo sung muc 9 (DEMO-03 supersession SD700 Rev3->Rev4, DEMO-04 SD700 thieu so do encoder/22 kW,
 --           DEMO-05 dinh tuyen chuyen cap khan cap). Can schema.sql da dong bo Migration 011/012.
+-- CRM-150: bo sung muc 0 seed 4 tai khoan demo chuan (ADMIN/STAFF/ENGINEER/MANAGER) cho Demo 1-lenh.
 -- ============================================================
 SET client_encoding = 'UTF8';
 BEGIN;
+
+-- 0. users (CRM-150: 4 tai khoan demo chuan theo 4 vai tro RFP)
+INSERT INTO users (id, email, hashed_password, full_name, is_active, role, created_at, updated_at)
+VALUES
+    ('00000000-0000-0000-0000-000000000001'::uuid, 'admin@example.com', '$2b$12$Uj3mY0dM6EeqL2a/Iw5l6eYITiYwmmHf12zX.r93GV/h1bkw9J/Ny', 'Administrator', TRUE, 'ADMIN'::userrole, '2026-12-10T08:00:00+07:00'::timestamptz, '2026-12-10T08:00:00+07:00'::timestamptz),
+    ('00000000-0000-0000-0000-000000000002'::uuid, 'staff@example.com', '$2b$12$BLR.iQCIY.60cjt6StCckOkH8D4OOSIlb3f4YhCnk.7SVXhsGV1tu', 'Staff Test', TRUE, 'STAFF'::userrole, '2026-12-10T08:00:00+07:00'::timestamptz, '2026-12-10T08:00:00+07:00'::timestamptz),
+    ('00000000-0000-0000-0000-000000000003'::uuid, 'engineer@example.com', '$2b$12$a3A5posZEszTlyh33cfa7uPeXVkqarNvRnozUwV37frmOTQstbzJO', 'Engineer Test', TRUE, 'ENGINEER'::userrole, '2026-12-10T08:00:00+07:00'::timestamptz, '2026-12-10T08:00:00+07:00'::timestamptz),
+    ('00000000-0000-0000-0000-000000000004'::uuid, 'manager@example.com', '$2b$12$zpm.SVN9Giew.yk9PQ/fpeAoYXLGU.xBGPwEiSXKEqn10gU4kFIUa', 'Manager Test', TRUE, 'MANAGER'::userrole, '2026-12-10T08:00:00+07:00'::timestamptz, '2026-12-10T08:00:00+07:00'::timestamptz)
+ON CONFLICT (email) DO NOTHING;
 
 -- 1. knowledge_passages
 INSERT INTO knowledge_passages (id, product_id, document_name, document_code, section_name, section_number, page_number, passage_content, is_approved, approved_at, approved_by, metadata)

@@ -1,36 +1,31 @@
-import { useSettings, useTranslate } from '../preferences/settings'
-import { Check, ArrowLeft, Bot, CalendarDays, ChartNoAxesColumnIncreasing, ClipboardCheck, Headset, Info, ListChecks, MessageSquare, Send, ShieldAlert, Sparkles, Ticket as TicketIcon, Trash2, UserRound } from 'lucide-react'
+import { productLabel, useSettings, useTranslate } from '../preferences/settings'
+import { ArrowLeft, CalendarDays, ChartNoAxesColumnIncreasing, Headset, Info, ListChecks, MessageSquare, Send, ShieldAlert, Ticket as TicketIcon, Trash2, UserRound } from 'lucide-react'
 import WorkspaceState from '../components/WorkspaceState'
 import ReviewApprovalPanel from '../components/ReviewApprovalPanel'
 import { TicketPriorityBadge, TicketStatusBadge } from '../components/TicketBadge'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTickets } from '../context/TicketsProvider'
+import { useDashboardSummary } from '../context/DashboardSummaryProvider'
 import type { Ticket, TicketNote, TicketPriority, TicketStatus } from '../types/ticket'
-import { ticketPriorityLabels } from '../types/ticket'
+import { isEscalatedStatus, isFinalForCopilot, ticketPriorityLabels, ticketStatusLabels } from '../types/ticket'
 import { useAuth } from '../auth/AuthProvider'
 import {
   getTicketDetail,
+  TicketDetailError,
   updateTicketApi,
   createTicketNote, getTicketNotes
 } from '../services/ticketService'
 
 import type { UpdateTicketInput } from '../services/ticketService'
-import { copilotSafetyDenial, escalateTicketWithoutCopilot } from '../services/copilotService'
+import { copilotSafetyDenial, escalateTicketWithoutCopilot, manualEscalationReason, type CopilotDraft } from '../services/copilotService'
 
-const statuses: Partial<Record<TicketStatus, string>> = {
-  PENDING_REVIEW: 'Chờ duyệt',
-  PROCESSING: 'Đang xử lý',
-  HAZARD_ESCALATED: 'Đã chuyển cấp',
-  RESOLVED: 'Đã giải quyết',
-  CLOSED: 'Đã đóng',
-}
-const normalizeStatus = (status: TicketStatus): TicketStatus => {
-  if (status === 'ESCALATED') return 'HAZARD_ESCALATED'
-  if (status === 'AI_SOLVED') return 'RESOLVED'
-  return status
-}
+// ReviewApprovalPanel still requires this callback when suggestions are hidden.
+const ignoreSuggestionStatus = () => {}
+const uuidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+
+const statuses: TicketStatus[] = ['PENDING_REVIEW', 'PROCESSING', 'HAZARD_ESCALATED', 'RESOLVED', 'CLOSED']
 
 function TicketRecordContext({ children }: { children: ReactNode }) {
   const t = useTranslate()
@@ -66,6 +61,7 @@ function TicketReceivedTime({ value }: { value: string }) {
 }
 
 function TicketOverview({ ticket }: { ticket: Ticket }) {
+  const english = useSettings().language === 'en'
   const t = useTranslate()
   return (
     <>
@@ -96,7 +92,9 @@ function TicketOverview({ ticket }: { ticket: Ticket }) {
           <div>
             <h2 id="ticket-safety-title">{t("Cảnh báo an toàn khẩn cấp")}</h2>
             <p>
-              {ticket.hazardReason?.trim()
+              {english && ticket.hazardReason?.trim() === manualEscalationReason
+                ? 'Staff requested manual emergency escalation without generating an AI response.'
+                : ticket.hazardReason?.trim()
                 || t('Chưa có mô tả nguy cơ đầy đủ. Cần xác minh tình trạng an toàn của thiết bị trước khi hướng dẫn khách hàng tiếp tục vận hành.')}
             </p>
           </div>
@@ -113,6 +111,7 @@ export default function TicketDetail() {
 
 function TicketDetailContent({ ticketId }: { ticketId?: string }) {
   const t = useTranslate()
+  const { refresh: refreshDashboardSummary } = useDashboardSummary()
   const english = useSettings().language === 'en'
   const {
     tickets,
@@ -121,7 +120,8 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
     ticketLoadFailed,
     updateTicket,
     deleteTicket,
-    syncTicketDetail,
+    syncTicketDetail: syncListedTicket,
+    ticketOptions,
     getDeviceLabel
   } = useTickets()
   const navigate = useNavigate()
@@ -129,20 +129,27 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
 
   const canDelete =
   role === 'MANAGER' || role === 'ADMIN'
-  const ticket = tickets.find(item => item.id === ticketId)
+  const uuid = ticketId && uuidPattern.test(ticketId) ? ticketId.toLowerCase() : undefined
+  const listedTicket = (uuid && tickets.find(item => item.backendId?.toLowerCase() === uuid))
+    || tickets.find(item => item.id === ticketId)
+  const [directTicket, setDirectTicket] = useState<Ticket>()
+  const ticket = listedTicket ?? directTicket
+  const isListed = Boolean(listedTicket)
+  const syncTicketDetail = useCallback((detail: Ticket) => {
+    if (isListed) syncListedTicket(detail)
+    else setDirectTicket(detail)
+  }, [isListed, syncListedTicket])
   const [outcomeRefresh, setOutcomeRefresh] = useState(0)
-  const [suggestionBlocked, setSuggestionBlocked] = useState(true)
   const [reply, setReply] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deletingTicket, setDeletingTicket] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const [checkedFacts, setCheckedFacts] = useState<string[]>([])
-  const [detailLoading, setDetailLoading] = useState(false)
-  const [detailError, setDetailError] = useState('')
+  const [detailStatus, setDetailStatus] = useState<'loading' | 'ready' | 'error' | number>('loading')
   const [savingTicket, setSavingTicket] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [saveSuccess, setSaveSuccess] = useState('')
   const [escalating, setEscalating] = useState(false)
+  const [handoff, setHandoff] = useState<{ id: string; token: typeof token; route: CopilotDraft['emergencyRoute'] }>()
   const [escalationAccepted, setEscalationAccepted] = useState(false)
   const [escalationError, setEscalationError] = useState('')
   const escalationRequest = useRef(false)
@@ -151,7 +158,8 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
   const [notes, setNotes] = useState<TicketNote[]>([])
   const [notePending, setNotePending] = useState(false)
   const [noteError, setNoteError] = useState('')
-  const backendId = ticket?.backendId
+  const detailId = !loading && dataSource === 'api' ? listedTicket?.backendId ?? uuid : undefined
+  const backendId = detailStatus === 'ready' ? ticket?.backendId : undefined
   useEffect(() => {
     if (!backendId || dataSource !== 'api') return
     let active = true
@@ -167,59 +175,22 @@ function TicketDetailContent({ ticketId }: { ticketId?: string }) {
   }, [backendId, dataSource])
 
   useEffect(() => {
-    let cancelled = false
-
-    setDetailError('')
-    setDetailLoading(false)
-
-    if (!backendId || dataSource !== 'api') return
-
-    setDetailLoading(true)
-
-    async function loadTicketDetail(id: string) {
-      try {
-        const detail = await getTicketDetail(id)
-
-        if (!cancelled) {
-          syncTicketDetail(detail)
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setDetailError(
-            error instanceof Error
-              ? error.message
-              : 'Không thể tải chi tiết ticket.'
-          )
-        }
-      } finally {
-        if (!cancelled) {
-          setDetailLoading(false)
-        }
+    if (!detailId) return
+    const controller = new AbortController()
+    setDetailStatus('loading')
+    getTicketDetail(detailId, controller.signal).then(detail => {
+      if (controller.signal.aborted) return
+      syncTicketDetail(detail)
+      setDetailStatus('ready')
+    }).catch((cause: unknown) => {
+      if (!controller.signal.aborted) {
+        setDetailStatus(cause instanceof TicketDetailError ? cause.status : 'error')
       }
-    }
+    })
+    return () => controller.abort()
+  }, [detailId, syncTicketDetail])
 
-    void loadTicketDetail(backendId)
-
-    return () => {
-      cancelled = true
-    }
-  }, [backendId, dataSource, syncTicketDetail])
-
-const missingFacts = [
-  'Model thiết bị',
-  'Số sê-ri',
-  'Nhiệt độ thiết bị hiện tại',
-  'Thời điểm xảy ra sự cố'
-]
-
-function toggleFact(fact: string) {
-  setCheckedFacts(current =>
-    current.includes(fact)
-      ? current.filter(item => item !== fact)
-      : [...current, fact]
-  )
-}
-  if (loading || detailLoading) {
+  if (loading || (detailId && detailStatus === 'loading')) {
     return (
       <div className="enterprise-page enterprise-detail">
         <p className="sr-only" role="status">{t("Đang tải chi tiết ticket")}</p>
@@ -238,13 +209,18 @@ function toggleFact(fact: string) {
     )
   }
 
-  if (!ticket) {
+  const loadFailed = detailId ? detailStatus !== 'ready' && detailStatus !== 404 : ticketLoadFailed
+  if (!ticket || detailStatus === 404 || loadFailed) {
+    const description = detailStatus === 401 ? t('Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.')
+      : detailStatus === 403 ? t('Bạn không có quyền xem ticket này.')
+      : loadFailed ? t('Tải lại trang để thử kết nối lại với API.')
+      : t('Ticket này không có trong nguồn dữ liệu hiện tại.')
     return (
       <div className="enterprise-page">
         <WorkspaceState
-          status={ticketLoadFailed ? 'error' : 'empty'}
-          title={ticketLoadFailed ? t('Không tải được dữ liệu ticket') : t('Không tìm thấy ticket')}
-          description={ticketLoadFailed ? t('Tải lại trang để thử kết nối lại với API.') : t('Ticket này không có trong nguồn dữ liệu hiện tại.')}
+          status={loadFailed ? 'error' : 'empty'}
+          title={loadFailed ? t('Không thể tải chi tiết ticket.') : t('Không tìm thấy ticket')}
+          description={description}
         >
           <Link to="/tickets" className="secondary-button"><ArrowLeft size={16} aria-hidden="true" /> {t("Về danh sách ticket")}</Link>
         </WorkspaceState>
@@ -252,9 +228,12 @@ function toggleFact(fact: string) {
     )
   }
 
+  const product = ticketOptions?.products.find(item => item.id === ticket.productId)
   const replies = dataSource === 'mock' ? ticket.replies ?? [] : notes
-  const alreadyEscalated = ticket.safetyLabel || normalizeStatus(ticket.status) === 'HAZARD_ESCALATED'
-  const ticketActive = !['RESOLVED', 'AI_SOLVED', 'CLOSED'].includes(ticket.status)
+  const status = isEscalatedStatus(ticket.status) ? 'HAZARD_ESCALATED' : ticket.status
+  const selectedStatus = statuses.find(value => value === status)
+  const alreadyEscalated = ticket.safetyLabel || status === 'HAZARD_ESCALATED'
+  const ticketActive = !isFinalForCopilot(ticket.status)
   const escalationPending = escalating || (escalationAccepted && !alreadyEscalated)
 
   async function emergencyEscalation() {
@@ -263,7 +242,8 @@ function toggleFact(fact: string) {
     setEscalating(true); setEscalationError('')
     try {
       if (!escalationAccepted) {
-        await escalateTicketWithoutCopilot(ticket, token)
+        const route = await escalateTicketWithoutCopilot(ticket, token)
+        setHandoff({ id: ticket.backendId, token, route })
         setEscalationAccepted(true)
       }
       const updated = await getTicketDetail(ticket.backendId)
@@ -271,6 +251,7 @@ function toggleFact(fact: string) {
         throw new Error('Đã gửi yêu cầu nhưng chưa xác minh được trạng thái chuyển cấp. Hãy kiểm tra lại.')
       }
       syncTicketDetail(updated)
+      refreshDashboardSummary()
       setOutcomeRefresh(value => value + 1)
     } catch (cause) {
       const denial = copilotSafetyDenial(cause)
@@ -304,6 +285,7 @@ function toggleFact(fact: string) {
       )
 
       syncTicketDetail(updated)
+      refreshDashboardSummary()
       setOutcomeRefresh(value => value + 1)
 
       setSaveSuccess('Đã lưu thay đổi ticket vào Backend.')
@@ -364,17 +346,13 @@ function toggleFact(fact: string) {
   }
 
 return <div className="enterprise-page enterprise-detail workspace-page">
-  {detailError && (
-    <WorkspaceState status="error" title={t("Không thể đồng bộ chi tiết ticket")} description={t(`${t(detailError)} Đang hiển thị thông tin từ danh sách ticket.`)} compact />
-  )}
-
   <TicketOverview key="overview" ticket={ticket} />
 
   {canEscalate && (ticketActive || alreadyEscalated) && <section className="panel" aria-label={t("Chuyển cấp khẩn")} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '12px 16px' }}>
     <div style={{ display: 'grid', gap: 4, flex: '1 1 220px' }}>
       <strong className="enterprise-icon-title"><ShieldAlert size={20} aria-hidden="true" /> {alreadyEscalated ? t('Đã chuyển cấp khẩn') : t('Chuyển tuyến an toàn')}</strong>
       <span className="subtitle">{alreadyEscalated ? t('Cờ an toàn đã được ghi nhận. Chuyển xử lý chuyên trách, không cần sinh phản hồi AI.') : t('Ghi nhận cờ an toàn và ưu tiên khẩn cấp trực tiếp trên ticket.')}</span>
-      {alreadyEscalated && <span>{t('Người phụ trách')}: {ticket.assignee || t('Chưa phân công')}</span>}
+      {alreadyEscalated && <span>{t('Người phụ trách')}: {ticket.assignee && ticket.assignee !== 'Chưa phân công' ? ticket.assignee : t('Chưa phân công')}</span>}
     </div>
     {!alreadyEscalated && <button type="button" className="danger-button" style={{ whiteSpace: 'normal', minHeight: 44, padding: '8px 14px', fontWeight: 700 }}
       disabled={escalating || savingTicket || deletingTicket || !ticket.backendId || dataSource !== 'api'}
@@ -393,7 +371,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
       <section className="panel ticket-conversation" aria-labelledby="ticket-conversation-title">
         <div className="enterprise-section-heading">
           <h2 id="ticket-conversation-title" className="enterprise-icon-title"><MessageSquare size={18} aria-hidden="true" /> {t("Lịch sử trao đổi")}</h2>
-          <span className="enterprise-tag">{replies.length + 1} {t("tin nhắn")}</span>
+          <span className="enterprise-tag">{replies.length + 1} {english && !replies.length ? 'message' : t("tin nhắn")}</span>
         </div>
         <div className="conversation-history motion-content-ready" aria-live="polite">
           <article className="message customer-message">
@@ -423,12 +401,13 @@ return <div className="enterprise-page enterprise-detail workspace-page">
         <form className="reply-form" onSubmit={sendReply}>
           {noteError && <p role="alert" className="enterprise-feedback is-error">{t(noteError)}</p>}
           <label className="field-label" htmlFor="ticket-reply">
-            {t("Nội dung phản hồi")}
+            {t("Ghi chú nội bộ")}
           </label>
-          {dataSource === 'api' && <small>{t("Ghi chú nội bộ được lưu trong ticket.")}</small>}
+          <small id="ticket-note-warning">{t("Lưu ghi chú nội bộ sẽ vô hiệu hóa phê duyệt hiện hành.")}</small>
           <textarea
             id="ticket-reply"
-            placeholder={t("Nhập nội dung phản hồi...")}
+            aria-describedby="ticket-note-warning"
+            placeholder={t("Nhập ghi chú nội bộ...")}
             value={reply}
             onChange={event => setReply(event.target.value)}
             required
@@ -439,7 +418,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
             {notePending ? t('Đang xử lý…') : english ? 'Enter a message to continue.' : 'Nhập nội dung để tiếp tục.'}
           </small>}
           <button className="primary-button" aria-describedby={notePending || !reply.trim() ? 'ticket-note-hint' : undefined} disabled={notePending || !reply.trim()}>
-            <Send size={16} aria-hidden="true" /> {dataSource === 'mock' ? t('Gửi phản hồi demo') : t('Lưu ghi chú nội bộ')}
+            <Send size={16} aria-hidden="true" /> {dataSource === 'mock' ? t('Lưu ghi chú nội bộ (demo)') : t('Lưu ghi chú nội bộ')}
           </button>
         </form>
       </section>
@@ -449,7 +428,8 @@ return <div className="enterprise-page enterprise-detail workspace-page">
         ticket={ticket}
         refreshVersion={outcomeRefresh}
         escalationPending={escalationPending}
-        onSuggestionBlocked={setSuggestionBlocked}
+        handoff={alreadyEscalated && handoff && handoff.id === ticket.backendId && handoff.token === token ? handoff.route : undefined}
+        onSuggestionBlocked={ignoreSuggestionStatus}
         onApproved={async () => {
           if (!ticket.backendId || dataSource !== 'api') return
           syncTicketDetail(await getTicketDetail(ticket.backendId))
@@ -461,19 +441,25 @@ return <div className="enterprise-page enterprise-detail workspace-page">
         <h2 className="enterprise-icon-title"><Info size={18} aria-hidden="true" /> {t("Thông tin ticket")}</h2>
         <dl>
           <dt>{t("Người phụ trách")}</dt>
-          <dd>{ticket.assignee || t('Chưa phân công')}</dd>
+          <dd>{ticket.assignee && ticket.assignee !== 'Chưa phân công' ? ticket.assignee : t('Chưa phân công')}</dd>
 
           <dt>{t("Khách hàng")}</dt>
           <dd>{ticket.customerName}</dd>
 
           <dt>{t("Nhóm thiết bị")}</dt>
-          <dd>{getDeviceLabel(ticket)}</dd>
+          <dd>{productLabel(product?.name || getDeviceLabel(ticket), t)}</dd>
 
           <dt>Model</dt>
-          <dd>{t("Chưa cung cấp")}</dd>
+          <dd>{ticket.model || product?.model || t('Chưa cung cấp')}</dd>
 
           <dt>{t("Số sê-ri")}</dt>
           <dd>{ticket.serialNumber || t('Chưa cung cấp')}</dd>
+
+          <dt>{t("Phiên bản firmware")}</dt>
+          <dd>{ticket.firmwareVersion || t('Chưa cung cấp')}</dd>
+
+          <dt>{t("Người nhận dự kiến")}</dt>
+          <dd>{ticket.intendedRecipient || t('Chưa cung cấp')}</dd>
 
           <dt>{t("Nhãn an toàn")}</dt>
           <dd>{ticket.safetyLabel ? <span className="ticket-badge" data-tone="danger"><ShieldAlert size={14} aria-hidden="true" /> {t('Có cảnh báo')}</span> : t('Không có cảnh báo')}</dd>
@@ -486,7 +472,7 @@ return <div className="enterprise-page enterprise-detail workspace-page">
             {t("Trạng thái")}
             <select
               aria-label={t("Trạng thái")}
-              value={normalizeStatus(ticket.status)}
+              value={selectedStatus ?? ''}
               disabled={
                 savingTicket || escalationPending ||
                 dataSource !== 'api' ||
@@ -498,13 +484,14 @@ return <div className="enterprise-page enterprise-detail workspace-page">
                 })
               }
             >
-              {Object.entries(statuses).map(([key, label]) => (
+              {!selectedStatus && <option value="" disabled>{t(ticketStatusLabels[ticket.status])}</option>}
+              {statuses.map(key => (
                 <option
                   key={key}
                   value={key}
                   disabled={key === 'HAZARD_ESCALATED'}
                 >
-                  {t(label)}
+                  {t(ticketStatusLabels[key])}
                 </option>
               ))}
             </select>
@@ -561,51 +548,6 @@ return <div className="enterprise-page enterprise-detail workspace-page">
             </small>
           )}
         </div>
-      </section>
-      <section className="panel ticket-checklist">
-        <div className="enterprise-section-heading">
-          <h2 className="enterprise-icon-title"><ClipboardCheck size={18} aria-hidden="true" /> {t("Thông tin cần xác minh")}</h2>
-          <span className="enterprise-tag">{t("Đã xác minh")} {checkedFacts.length}/{missingFacts.length}</span>
-        </div>
-
-        <progress max={missingFacts.length} value={checkedFacts.length} aria-label={t("Tiến độ xác minh")} />
-        <div className="missing-facts-grid">
-          {missingFacts.map(fact => (
-            <label className="missing-fact-item" key={fact}>
-              <input
-                type="checkbox"
-                checked={checkedFacts.includes(fact)}
-                onChange={() => toggleFact(fact)}
-              />
-              <span className="checklist-mark" aria-hidden="true"><Check size={12} strokeWidth={2.7} /></span>
-              <span>{t(fact)}</span>
-            </label>
-          ))}
-        </div>
-      </section>
-      <section className="panel ticket-suggestion">
-        <h2 className="enterprise-icon-title"><Bot size={18} aria-hidden="true" /> {t("Đề xuất xử lý")}</h2>
-        <p>{t("Kiểm tra thông tin yêu cầu và xác nhận tình trạng với khách hàng trước khi thực hiện.")}</p>
-        <ol>
-          <li>{t("Xem lại nội dung và lịch sử trao đổi.")}</li>
-          <li>{t("Xác định nguyên nhân và mức độ ưu tiên.")}</li>
-          <li>{t("Gửi phản hồi hướng dẫn cho khách hàng.")}</li>
-        </ol>
-        <button
-          className="primary-button"
-          aria-describedby={suggestionBlocked ? 'suggestion-hint' : undefined}
-          disabled={suggestionBlocked}
-          onClick={() => {
-            if (suggestionBlocked) return
-            setReply(`Chào bạn, mình đã tiếp nhận yêu cầu "${ticket.title}" và sẽ kiểm tra để hỗ trợ bạn. Bạn vui lòng cung cấp thêm thông tin về tình trạng đang gặp nhé.`)
-          }}
-        >
-          <Sparkles size={16} aria-hidden="true" /> {t("Dùng gợi ý")}
-        </button>
-        {suggestionBlocked && <small className="ticket-action-hint" id="suggestion-hint">
-          {english ? 'Suggestions are unavailable. Check the Copilot status and safety notices.' : 'Chưa thể dùng gợi ý. Xem trạng thái và cảnh báo an toàn trong phần Copilot.'}
-        </small>}
-        <small>{t("Gợi ý minh họa • Nhân viên cần kiểm tra trước khi gửi.")}</small>
       </section>
     </TicketRecordContext>
   </div>

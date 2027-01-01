@@ -164,7 +164,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .ticket-id { color: #4d6de3; font-weight: 700; }
 .ticket-title { min-width: 190px; color: #35435e; font-weight: 600; white-space: normal; line-height: 1.5; }
 .status,.priority { display: inline-flex; align-items: center; border-radius: 20px; padding: 6px 10px; font-size: 9px; font-weight: 700; }
-.status-ai_solved { color: #12835f; background: #e6f7ef; }.status-processing { color: #a66b13; background: #fff4df; }.status-escalated { color: #c3454e; background: #ffebed; }
+.status-processing { color: #a66b13; background: #fff4df; }.status-escalated { color: #c3454e; background: #ffebed; }
 .priority-low { color: #687791; background: #f0f3f8; }.priority-medium { color: #59718f; background: #edf2f8; }.priority-high { color: #b66b16; background: #fff1df; }.priority-urgent { color: #c43c43; background: #ffebec; }
 .table-footer { padding: 14px 2px 0; color: #9aa5b6; text-align: right; font-size: 10px; }
 .empty-state { padding: 32px; color: #8995a8; text-align: center; }

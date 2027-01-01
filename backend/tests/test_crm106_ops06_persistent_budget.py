@@ -342,7 +342,10 @@ def test_3_monthly_package_cap_and_failed_hold_status_metering(
         ):
             _, pkg2 = _create_and_generate(client, staff_headers, title="CRM-106 PkgCap 2")
         monkeypatch.setenv("GEMINI_API_KEY", "")
-        assert pkg2["status"] == "COMPLETED"  # graceful local draft fallback when Gemini fails
+        # CRM-148 / SUP 08: When GEMINI_API_KEY is set and Gemini fails, return HOLD + PROVIDER_UNAVAILABLE + manual_fallback (never silent COMPLETED).
+        assert pkg2["status"] == "HOLD"
+        assert pkg2["hold_reason_code"] == "PROVIDER_UNAVAILABLE"
+        assert pkg2["manual_fallback"] and pkg2["manual_fallback"]["search_keywords"]
 
         assert copilot_repository.get_monthly_package_count() == 2
 

@@ -194,7 +194,7 @@ h1 { color: #202b3c; font-size: 28px; font-weight: 750; letter-spacing: -.5px; }
   font-size: 9px;
   font-weight: 400;
 }
-.status-processing { color: #2563f5; background: #e8efff; }.status-ai_solved { color: #199566; background: #e4f6ed; }.status-escalated { color: #ce3443; background: #fce8eb; }
+.status-processing { color: #2563f5; background: #e8efff; }.status-escalated { color: #ce3443; background: #fce8eb; }
 .ticket-feed .table-footer {
   display: flex;
   align-items: center;
