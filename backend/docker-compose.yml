@@ -30,7 +30,7 @@ services:
 
   db:
 
-    image: postgres:16-alpine
+    image: postgres:17
 
 
 
@@ -94,7 +94,7 @@ services:
 
   db-init:
 
-    image: postgres:16-alpine
+    image: postgres:17
 
 
 

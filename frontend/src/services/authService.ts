@@ -56,6 +56,11 @@ export async function login(
   }
 
   if (!response.ok) {
+    if (response.status === 403) {
+      throw new Error(document.documentElement.lang === 'en'
+        ? 'Account access has been revoked (403). Contact your administrator.'
+        : 'Quyền truy cập tài khoản đã bị thu hồi (403). Vui lòng liên hệ quản trị viên.')
+    }
     if (response.status === 401) {
       throw new Error(
         'Email hoặc mật khẩu không đúng.'

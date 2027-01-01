@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, status
@@ -129,12 +130,27 @@ _PROCEDURAL_INTENT_KEYWORDS = (
 )
 
 
+def _strip_vietnamese_accents(text: str) -> str:
+    """Chuẩn hóa tiếng Việt không dấu an toàn trên bản sao để khớp từ khóa (VN 01)."""
+    normalized = text.replace("đ", "d").replace("Đ", "D")
+    nfkd = unicodedata.normalize("NFD", normalized)
+    return "".join(ch for ch in nfkd if unicodedata.category(ch) != "Mn")
+
+
+_PROCEDURAL_INTENT_KEYWORDS_ASCII = tuple(
+    _strip_vietnamese_accents(kw).lower() for kw in _PROCEDURAL_INTENT_KEYWORDS
+)
+
+
 def is_procedural_request(text: str) -> bool:
-    """Nhận diện ticket có yêu cầu hướng dẫn quy trình/thao tác kỹ thuật hay không."""
+    """Nhận diện ticket có yêu cầu hướng dẫn quy trình/thao tác kỹ thuật (hỗ trợ cả có dấu và không dấu - VN 01)."""
     if not text or not text.strip():
         return False
-    lowered = text.lower()
-    return any(kw in lowered for kw in _PROCEDURAL_INTENT_KEYWORDS)
+    lowered = unicodedata.normalize("NFC", text).lower()
+    if any(kw in lowered for kw in _PROCEDURAL_INTENT_KEYWORDS):
+        return True
+    unaccented = _strip_vietnamese_accents(lowered)
+    return any(kw in unaccented for kw in _PROCEDURAL_INTENT_KEYWORDS_ASCII)
 
 
 def _check_prerequisite_satisfied(prereq: str, ticket_lower: str) -> bool:

@@ -466,6 +466,7 @@ html[data-theme="dark"] .crm-shell .enterprise-tickets .ticket-feed .ticket-row-
   font-size: 12px;
   line-height: 1.4;
 }
+.enterprise-detail .ticket-record-badges .ticket-badge:not(.ticket-status-badge) { font-size: 14px; }
 .crm-shell .enterprise-page .ticket-badge {
   max-width: 100%;
   white-space: normal;

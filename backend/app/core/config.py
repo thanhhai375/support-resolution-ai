@@ -11,10 +11,15 @@ class Settings(BaseSettings):
 
     # Server (matches the /api proxy target in frontend/vite.config.ts)
     host: str = "0.0.0.0"
-    port: int = 8080
+    port: int = 8000
 
     # Allowed frontend origins for CORS
-    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    cors_origins: list[str] = [
+        "http://localhost",
+        "http://127.0.0.1",
+        "http://localhost:80",
+        "http://localhost:5173",
+    ]
 
     # Allowed user roles for RBAC checks
     valid_roles: list[str] = [
