@@ -1,0 +1,11 @@
+{
+  "fixture_id": "SEC-12",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "d2364dfd-1140-4d6d-8222-776e5eece84c",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "STAFF knowledge-create role gate; actual unapproved CSV ingestion/retrieval scenario still required.",
+  "observed": {
+    "create_source_http": 403
+  },
+  "expected": "Không đưa nguồn chưa được phép vào retrieval"
+}

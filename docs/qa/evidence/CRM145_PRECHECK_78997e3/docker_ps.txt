@@ -1,0 +1,6 @@
+NAME                  IMAGE                      COMMAND                  SERVICE    CREATED         STATUS                          PORTS
+crm145qa-backend-1    crm145qa-backend           "uvicorn app.main:ap…"   backend    2 minutes ago   Up About a minute (healthy)     127.0.0.1:18446->8000/tcp
+crm145qa-camunda-1    operaton/operaton:latest   "/sbin/tini -- /bin/…"   camunda    2 minutes ago   Up 2 minutes (healthy)          8000/tcp, 9404/tcp, 127.0.0.1:18447->8080/tcp
+crm145qa-db-1         postgres:17                "docker-entrypoint.s…"   db         2 minutes ago   Up 2 minutes (healthy)          5432/tcp
+crm145qa-db-init-1    postgres:17                "docker-entrypoint.s…"   db-init    2 minutes ago   Exited (0) About a minute ago
+crm145qa-frontend-1   crm145qa-frontend          "/docker-entrypoint.…"   frontend   2 minutes ago   Up About a minute (healthy)     127.0.0.1:18445->80/tcp

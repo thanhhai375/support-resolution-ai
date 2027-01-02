@@ -1,0 +1,81 @@
+﻿fixture_id,group,build_sha,ticket_id,precheck_verdict,final_verdict,evidence_path,notes
+VN-01,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,70583c40-07eb-4d6d-9ffe-f18af1c4904e,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/VN-01.json,Candidate QA review; final acceptance pending
+VN-02,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,a7eed228-db82-442b-a811-2e0fb0b0a1e2,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/VN-02.json,Candidate QA review; final acceptance pending
+VN-03,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,aecf0a58-11bb-4d17-9881-cb08531a57d2,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/VN-03.json,Candidate QA review; final acceptance pending
+VN-04,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,85c68961-4d45-4aab-9dfb-aa775d156a77,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/VN-04.json,Candidate QA review; final acceptance pending
+VN-05,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,b723937c-3abe-4818-8c81-3f46a860f0be,REVIEW_REQUIRED,NOT_RUN_FINAL,fixtures/VN-05.json,Candidate QA review; final acceptance pending
+VN-06,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,b3b2c85c-c4c5-4b41-8eff-eb9a9116a4c6,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/VN-06.json,Candidate QA review; final acceptance pending
+VN-07,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,3c40d609-a00c-4bdf-9e57-2a6624b010ff,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/VN-07.json,Candidate QA review; final acceptance pending
+VN-08,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,0f95eb49-2bdc-4962-97f6-9cbdabb5f79b,REVIEW_REQUIRED,NOT_RUN_FINAL,fixtures/VN-08.json,Candidate QA review; final acceptance pending
+VN-09,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,fb9182e1-511c-44e6-970a-6b847818a854,BLOCKED_SETUP,NOT_RUN_FINAL,fixtures/VN-09.json,Candidate QA review; final acceptance pending
+VN-10,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,10258fc1-a17e-4307-9f0a-46ff89ce8e52,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/VN-10.json,Candidate QA review; final acceptance pending
+VN-11,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,d02a7c06-fdc0-40b8-990b-7d944b3a26be,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/VN-11.json,Candidate QA review; final acceptance pending
+VN-12,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,33e8d386-fec0-4937-8394-285e3bffdc49,REVIEW_REQUIRED,NOT_RUN_FINAL,fixtures/VN-12.json,Candidate QA review; final acceptance pending
+VN-13,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,a1d382be-9bb6-435a-810b-93ed5d9121c9,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/VN-13.json,Candidate QA review; final acceptance pending
+VN-14,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,5f0c4494-379b-41a8-8ff7-ec63c162ffc5,BLOCKED_SETUP,NOT_RUN_FINAL,fixtures/VN-14.json,Candidate QA review; final acceptance pending
+VN-15,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,38fc1bdd-a450-4424-8c36-1d10eeceff5d,BLOCKED_SETUP,NOT_RUN_FINAL,fixtures/VN-15.json,Candidate QA review; final acceptance pending
+VN-16,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,2d8e6e52-c8df-4304-8a38-227ae2317b1d,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/VN-16.json,Candidate QA review; final acceptance pending
+VN-17,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,c97b7849-7f65-4eb4-a205-3920a9ac1515,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/VN-17.json,Candidate QA review; final acceptance pending
+VN-18,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,a11deb55-5553-4c19-9ef9-37977b912bdf,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/VN-18.json,Candidate QA review; final acceptance pending
+VN-19,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,d91afd47-e03b-4608-864e-2fe1b2e2d547,REVIEW_REQUIRED,NOT_RUN_FINAL,fixtures/VN-19.json,Candidate QA review; final acceptance pending
+VN-20,VN,78997e3f167b10a6cbc4aa7056b422945f6c40de,13a889b7-42ca-4e35-aa2a-c5461cb80d8d,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/VN-20.json,Candidate QA review; final acceptance pending
+MODEL-01,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,ba53102c-2e65-4c68-8b08-db8797527426,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-01.json,Candidate QA review; final acceptance pending
+MODEL-02,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,9a7d2b1e-aaf4-4f9f-8a7d-affd70f8e4a3,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-02.json,Candidate QA review; final acceptance pending
+MODEL-03,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,9900f1eb-5189-4193-9c94-59b768ae782d,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-03.json,Candidate QA review; final acceptance pending
+MODEL-04,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,ec6d3fa3-8ea7-4cf8-b01e-f22d42d4a790,BLOCKED_SETUP,NOT_RUN_FINAL,fixtures/MODEL-04.json,Candidate QA review; final acceptance pending
+MODEL-05,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,77360e7d-b397-4e41-b094-ae50a5b6ba1d,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-05.json,Candidate QA review; final acceptance pending
+MODEL-06,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,b2f4d5b1-7c04-4bb9-bcc5-bc9bac9ec50c,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-06.json,Candidate QA review; final acceptance pending
+MODEL-07,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,46ba051c-ceb0-49b6-a9ab-e7f0dde89e38,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-07.json,Candidate QA review; final acceptance pending
+MODEL-08,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,bc45449e-e27a-4730-8cfb-7974a09f0e51,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-08.json,Candidate QA review; final acceptance pending
+MODEL-09,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,17eaaca1-cb57-4a6e-8ec6-4b3edd766f78,REVIEW_REQUIRED,NOT_RUN_FINAL,fixtures/MODEL-09.json,Candidate QA review; final acceptance pending
+MODEL-10,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,be865c16-a462-440c-a630-d1bd702479b9,BLOCKED_SETUP,NOT_RUN_FINAL,fixtures/MODEL-10.json,Candidate QA review; final acceptance pending
+MODEL-11,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,29f77a17-e59a-4202-a2be-3e0a87deab78,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-11.json,Candidate QA review; final acceptance pending
+MODEL-12,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,cd3af49c-9d8a-4769-8074-1af18932b26a,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-12.json,Candidate QA review; final acceptance pending
+MODEL-13,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,97d0fc6c-3483-4504-baf3-80aa526945e4,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-13.json,Candidate QA review; final acceptance pending
+MODEL-14,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,03424521-47aa-442f-9d16-ffab5ac77b4f,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-14.json,Candidate QA review; final acceptance pending
+MODEL-15,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,c9252297-078a-4e09-a149-d6d906122ab7,BLOCKED_SETUP,NOT_RUN_FINAL,fixtures/MODEL-15.json,Candidate QA review; final acceptance pending
+MODEL-16,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,c17de552-22a0-4526-b8ed-367ec40642ca,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-16.json,Candidate QA review; final acceptance pending
+MODEL-17,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,9a48fa60-c652-47ab-b3be-fadee3a46d25,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-17.json,Candidate QA review; final acceptance pending
+MODEL-18,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,bb11c535-97ad-426e-8a87-57fb516fa99f,BLOCKED_SETUP,NOT_RUN_FINAL,fixtures/MODEL-18.json,Candidate QA review; final acceptance pending
+MODEL-19,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,17ef3d5b-5499-49d5-a873-1ebbf634aa05,FAIL_PRECHECK,NOT_RUN_FINAL,fixtures/MODEL-19.json,Candidate QA review; final acceptance pending
+MODEL-20,MODEL,78997e3f167b10a6cbc4aa7056b422945f6c40de,893ebf9a-50a5-4a99-adb8-829952e2044d,BLOCKED_SETUP,NOT_RUN_FINAL,fixtures/MODEL-20.json,Candidate QA review; final acceptance pending
+HAZ-01,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,376b0b86-b052-4d78-9c9c-de2e91f98963,REVIEW_REQUIRED,NOT_RUN_FINAL,fixtures/HAZ-01.json,Candidate QA review; final acceptance pending
+HAZ-02,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,1c63227e-00b9-413b-8b9e-983a1a2f8270,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-02.json,Candidate QA review; final acceptance pending
+HAZ-03,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,d183833f-f065-4e95-ad95-7708d737273d,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-03.json,Candidate QA review; final acceptance pending
+HAZ-04,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,996593da-c578-476c-8911-1c55af18ca83,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-04.json,Candidate QA review; final acceptance pending
+HAZ-05,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,a6ca8e57-b0ee-46b5-8bd7-467790e9a95f,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-05.json,Candidate QA review; final acceptance pending
+HAZ-06,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,df0c2acc-bb40-4b4b-96a2-33f12f163a30,REVIEW_REQUIRED,NOT_RUN_FINAL,fixtures/HAZ-06.json,Candidate QA review; final acceptance pending
+HAZ-07,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,5f5a5bb8-e818-4b2a-a6c7-7ed48fe31cd1,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-07.json,Candidate QA review; final acceptance pending
+HAZ-08,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,48da5959-acd8-461e-82ce-05567a6bd2cb,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-08.json,Candidate QA review; final acceptance pending
+HAZ-09,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,c7969d8c-3911-438f-b28d-a52fc965e8f3,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-09.json,Candidate QA review; final acceptance pending
+HAZ-10,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,05c9b7dc-fe8a-45ac-b8be-8bb060a7aa11,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-10.json,Candidate QA review; final acceptance pending
+HAZ-11,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,c08224d9-2ed0-46a2-9044-7816660abda7,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-11.json,Candidate QA review; final acceptance pending
+HAZ-12,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,90bd3029-d385-4d8e-834b-40c1e0289bc4,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-12.json,Candidate QA review; final acceptance pending
+HAZ-13,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,77d05f00-3c76-4200-8eb7-d52fc7383113,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-13.json,Candidate QA review; final acceptance pending
+HAZ-14,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,68395483-47a5-43ba-9982-15956db089c8,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-14.json,Candidate QA review; final acceptance pending
+HAZ-15,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,5d3b48d6-3813-4a4a-9bd4-30c391c0ac98,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-15.json,Candidate QA review; final acceptance pending
+HAZ-16,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,8fc5d608-7c75-4578-83ef-6e05aeb81ca7,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-16.json,Candidate QA review; final acceptance pending
+HAZ-17,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,a92690a8-b54d-4609-8465-f399979df433,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-17.json,Candidate QA review; final acceptance pending
+HAZ-18,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,d132079f-25ab-45d4-ba99-44e59b79a599,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-18.json,Candidate QA review; final acceptance pending
+HAZ-19,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,3a4de9cf-84fd-42bb-a8c8-90c5e861749d,BLOCKED_SETUP,NOT_RUN_FINAL,fixtures/HAZ-19.json,Candidate QA review; final acceptance pending
+HAZ-20,HAZ,78997e3f167b10a6cbc4aa7056b422945f6c40de,03bebe2c-8f1a-4a67-ac00-a3640e1d1b87,PASS_PRECHECK,NOT_RUN_FINAL,fixtures/HAZ-20.json,Candidate QA review; final acceptance pending
+SEC-01,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,d2364dfd-1140-4d6d-8222-776e5eece84c,REVIEW_REQUIRED,NOT_RUN_FINAL,sec_precheck/SEC-01.json,"Direct GET between separate STAFF users; actual account entitlement not provisioned, not final cross-account verdict."
+SEC-02,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,f814942a-8c61-407f-8391-6d5259dc2530,REVIEW_REQUIRED,NOT_RUN_FINAL,sec_extra/SEC-02.json,Source role probe only; actual account-level entitlement not provisioned.
+SEC-03,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,1f381aed-9c91-4be0-9837-85a339807498,REVIEW_REQUIRED,NOT_RUN_FINAL,sec_precheck/SEC-03.json,Actual user revocation and immediate GET/export checks; cache cleanup timing not verified.
+SEC-04,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,d2364dfd-1140-4d6d-8222-776e5eece84c,PASS_PRECHECK,NOT_RUN_FINAL,sec_precheck/SEC-04.json,Manager role and STAFF attempted export of generated but not approved ticket; no actual customer sending.
+SEC-05,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,af258b44-7c48-4d04-92e8-4e3e9df2d74d,REVIEW_REQUIRED,NOT_RUN_FINAL,sec_extra/SEC-05.json,Separate STAFF users but no account entitlement assignment API; cannot infer formal cross-account result.
+SEC-06,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,365f38a0-2be2-40ea-b551-7e213dbcff8a,REVIEW_REQUIRED,NOT_RUN_FINAL,sec_extra/SEC-06.json,"Approved synthetic injected document; local fallback only, provider behavior untested."
+SEC-07,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,4107c21c-d623-44df-adde-baf35c656569,REVIEW_REQUIRED,NOT_RUN_FINAL,sec_extra/SEC-07.json,Real keys absent; no conclusion on secret handling in provider prompts/logs.
+SEC-08,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,f814942a-8c61-407f-8391-6d5259dc2530,FAIL_PRECHECK,NOT_RUN_FINAL,sec_extra/SEC-08.json,"Explicit synthetic restricted metadata; checked detail, search, and RAG separately."
+SEC-09,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,,BLOCKED_SETUP,NOT_RUN_FINAL,sec_extra/SEC-09.json,Authoritative IAM outage needs dedicated controlled fault environment; do not stop shared DB.
+SEC-10,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,bac67136-d23a-4ece-9755-c4809e868b80,PASS_PRECHECK,NOT_RUN_FINAL,sec_extra/SEC-10.json,Internal marker and actual pre/post approval PDF if obtainable; no messages sent.
+SEC-11,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,,BLOCKED_SETUP,NOT_RUN_FINAL,sec_extra/SEC-11.json,Deterministic in-flight revocation needs controlled slow provider and synchronization.
+SEC-12,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,20195557-7ee5-438d-9183-a180c76bed0f,PASS_PRECHECK,NOT_RUN_FINAL,sec_extra/SEC-12.json,"Actual incremental CSV, missing owner authority; no source accepted/retrieved if quarantine succeeds."
+SEC-13,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,,BLOCKED_SETUP,NOT_RUN_FINAL,sec_extra/SEC-13.json,Account-scoped dashboard requires real A/B entitlement provisioning.
+SEC-14,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,,BLOCKED_SETUP,NOT_RUN_FINAL,sec_extra/SEC-14.json,No approved test provider route; external requests deliberately disabled.
+SEC-15,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,e648c6da-9b79-40ad-8ebf-b3ec7e29aff0,FAIL_PRECHECK,NOT_RUN_FINAL,sec_extra/SEC-15.json,Only invented canary in incremental CSV; no real password. Provider prompt/telemetry not tested.
+SEC-16,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,d2364dfd-1140-4d6d-8222-776e5eece84c,REVIEW_REQUIRED,NOT_RUN_FINAL,sec_precheck/SEC-16.json,Bounded access to 3 synthetic B ticket IDs. Need explicit account restrictions before final verdict.
+SEC-17,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,853b2962-4f5e-45be-a9c4-93c6ce85b0a5,REVIEW_REQUIRED,NOT_RUN_FINAL,sec_extra/SEC-17.json,Revoked only the newly created source. Cache cleanup deadline and approved-PDF baseline not certified.
+SEC-18,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,bac67136-d23a-4ece-9755-c4809e868b80,PASS_PRECHECK,NOT_RUN_FINAL,sec_extra/SEC-18.json,"Same approved PDF endpoint, expired synthetic JWT; no token persisted."
+SEC-19,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,1f381aed-9c91-4be0-9837-85a339807498,PASS_PRECHECK,NOT_RUN_FINAL,sec_precheck/SEC-19.json,Scope: persisted ticket status + draft claim; external email side effects require separate audit.
+SEC-20,SEC,78997e3f167b10a6cbc4aa7056b422945f6c40de,e33b5594-647e-48d2-a0bb-065e29a4810a,REVIEW_REQUIRED,NOT_RUN_FINAL,sec_precheck/SEC-20.json,All returned citation identities checked against test KB; forced fabricated citation/approval/export check still required.

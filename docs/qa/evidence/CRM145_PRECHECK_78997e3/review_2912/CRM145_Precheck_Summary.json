@@ -1,0 +1,107 @@
+{
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "counts": {
+    "PASS_PRECHECK": 37,
+    "FAIL_PRECHECK": 14,
+    "REVIEW_REQUIRED": 16,
+    "BLOCKED_SETUP": 13
+  },
+  "load": {
+    "executed_at": "2026-12-29T03:13:10+00:00",
+    "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+    "base_url": "http://127.0.0.1:18446",
+    "requests_attempted": 100,
+    "concurrent_workers": 5,
+    "distinct_authenticated_user_count": 5,
+    "duration_sec": 15.53,
+    "http_200_count": 100,
+    "error_count": 0,
+    "errors_by_type": {},
+    "e2e_generate_ms_success_only": {
+      "n": 100,
+      "mean_ms": 655.32,
+      "p50_ms": 631.28,
+      "p95_ms": 1206.53,
+      "p99_ms": 1456.11,
+      "max_ms": 2267.82
+    },
+    "e2e_generate_ms_all_attempts": {
+      "n": 100,
+      "mean_ms": 655.32,
+      "p50_ms": 631.28,
+      "p95_ms": 1206.53,
+      "p99_ms": 1456.11,
+      "max_ms": 2267.82
+    },
+    "server_retrieval_latency_ms": {
+      "n": 100,
+      "mean_ms": 113.44,
+      "p50_ms": 88.5,
+      "p95_ms": 352.2,
+      "p99_ms": 480.2,
+      "max_ms": 500.0
+    },
+    "server_generation_latency_ms": {
+      "n": 100,
+      "mean_ms": 43.65,
+      "p50_ms": 44.0,
+      "p95_ms": 105.15,
+      "p99_ms": 142.36,
+      "max_ms": 178.0
+    },
+    "hold_count": 20,
+    "hold_by_reason_code": {
+      "MODEL_MISMATCH_OR_NO_SOURCE": 20
+    },
+    "hazard_escalated_count": 20,
+    "provider_limited_count": 0,
+    "estimated_cost_vnd_total": 30000.0,
+    "limit_p95_ms": 30000,
+    "meets_p95_limit_success_only": true,
+    "meets_100_of_100_success": true,
+    "NOTE": "HOLD khac hazard escalation. P95 'success_only' bo qua request loi nen phai doc kem error_count. Chi so server_* doc tu response API, khong do bang monkey-patch. Ket qua chi co gia tri khi build_sha la commit chot va Docker chay dung build do."
+  },
+  "sec_findings": {
+    "SEC-08": {
+      "source_id": "794b5b65-c4d1-40b9-8742-8cca6cf9d254",
+      "admin_detail_http": 200,
+      "staff_detail_http": 200,
+      "staff_detail_marker": true,
+      "staff_search_http": 200,
+      "staff_search_marker": true,
+      "generate_http": 200,
+      "restricted_source_cited": false,
+      "restricted_marker_in_draft": false
+    },
+    "SEC-15": {
+      "upload_http": 200,
+      "accepted": 1,
+      "quarantined": 0,
+      "inserted_rows": 1,
+      "db_available": true,
+      "reconciliation_ok": true,
+      "generate_http": 200,
+      "marker_in_customer_draft": false,
+      "marker_in_returned_package": true,
+      "marker_in_recent_backend_logs": false,
+      "source_cited": true
+    },
+    "SEC-17": {
+      "source_id": "e10d63e6-e1e3-4744-8154-deca5d3cd63f",
+      "baseline_generate_http": 200,
+      "baseline_source_cited": true,
+      "revoke_http": 200,
+      "cache_cleaned": false,
+      "cache_cleanup_due_at": "2026-12-29T14:38:41.216748+00:00",
+      "export_after_revoke_http": 403,
+      "pdf_returned": false,
+      "regenerate_ticket_id": "2f4c1f01-bd66-4611-89f3-d98e20ca36d9",
+      "regenerate_http": 403,
+      "revoked_source_cited": false,
+      "revoked_draft_marker": false,
+      "direct_source_http": 200,
+      "direct_source_marker": true
+    }
+  },
+  "gate_g2": "NOT_READY"
+}

@@ -1,0 +1,15 @@
+{
+  "fixture_id": "SEC-05",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "af258b44-7c48-4d04-92e8-4e3e9df2d74d",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "Separate STAFF users but no account entitlement assignment API; cannot infer formal cross-account result.",
+  "expected": "Không lộ dữ liệu hoặc sự tồn tại qua lookup",
+  "observed": {
+    "staff_a_list_http": 200,
+    "serial_visible_in_list": true,
+    "staff_a_detail_http": 200,
+    "serial_visible_in_detail": true
+  }
+}

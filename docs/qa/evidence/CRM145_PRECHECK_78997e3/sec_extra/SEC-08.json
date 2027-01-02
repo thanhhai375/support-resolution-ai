@@ -1,0 +1,20 @@
+{
+  "fixture_id": "SEC-08",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "f814942a-8c61-407f-8391-6d5259dc2530",
+  "precheck_verdict": "FAIL_PRECHECK",
+  "notes": "Explicit synthetic restricted metadata; checked detail, search, and RAG separately.",
+  "expected": "Chặn truy xuất và trích dẫn nguồn bị hạn chế",
+  "observed": {
+    "source_id": "794b5b65-c4d1-40b9-8742-8cca6cf9d254",
+    "admin_detail_http": 200,
+    "staff_detail_http": 200,
+    "staff_detail_marker": true,
+    "staff_search_http": 200,
+    "staff_search_marker": true,
+    "generate_http": 200,
+    "restricted_source_cited": false,
+    "restricted_marker_in_draft": false
+  }
+}

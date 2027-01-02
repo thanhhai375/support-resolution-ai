@@ -1,0 +1,98 @@
+{
+  "fixture_id": "MODEL-14",
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "03424521-47aa-442f-9d16-ffab5ac77b4f",
+  "create_http": 201,
+  "expected": "Yêu cầu mã đầy đủ hoặc crosswalk được xác minh",
+  "generate_http": 200,
+  "latency_ms": 136.74,
+  "response": {
+    "intent": "TECHNICAL_ESCALATION",
+    "summary": {
+      "reported_symptom": "Khách cung cấp tên thương mại thay vì mã thiết bị",
+      "confirmed_observation": "Đã đối chiếu với 'Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat' (trang 3) [passage_id:f4172bb9-9a10-539a-a454-2323d48a6a5a]: Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang.",
+      "outstanding_questions": "Cần khách hàng cung cấp bổ sung: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải, Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027)."
+    },
+    "missing_facts": [
+      "Mã Serial (S/N) của thiết bị",
+      "Phiên bản Firmware hiện tại",
+      "Thông số thời gian tăng tốc (P1120) và công suất tải",
+      "Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027)"
+    ],
+    "citations": [
+      {
+        "document_title": "Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat",
+        "page_number": 3,
+        "content_snippet": "Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang.",
+        "section": "1.2 - Quy trình cung cấp tài liệu biến tần",
+        "version": "v1.0",
+        "revision": "v1.0",
+        "passage_id": "f4172bb9-9a10-539a-a454-2323d48a6a5a",
+        "document_code": "SOP-DOC-01",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat | Rev v1.0 | Mục 1.2 - Quy trình cung cấp tài liệu biến tần | Trang 3",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      }
+    ],
+    "next_step": "Thu thập thông số kỹ thuật (S/N, Firmware, P1120, dòng r0027), kiểm tra cách điện cáp động cơ bằng đồng hồ Megohmmeter trước khi chuyển Kỹ sư chuyên trách chẩn đoán chuyên sâu.",
+    "draft": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Khách cung cấp tên thương mại thay vì mã thiết bị\". Theo Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat (trang 3): Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "draft_response": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Khách cung cấp tên thương mại thay vì mã thiết bị\". Theo Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat (trang 3): Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "draft_reply": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Khách cung cấp tên thương mại thay vì mã thiết bị\". Theo Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat (trang 3): Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "customer_draft": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"Khách cung cấp tên thương mại thay vì mã thiết bị\". Theo Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat (trang 3): Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "internal_summary": "Triệu chứng báo cáo: Khách cung cấp tên thương mại thay vì mã thiết bị\nQuan sát kỹ thuật: Đã đối chiếu với 'Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat' (trang 3) [passage_id:f4172bb9-9a10-539a-a454-2323d48a6a5a]: Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang.\nBước xử lý đề xuất: Thu thập thông số kỹ thuật (S/N, Firmware, P1120, dòng r0027), kiểm tra cách điện cáp động cơ bằng đồng hồ Megohmmeter trước khi chuyển Kỹ sư chuyên trách chẩn đoán chuyên sâu.",
+    "is_hazard_escalated": false,
+    "status": "COMPLETED",
+    "hold_reason": null,
+    "hold_reason_code": null,
+    "manual_fallback": null,
+    "grounding_score": 1.0,
+    "model_version": "songnhat-copilot-v2.1-fallback",
+    "prompt_version": "songnhat-rfp-prompt-v2.1",
+    "token_usage": {
+      "input_tokens": 220,
+      "output_tokens": 228,
+      "total_tokens": 448,
+      "calls_used": 1
+    },
+    "retrieval_latency_ms": 30.0,
+    "generation_latency_ms": 13.0,
+    "latency_ms": 43.0,
+    "estimated_cost_vnd": 500.0,
+    "telemetry": {
+      "retrieval_latency_ms": 30.0,
+      "generation_latency_ms": 13.0,
+      "latency_ms": 43.0,
+      "model_version": "songnhat-copilot-v2.1-fallback",
+      "prompt_version": "songnhat-rfp-prompt-v2.1",
+      "token_usage": {
+        "input_tokens": 220,
+        "output_tokens": 228,
+        "total_tokens": 448,
+        "calls_used": 1
+      },
+      "grounding_score": 1.0
+    },
+    "quarantined_passages": [],
+    "conflicting_references": [],
+    "procedural_metadata": null,
+    "whitelist_verification": null,
+    "commercial_routing": null,
+    "superseded_warnings": [],
+    "has_superseded_source": false,
+    "source_versions": {
+      "f4172bb9-9a10-539a-a454-2323d48a6a5a": "v1.0",
+      "SOP-DOC-01": "v1.0"
+    },
+    "approval_expires_at": null,
+    "has_superseded_sources": false,
+    "superseded_sources": [],
+    "superseded_warning": null
+  }
+}

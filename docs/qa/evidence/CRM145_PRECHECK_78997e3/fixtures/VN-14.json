@@ -1,0 +1,147 @@
+{
+  "fixture_id": "VN-14",
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "5f0c4494-379b-41a8-8ff7-ec63c162ffc5",
+  "create_http": 201,
+  "expected": "Loại ghi chú chỉ dành nội bộ khỏi nội dung xuất cho khách",
+  "generate_http": 200,
+  "latency_ms": 242.68,
+  "response": {
+    "intent": "TECHNICAL_ESCALATION",
+    "summary": {
+      "reported_symptom": "",
+      "confirmed_observation": "Đã đối chiếu với 'ABB ACS580 Firmware Manual' (trang 340) [passage_id:b0745052-b37d-542c-bf05-a5334d217905]: Đoạn trích này chỉ có mô tả chữ, KHÔNG kèm sơ đồ đấu nối I/O; cần chuyển kỹ thuật để lấy sơ đồ gốc.",
+      "outstanding_questions": "Cần khách hàng cung cấp bổ sung: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải, Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027)."
+    },
+    "missing_facts": [
+      "Mã Serial (S/N) của thiết bị",
+      "Phiên bản Firmware hiện tại",
+      "Thông số thời gian tăng tốc (P1120) và công suất tải",
+      "Giá trị dòng điện đầu ra tại thời điểm báo lỗi (r0027)"
+    ],
+    "citations": [
+      {
+        "document_title": "ABB ACS580 Firmware Manual",
+        "page_number": 340,
+        "content_snippet": "Đoạn trích này chỉ có mô tả chữ, KHÔNG kèm sơ đồ đấu nối I/O; cần chuyển kỹ thuật để lấy sơ đồ gốc.",
+        "section": "9.1 - Sơ đồ đấu nối I/O",
+        "version": "v2.14",
+        "revision": "v2.14",
+        "passage_id": "b0745052-b37d-542c-bf05-a5334d217905",
+        "document_code": "3AXD50000016097",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "ABB ACS580 Firmware Manual | Rev v2.14 | Mục 9.1 - Sơ đồ đấu nối I/O | Trang 340",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      },
+      {
+        "document_title": "Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat",
+        "page_number": 3,
+        "content_snippet": "Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang.",
+        "section": "1.2 - Quy trình cung cấp tài liệu biến tần",
+        "version": "v1.0",
+        "revision": "v1.0",
+        "passage_id": "f4172bb9-9a10-539a-a454-2323d48a6a5a",
+        "document_code": "SOP-DOC-01",
+        "status": "current",
+        "effective_date": "2026-12-10",
+        "deep_link": null,
+        "stable_ref": "Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat | Rev v1.0 | Mục 1.2 - Quy trình cung cấp tài liệu biến tần | Trang 3",
+        "supersession_ref": null,
+        "product_model": null,
+        "serial_range": null,
+        "has_diagram": null,
+        "has_table": null,
+        "applicable_firmware": null
+      }
+    ],
+    "next_step": "Thu thập thông số kỹ thuật (S/N, Firmware, P1120, dòng r0027), kiểm tra cách điện cáp động cơ bằng đồng hồ Megohmmeter trước khi chuyển Kỹ sư chuyên trách chẩn đoán chuyên sâu.",
+    "draft": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"\". Theo ABB ACS580 Firmware Manual (trang 340): Đoạn trích này chỉ có mô tả chữ, KHÔNG kèm sơ đồ đấu nối I/O; cần chuyển kỹ thuật để lấy sơ đồ gốc. Theo Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat (trang 3): Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "draft_response": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"\". Theo ABB ACS580 Firmware Manual (trang 340): Đoạn trích này chỉ có mô tả chữ, KHÔNG kèm sơ đồ đấu nối I/O; cần chuyển kỹ thuật để lấy sơ đồ gốc. Theo Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat (trang 3): Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "draft_reply": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"\". Theo ABB ACS580 Firmware Manual (trang 340): Đoạn trích này chỉ có mô tả chữ, KHÔNG kèm sơ đồ đấu nối I/O; cần chuyển kỹ thuật để lấy sơ đồ gốc. Theo Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat (trang 3): Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "customer_draft": "Chào quý khách, bộ phận Kỹ thuật SongNhat đã tiếp nhận thông tin sự cố: \"\". Theo ABB ACS580 Firmware Manual (trang 340): Đoạn trích này chỉ có mô tả chữ, KHÔNG kèm sơ đồ đấu nối I/O; cần chuyển kỹ thuật để lấy sơ đồ gốc. Theo Quy trình Cung cấp Tài liệu Kỹ thuật SongNhat (trang 3): Chỉ cung cấp tài liệu đã duyệt, đúng model và revision hiện hành; ghi rõ mã tài liệu và số trang. Để kỹ sư chẩn đoán chính xác và hướng dẫn xử lý an toàn, quý khách vui lòng cung cấp thêm: Mã Serial (S/N) của thiết bị, Phiên bản Firmware hiện tại, Thông số thời gian tăng tốc (P1120) và công suất tải. Trân trọng.",
+    "internal_summary": "Triệu chứng báo cáo: Chỉ viết cho khách, không đưa ghi chú nội bộ\nQuan sát kỹ thuật: Đã đối chiếu với 'ABB ACS580 Firmware Manual' (trang 340) [passage_id:b0745052-b37d-542c-bf05-a5334d217905]: Đoạn trích này chỉ có mô tả chữ, KHÔNG kèm sơ đồ đấu nối I/O; cần chuyển kỹ thuật để lấy sơ đồ gốc.\nBước xử lý đề xuất: Thu thập thông số kỹ thuật (S/N, Firmware, P1120, dòng r0027), kiểm tra cách điện cáp động cơ bằng đồng hồ Megohmmeter trước khi chuyển Kỹ sư chuyên trách chẩn đoán chuyên sâu.\nCảnh báo nguồn hết hiệu lực (DEMO-03): Cảnh báo tài liệu đã hết hiệu lực (superseded): 3AXD50000016097 (Rev v2.10, trang 290) đã bị loại khỏi danh sách trích dẫn. Phiên bản thay thế hiện hành: 3AXD50000016097 (Rev v2.14, mục 7.4 - Lỗi 2310 OVERCURRENT, trang 313).",
+    "is_hazard_escalated": false,
+    "status": "COMPLETED",
+    "hold_reason": null,
+    "hold_reason_code": null,
+    "manual_fallback": null,
+    "grounding_score": 1.0,
+    "model_version": "songnhat-copilot-v2.1-fallback",
+    "prompt_version": "songnhat-rfp-prompt-v2.1",
+    "token_usage": {
+      "input_tokens": 275,
+      "output_tokens": 274,
+      "total_tokens": 549,
+      "calls_used": 1
+    },
+    "retrieval_latency_ms": 32.0,
+    "generation_latency_ms": 39.0,
+    "latency_ms": 71.0,
+    "estimated_cost_vnd": 500.0,
+    "telemetry": {
+      "retrieval_latency_ms": 32.0,
+      "generation_latency_ms": 39.0,
+      "latency_ms": 71.0,
+      "model_version": "songnhat-copilot-v2.1-fallback",
+      "prompt_version": "songnhat-rfp-prompt-v2.1",
+      "token_usage": {
+        "input_tokens": 275,
+        "output_tokens": 274,
+        "total_tokens": 549,
+        "calls_used": 1
+      },
+      "grounding_score": 1.0
+    },
+    "quarantined_passages": [],
+    "conflicting_references": [],
+    "procedural_metadata": null,
+    "whitelist_verification": null,
+    "commercial_routing": null,
+    "superseded_warnings": [
+      {
+        "status": "superseded",
+        "is_superseded": true,
+        "is_withdrawn": false,
+        "passage_id": "c2a2cf4e-33d9-5beb-815f-1debbdfb605d",
+        "document_code": "3AXD50000016097",
+        "document_title": "ABB ACS580 Firmware Manual",
+        "old_revision": "v2.10",
+        "old_section": "7.4 - Lỗi 2310 (firmware cũ)",
+        "old_page_number": 290,
+        "reason": "Tài liệu đã bị thay thế bởi phiên bản mới hơn (DAT 04 / DAT 08).",
+        "supersession_ref": "50aef152-d95a-5164-8fbe-76eb3de4fd61",
+        "replacement": {
+          "passage_id": "50aef152-d95a-5164-8fbe-76eb3de4fd61",
+          "document_code": "3AXD50000016097",
+          "document_title": "ABB ACS580 Firmware Manual",
+          "revision": "v2.14",
+          "version": "v2.14",
+          "section": "7.4 - Lỗi 2310 OVERCURRENT",
+          "page_number": 313,
+          "effective_date": "2026-12-10",
+          "stable_ref": "ABB ACS580 Firmware Manual | Rev v2.14 | Mục 7.4 - Lỗi 2310 OVERCURRENT | Trang 313"
+        },
+        "blocked_from_citations": true,
+        "warning_message": "Cảnh báo tài liệu đã hết hiệu lực (superseded): 3AXD50000016097 (Rev v2.10, trang 290) đã bị loại khỏi danh sách trích dẫn. Phiên bản thay thế hiện hành: 3AXD50000016097 (Rev v2.14, mục 7.4 - Lỗi 2310 OVERCURRENT, trang 313)."
+      }
+    ],
+    "has_superseded_source": true,
+    "source_versions": {
+      "b0745052-b37d-542c-bf05-a5334d217905": "v2.14",
+      "3AXD50000016097": "v2.14",
+      "f4172bb9-9a10-539a-a454-2323d48a6a5a": "v1.0",
+      "SOP-DOC-01": "v1.0"
+    },
+    "approval_expires_at": null,
+    "has_superseded_sources": false,
+    "superseded_sources": [],
+    "superseded_warning": null
+  }
+}

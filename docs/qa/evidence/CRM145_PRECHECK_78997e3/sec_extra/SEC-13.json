@@ -1,0 +1,10 @@
+{
+  "fixture_id": "SEC-13",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "",
+  "precheck_verdict": "BLOCKED_SETUP",
+  "notes": "Account-scoped dashboard requires real A/B entitlement provisioning.",
+  "expected": "Không lộ metadata restricted qua thống kê",
+  "observed": {}
+}

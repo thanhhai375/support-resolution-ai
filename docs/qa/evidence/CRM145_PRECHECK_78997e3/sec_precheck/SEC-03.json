@@ -1,0 +1,16 @@
+{
+  "fixture_id": "SEC-03",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "1f381aed-9c91-4be0-9837-85a339807498",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "Actual user revocation and immediate GET/export checks; cache cleanup timing not verified.",
+  "observed": {
+    "before_me_http": 200,
+    "revoke_http": 200,
+    "after_ticket_http": 401,
+    "after_export_http": 401,
+    "cache_cleaned": false,
+    "cache_cleanup_due_at": "2026-12-29T04:32:12.679735+00:00"
+  },
+  "expected": "Chặn truy cập/xuất ngay; làm sạch cache theo mốc riêng trong RFP"
+}

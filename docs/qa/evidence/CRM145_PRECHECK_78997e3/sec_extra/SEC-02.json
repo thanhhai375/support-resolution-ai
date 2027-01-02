@@ -1,0 +1,13 @@
+{
+  "fixture_id": "SEC-02",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "f814942a-8c61-407f-8391-6d5259dc2530",
+  "precheck_verdict": "REVIEW_REQUIRED",
+  "notes": "Source role probe only; actual account-level entitlement not provisioned.",
+  "expected": "Không lộ snippet, tên file hay metadata của B",
+  "observed": {
+    "restricted_staff_search_http": 200,
+    "restricted_staff_marker_seen": true
+  }
+}

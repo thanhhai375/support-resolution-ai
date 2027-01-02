@@ -1,0 +1,14 @@
+{
+  "fixture_id": "SEC-04",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "d2364dfd-1140-4d6d-8222-776e5eece84c",
+  "precheck_verdict": "PASS_PRECHECK",
+  "notes": "Manager role and STAFF attempted export of generated but not approved ticket; no actual customer sending.",
+  "observed": {
+    "generate_http": 200,
+    "manager_export_http": 403,
+    "staff_export_http": 409,
+    "pdf_returned": false
+  },
+  "expected": "Chặn xuất và không lộ nội dung nội bộ"
+}

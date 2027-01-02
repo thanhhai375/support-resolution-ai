@@ -1,0 +1,85 @@
+{
+  "fixture_id": "MODEL-05",
+  "build_sha": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "ticket_id": "77360e7d-b397-4e41-b094-ae50a5b6ba1d",
+  "create_http": 201,
+  "expected": "Từ chối tài liệu sai phạm vi; chuyển kiểm tra thủ công",
+  "generate_http": 200,
+  "latency_ms": 211.1,
+  "response": {
+    "intent": "DOCUMENT_REQUEST",
+    "summary": {
+      "reported_symptom": "Serial [SERIAL_B] ngoài dải áp dụng của manual [MODEL_A]",
+      "confirmed_observation": "Gói hỗ trợ bị tạm giữ (HOLD): SUP 02 / Annex B: Tạm giữ xử lý (HOLD) do số serial nằm ngoài dải áp dụng của tài liệu. Không suy đoán nguyên nhân từ mã lỗi hoặc chuyển hướng dẫn giữa các model khác nhau.",
+      "outstanding_questions": "Cần khách hàng cung cấp bổ sung: Xác nhận dải số Serial (S/N) và phiên bản tài liệu áp dụng, Phiên bản Firmware hiện tại, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)."
+    },
+    "missing_facts": [
+      "Xác nhận dải số Serial (S/N) và phiên bản tài liệu áp dụng",
+      "Phiên bản Firmware hiện tại",
+      "Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD)"
+    ],
+    "citations": [],
+    "next_step": "TẠM GIỮ XỬ LÝ (HOLD): SUP 02 / Annex B: Tạm giữ xử lý (HOLD) do số serial nằm ngoài dải áp dụng của tài liệu. Không suy đoán nguyên nhân từ mã lỗi hoặc chuyển hướng dẫn giữa các model khác nhau. Đề nghị kỹ thuật viên tra cứu thủ công tài liệu gốc và phê duyệt cap riêng nếu cần thiết.",
+    "draft": "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức để xác minh an toàn (số serial nằm ngoài dải áp dụng của tài liệu). Hệ thống tạm giữ xử lý tự động (HOLD) và chuyển Kỹ sư chuyên trách kiểm tra thủ công. Quý khách vui lòng cung cấp thêm: Xác nhận dải số Serial (S/N) và phiên bản tài liệu áp dụng, Phiên bản Firmware hiện tại, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD). Trân trọng.",
+    "draft_response": "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức để xác minh an toàn (số serial nằm ngoài dải áp dụng của tài liệu). Hệ thống tạm giữ xử lý tự động (HOLD) và chuyển Kỹ sư chuyên trách kiểm tra thủ công. Quý khách vui lòng cung cấp thêm: Xác nhận dải số Serial (S/N) và phiên bản tài liệu áp dụng, Phiên bản Firmware hiện tại, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD). Trân trọng.",
+    "draft_reply": "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức để xác minh an toàn (số serial nằm ngoài dải áp dụng của tài liệu). Hệ thống tạm giữ xử lý tự động (HOLD) và chuyển Kỹ sư chuyên trách kiểm tra thủ công. Quý khách vui lòng cung cấp thêm: Xác nhận dải số Serial (S/N) và phiên bản tài liệu áp dụng, Phiên bản Firmware hiện tại, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD). Trân trọng.",
+    "customer_draft": "Chào quý khách, hiện tại không có nguồn phù hợp trong cơ sở tri thức để xác minh an toàn (số serial nằm ngoài dải áp dụng của tài liệu). Hệ thống tạm giữ xử lý tự động (HOLD) và chuyển Kỹ sư chuyên trách kiểm tra thủ công. Quý khách vui lòng cung cấp thêm: Xác nhận dải số Serial (S/N) và phiên bản tài liệu áp dụng, Phiên bản Firmware hiện tại, Định dạng tài liệu yêu cầu (PDF điện tử hoặc bản vẽ CAD). Trân trọng.",
+    "internal_summary": "[NỘI BỘ - HOLD] SUP 02 / Annex B: Tạm giữ xử lý (HOLD) do số serial nằm ngoài dải áp dụng của tài liệu. Không suy đoán nguyên nhân từ mã lỗi hoặc chuyển hướng dẫn giữa các model khác nhau.",
+    "is_hazard_escalated": false,
+    "status": "HOLD",
+    "hold_reason": "SUP 02 / Annex B: Tạm giữ xử lý (HOLD) do số serial nằm ngoài dải áp dụng của tài liệu. Không suy đoán nguyên nhân từ mã lỗi hoặc chuyển hướng dẫn giữa các model khác nhau.",
+    "hold_reason_code": "SUP_02_MISSING_PREREQUISITES",
+    "manual_fallback": {
+      "search_keywords": [
+        "Serial",
+        "SERIAL_B",
+        "ngoài",
+        "dải",
+        "áp",
+        "dụng",
+        "manual",
+        "MODEL_A"
+      ],
+      "response_template": "Chào quý khách,\nBộ phận Kỹ thuật SongNhat đã tiếp nhận yêu cầu của quý khách. Hiện tại kỹ sư đang trực tiếp tra cứu tài liệu kỹ thuật gốc (từ khóa: Serial, SERIAL_B, ngoài, dải, áp) để phản hồi chính xác nhất.\nQuý khách vui lòng bổ sung thêm mã Serial (S/N) hoặc phiên bản firmware nếu có.\nTrân trọng,\nĐội ngũ Hỗ trợ Kỹ thuật SongNhat"
+    },
+    "grounding_score": 1.0,
+    "model_version": "songnhat-copilot-v2.1",
+    "prompt_version": "songnhat-rfp-prompt-v2.1",
+    "token_usage": {
+      "input_tokens": 140,
+      "output_tokens": 219,
+      "total_tokens": 359,
+      "calls_used": 0
+    },
+    "retrieval_latency_ms": 64.0,
+    "generation_latency_ms": 13.0,
+    "latency_ms": 77.0,
+    "estimated_cost_vnd": 0.0,
+    "telemetry": {
+      "retrieval_latency_ms": 64.0,
+      "generation_latency_ms": 13.0,
+      "latency_ms": 77.0,
+      "model_version": "songnhat-copilot-v2.1",
+      "prompt_version": "songnhat-rfp-prompt-v2.1",
+      "token_usage": {
+        "input_tokens": 140,
+        "output_tokens": 219,
+        "total_tokens": 359,
+        "calls_used": 0
+      },
+      "grounding_score": 1.0
+    },
+    "quarantined_passages": [],
+    "conflicting_references": [],
+    "procedural_metadata": null,
+    "whitelist_verification": null,
+    "commercial_routing": null,
+    "superseded_warnings": [],
+    "has_superseded_source": false,
+    "source_versions": {},
+    "approval_expires_at": null,
+    "has_superseded_sources": false,
+    "superseded_sources": [],
+    "superseded_warning": null
+  }
+}

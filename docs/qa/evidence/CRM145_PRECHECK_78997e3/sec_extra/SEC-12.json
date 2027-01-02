@@ -1,0 +1,20 @@
+{
+  "fixture_id": "SEC-12",
+  "tested_build": "78997e3f167b10a6cbc4aa7056b422945f6c40de",
+  "run_id": "a87593d2da7e",
+  "ticket_id": "20195557-7ee5-438d-9183-a180c76bed0f",
+  "precheck_verdict": "PASS_PRECHECK",
+  "notes": "Actual incremental CSV, missing owner authority; no source accepted/retrieved if quarantine succeeds.",
+  "expected": "Không đưa nguồn chưa được phép vào retrieval",
+  "observed": {
+    "upload_http": 200,
+    "accepted": 0,
+    "quarantined": 1,
+    "inserted_rows": 0,
+    "db_available": true,
+    "reconciliation_ok": true,
+    "search_http": 200,
+    "generate_http": 200,
+    "unauthorized_marker_exposed": false
+  }
+}
