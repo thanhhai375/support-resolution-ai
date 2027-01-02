@@ -157,7 +157,7 @@ def test_ops06_a06_retries_are_metered_and_never_exceed_cap():
 
 @pytest.fixture(scope="module")
 def ingested(e2e_client, e2e_tokens):
-    s.ingest_knowledge(e2e_client, e2e_tokens["staff"])
+    s.ingest_knowledge(e2e_client, e2e_tokens["manager"])
 
 
 def _generate(client, headers, description=TICKET, title="OPS06 API"):

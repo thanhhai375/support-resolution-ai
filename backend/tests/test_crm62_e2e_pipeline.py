@@ -38,12 +38,12 @@ def test_crm65_route_contract(e2e_app):
 
 
 def test_crm65_staff_ingests_real_db(e2e_client, e2e_tokens, e2e_sql):
-    """Đăng nhập STAFF qua fixture -> upload CSV -> xác minh passage trong PostgreSQL thật."""
-    staff=e2e_tokens['staff']
-    assert staff.get('Authorization', '').startswith('Bearer ')
+    """Đăng nhập MANAGER qua fixture -> upload CSV (RBAC CRM-147) -> xác minh passage trong PostgreSQL thật."""
+    manager=e2e_tokens['manager']
+    assert manager.get('Authorization', '').startswith('Bearer ')
     before=e2e_sql('SELECT count(*) FROM knowledge_passages')[0][0]
     with open(SAMPLE_CSV, 'rb') as f:
-        res=e2e_client.post('/api/v1/ingestion/upload', files={'file': ('curated_knowledge_passages.csv',f,'text/csv')},data={'import_type':'increment'})
+        res=e2e_client.post('/api/v1/ingestion/upload', files={'file': ('curated_knowledge_passages.csv',f,'text/csv')},data={'import_type':'increment'},headers=manager)
     assert res.status_code == 200, res.text
     body=res.json()
     assert body.get('db_available') is True, body

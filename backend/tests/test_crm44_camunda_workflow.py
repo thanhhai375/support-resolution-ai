@@ -58,6 +58,10 @@ def _clean_camunda_state(monkeypatch: pytest.MonkeyPatch):
         "role": "ENGINEER",
         "email": "engineer@example.com",
     }
+    app.dependency_overrides[camunda_workflow.require_rejecter_role] = lambda: {
+        "role": "ENGINEER",
+        "email": "engineer@example.com",
+    }
     app.dependency_overrides[get_db] = lambda: None
     reset_process_store()
     camunda_workflow.reset_approval_cache()
@@ -65,6 +69,7 @@ def _clean_camunda_state(monkeypatch: pytest.MonkeyPatch):
     app.dependency_overrides.pop(_copilot_role_guard, None)
     app.dependency_overrides.pop(camunda_workflow.require_viewer_role, None)
     app.dependency_overrides.pop(camunda_workflow.require_approver_role, None)
+    app.dependency_overrides.pop(camunda_workflow.require_rejecter_role, None)
     app.dependency_overrides.pop(get_db, None)
     reset_process_store()
     camunda_workflow.reset_approval_cache()
@@ -331,6 +336,7 @@ def test_crm69_approve_and_reject_without_token_return_401():
 
     revocation_repository.reset_all()
     app.dependency_overrides.pop(camunda_workflow.require_approver_role, None)
+    app.dependency_overrides.pop(camunda_workflow.require_rejecter_role, None)
 
     approve_res = client.patch(
         "/api/v1/copilot/TCK-UNAUTH/approve",
@@ -350,6 +356,7 @@ def test_crm69_staff_and_admin_are_forbidden_403(forbidden_role: str):
     from app.api.v1 import camunda_workflow
 
     app.dependency_overrides.pop(camunda_workflow.require_approver_role, None)
+    app.dependency_overrides.pop(camunda_workflow.require_rejecter_role, None)
     app.dependency_overrides[get_current_user] = lambda: {
         "id": "u-forbidden",
         "email": "forbidden@songnhat.vn",
@@ -371,14 +378,20 @@ def test_crm69_staff_and_admin_are_forbidden_403(forbidden_role: str):
 
 
 @pytest.mark.parametrize(
-    "allowed_role",
-    ["ENGINEER", "technical_approver", "MANAGER", "knowledge_steward"],
+    "allowed_role,can_approve",
+    [
+        ("ENGINEER", True),
+        ("technical_approver", True),
+        ("MANAGER", False),
+        ("knowledge_steward", False),
+    ],
 )
-def test_crm69_engineer_and_manager_can_approve_and_reject(allowed_role: str):
+def test_crm69_engineer_and_manager_can_approve_and_reject(allowed_role: str, can_approve: bool):
     from app.api.deps import get_current_user
     from app.api.v1 import camunda_workflow
 
     app.dependency_overrides.pop(camunda_workflow.require_approver_role, None)
+    app.dependency_overrides.pop(camunda_workflow.require_rejecter_role, None)
     app.dependency_overrides[get_current_user] = lambda: {
         "id": "u-approver",
         "email": "approver@songnhat.vn",
@@ -390,8 +403,12 @@ def test_crm69_engineer_and_manager_can_approve_and_reject(allowed_role: str):
             f"/api/v1/copilot/TCK-OK-APR-{allowed_role}/approve",
             json={"approved_by": "approver@songnhat.vn"},
         )
-        assert approve_res.status_code == 200
-        assert approve_res.json()["approval_status"] == "APPROVED"
+        if can_approve:
+            assert approve_res.status_code == 200
+            assert approve_res.json()["approval_status"] == "APPROVED"
+        else:
+            # CRM-147 / REV 02: MANAGER cannot approve technical responses (prevents 403 export deadlock)
+            assert approve_res.status_code == 403
 
         _start_local_process(f"TCK-OK-REJ-{allowed_role}")
         reject_res = client.patch(
@@ -411,6 +428,7 @@ def test_crm69_real_jwt_token_rbac_end_to_end():
 
     revocation_repository.reset_all()
     app.dependency_overrides.pop(camunda_workflow.require_approver_role, None)
+    app.dependency_overrides.pop(camunda_workflow.require_rejecter_role, None)
 
     staff_email = "staff-crm69@songnhat.vn"
     eng_email = "eng-crm69@songnhat.vn"

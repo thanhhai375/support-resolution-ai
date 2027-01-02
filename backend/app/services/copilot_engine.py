@@ -2317,7 +2317,14 @@ async def _save_copilot_package_to_db(
             existing.hold_reason = package.hold_reason
             existing.hold_reason_code = package.hold_reason_code
             existing.manual_fallback = package.manual_fallback
-            existing.procedural_metadata = persisted_proc_meta
+            existing_meta = existing.procedural_metadata if isinstance(existing.procedural_metadata, dict) else None
+            if package.procedural_metadata is None and existing_meta is not None and "emergency_escalation" in existing_meta:
+                # CRM-147: keep emergency_escalation; CRM-148: also persist superseded_warnings
+                merged_meta = dict(persisted_proc_meta or {})
+                merged_meta["emergency_escalation"] = existing_meta["emergency_escalation"]
+                existing.procedural_metadata = merged_meta
+            else:
+                existing.procedural_metadata = persisted_proc_meta
             existing.grounding_score = package.grounding_score
             existing.source_versions = initial_source_versions
             existing.approval_expires_at = None

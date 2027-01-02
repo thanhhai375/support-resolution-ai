@@ -351,6 +351,15 @@ async def create_revocation(
             detail=str(exc),
         ) from exc
 
+    # CRM-147 / DEMO-06 / SEC 04: Immediately evict matching entries from _APPROVAL_CACHE
+    # while keeping `cache_cleaned = False` in the immediate response for OPS 05 compatibility.
+    try:
+        from app.api.v1.camunda_workflow import evict_revoked_from_approval_cache
+
+        evict_revoked_from_approval_cache(body.target_type, body.target_id)
+    except Exception:
+        pass
+
     if body.target_type == "source":
         try:
             import app.main as app_main
@@ -395,6 +404,12 @@ def complete_cache_cleanup(
     _: dict = Depends(require_role("administrator", "knowledge_steward")),
 ) -> dict:
     try:
+        from app.api.v1.camunda_workflow import evict_revoked_from_approval_cache
+
+        evict_revoked_from_approval_cache(body.target_type, body.target_id)
+    except Exception:
+        pass
+    try:
         cleaned = revocation_repository.mark_cache_cleaned(body.target_type, body.target_id)
     except revocation_repository.RevocationStoreUnavailableError as exc:
         raise HTTPException(
@@ -414,6 +429,7 @@ def list_revocations(
     _: dict = Depends(require_role("administrator")),
 ) -> dict:
     try:
+        revocation_repository.sweep_pending_cache_cleanups()
         return revocation_repository.list_revocations()
     except revocation_repository.RevocationStoreUnavailableError as exc:
         raise HTTPException(

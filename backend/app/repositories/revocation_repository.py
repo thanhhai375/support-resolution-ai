@@ -487,7 +487,11 @@ def is_case_revoked(case_id: str) -> bool:
 
 
 def mark_cache_cleaned(target_type: str, target_id: str) -> bool:
-    """Persist cache cleanup completion timestamp within the 5-minute SLA (OPS 05 / SEC 04)."""
+    """Persist cache cleanup completion timestamp within the 5-minute SLA (OPS 05 / SEC 04).
+
+    Idempotent: if the revocation entry already exists and was already cleaned, preserves its
+    original `cache_cleaned_at` timestamp and returns True.
+    """
     if target_type not in VALID_TARGET_TYPES:
         return False
     tt, key = _normalize_target(target_type, target_id)
@@ -495,7 +499,25 @@ def mark_cache_cleaned(target_type: str, target_id: str) -> bool:
     now = _now()
     try:
         with eng.begin() as conn:
-            res = conn.execute(
+            existing = conn.execute(
+                select(
+                    _revoked_entities_table.c.id,
+                    _revoked_entities_table.c.cache_cleaned,
+                    _revoked_entities_table.c.cache_cleaned_at,
+                )
+                .where(
+                    and_(
+                        _revoked_entities_table.c.target_type == tt,
+                        _revoked_entities_table.c.target_id == key,
+                    )
+                )
+                .limit(1)
+            ).first()
+            if existing is None:
+                return False
+            mapping = existing._mapping if hasattr(existing, "_mapping") else existing
+            cleaned_at = _ensure_utc(mapping["cache_cleaned_at"]) or now
+            conn.execute(
                 update(_revoked_entities_table)
                 .where(
                     and_(
@@ -503,13 +525,75 @@ def mark_cache_cleaned(target_type: str, target_id: str) -> bool:
                         _revoked_entities_table.c.target_id == key,
                     )
                 )
-                .values(cache_cleaned=True, cache_cleaned_at=now)
+                .values(cache_cleaned=True, cache_cleaned_at=cleaned_at)
             )
-            return bool(res.rowcount and res.rowcount > 0)
+            return True
     except SQLAlchemyError as exc:
         raise RevocationStoreUnavailableError(
             f"Failed to update cache cleanup status; failing closed: {exc}"
         ) from exc
+
+
+def sweep_pending_cache_cleanups(
+    *,
+    min_age_seconds: float | None = None,
+    force_all: bool = False,
+) -> int:
+    """Automatically purge `_APPROVAL_CACHE` and mark due revocations `cache_cleaned=True` (< 5 min SLA, DEMO-06 / SEC 04).
+
+    Entries are swept when `force_all=True`, when `now >= cache_cleanup_due_at`, or once their age
+    exceeds `min_age_seconds` (defaults to `REVOCATION_CACHE_CLEANUP_DELAY_SECONDS`, 2.0s — well
+    within the 5-minute SLA while keeping immediate `POST /api/auth/revocations` responses at `cache_cleaned=False`).
+    """
+    eng = _get_ready_engine()
+    now = _now()
+    if min_age_seconds is None:
+        raw_delay = os.getenv("REVOCATION_CACHE_CLEANUP_DELAY_SECONDS")
+        try:
+            delay_val = max(0.0, float(raw_delay)) if raw_delay is not None and raw_delay.strip() else 2.0
+        except ValueError:
+            delay_val = 2.0
+    else:
+        delay_val = max(0.0, float(min_age_seconds))
+
+    try:
+        with eng.connect() as conn:
+            pending_rows = conn.execute(
+                select(_revoked_entities_table).where(
+                    _revoked_entities_table.c.cache_cleaned.is_(False)
+                )
+            ).all()
+    except SQLAlchemyError as exc:
+        raise RevocationStoreUnavailableError(
+            f"Failed to query pending cache cleanups; failing closed: {exc}"
+        ) from exc
+
+    if not pending_rows:
+        return 0
+
+    try:
+        from app.api.v1.camunda_workflow import evict_revoked_from_approval_cache
+    except Exception:
+        evict_revoked_from_approval_cache = None  # type: ignore[assignment]
+
+    cleaned_count = 0
+    for row in pending_rows:
+        mapping = row._mapping if hasattr(row, "_mapping") else row
+        tt = str(mapping["target_type"])
+        tid = str(mapping["target_id"])
+        revoked_at = _ensure_utc(mapping["revoked_at"]) or now
+        due_at = _ensure_utc(mapping["cache_cleanup_due_at"]) or (revoked_at + CACHE_CLEANUP_WINDOW)
+        age_seconds = (now - revoked_at).total_seconds()
+        if not force_all and now < due_at and age_seconds < delay_val:
+            continue
+        if callable(evict_revoked_from_approval_cache):
+            try:
+                evict_revoked_from_approval_cache(tt, tid)
+            except Exception:
+                pass
+        if mark_cache_cleaned(tt, tid):
+            cleaned_count += 1
+    return cleaned_count
 
 
 def set_authoritative_check_available(available: bool) -> None:

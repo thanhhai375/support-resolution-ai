@@ -23,7 +23,7 @@ from tests import crm104_qa_helpers as s
 
 @pytest.fixture(scope="module")
 def ingested(e2e_client, e2e_tokens):
-    s.ingest_knowledge(e2e_client, e2e_tokens["staff"])
+    s.ingest_knowledge(e2e_client, e2e_tokens["manager"])
 
 
 def _parse(ts: str) -> datetime:

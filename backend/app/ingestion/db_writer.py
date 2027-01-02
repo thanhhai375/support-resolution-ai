@@ -261,9 +261,10 @@ def _insert_customer_product_links(cur, accepted: List[RowResult]) -> int:
 
 # Source file → writer function dispatch
 _ACCEPTED_WRITERS = {
-    "cases_and_events.csv":           _insert_case_events,
-    "customer_product_links.csv":     _insert_customer_product_links,
-    "curated_knowledge_passages.csv": _insert_knowledge_passages,
+    "cases_and_events.csv":                   _insert_case_events,
+    "customer_product_links.csv":             _insert_customer_product_links,
+    "approved_customer_product_links.csv":    _insert_customer_product_links,
+    "curated_knowledge_passages.csv":         _insert_knowledge_passages,
 }
 
 
@@ -560,7 +561,7 @@ def db_apply_tombstone(
                         (source_key,),
                     )
                     deactivated_rows = cur.rowcount if isinstance(cur.rowcount, int) else 0
-                elif source_file == "customer_product_links.csv":
+                elif source_file in ("customer_product_links.csv", "approved_customer_product_links.csv"):
                     note = f"TOMBSTONED ({authorized_by}): {reason}"
                     cur.execute(
                         "UPDATE customer_product_links "

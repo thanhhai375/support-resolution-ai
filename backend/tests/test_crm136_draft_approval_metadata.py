@@ -754,8 +754,12 @@ def test_db_writer_rollback_sets_db_available_false_and_ingestion_returns_finish
     assert wr.quarantined_rows == 0
     assert any("simulated SQL rollback" in e for e in wr.errors)
 
-    # Verify POST /api/v1/ingestion/upload returns ISO-8601 finished_at & GET /stats has no-store
+    # Verify POST /api/v1/ingestion/upload returns ISO-8601 finished_at & GET /stats has no-store (ADMIN/MANAGER RBAC)
+    from app.core.config import settings
+    from app.core.security import create_access_token
+
     client: TestClient = crm136_env["client"]
+    admin_headers = {"Authorization": f"Bearer {create_access_token(settings.seed_admin_email)}"}
     csv_bytes = (
         "event_id,case_key,account_key,product_code,serial_number,event_author_role,"
         "original_text,event_time,is_customer_report,batch_id,record_version,owner,"
@@ -765,6 +769,7 @@ def test_db_writer_rollback_sets_db_available_false_and_ingestion_returns_finish
         "/api/v1/ingestion/upload",
         files={"file": ("cases_and_events.csv", csv_bytes, "text/csv")},
         data={"import_type": "increment", "batch_id": "BATCH-CRM136-TS"},
+        headers=admin_headers,
     )
     assert up_res.status_code == 200, up_res.text
     up_body = up_res.json()
@@ -772,7 +777,11 @@ def test_db_writer_rollback_sets_db_available_false_and_ingestion_returns_finish
     datetime.fromisoformat(up_body["finished_at"].replace("Z", "+00:00"))
     assert up_body["db_available"] is False  # because _get_conn failed & rolled back
 
-    stats_res = client.get("/api/v1/ingestion/stats", params={"source_file": "cases_and_events.csv"})
+    stats_res = client.get(
+        "/api/v1/ingestion/stats",
+        params={"source_file": "cases_and_events.csv"},
+        headers=admin_headers,
+    )
     assert stats_res.status_code == 200
     assert stats_res.headers.get("cache-control") == "no-store"
 

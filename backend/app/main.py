@@ -161,8 +161,26 @@ class TicketApprovalRequest(BaseModel):
     approved_text: str = Field(..., alias="approvedText")
 
 
+async def _revocation_cache_sweeper_loop(interval_seconds: float) -> None:
+    """Background sweeper ensuring revoked targets finish cache cleanup within < 5 minutes (DEMO-06 / SEC 04)."""
+    import asyncio
+    from app.repositories import revocation_repository
+
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            if revocation_repository.is_authoritative_check_available():
+                revocation_repository.sweep_pending_cache_cleanups()
+        except asyncio.CancelledError:
+            break
+        except Exception as exc:
+            logger.debug("Revocation cache sweeper tick skipped: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import asyncio
+
     await ensure_db_initialized()
     from sqlalchemy import select
     from models import User
@@ -177,8 +195,22 @@ async def lifespan(app: FastAPI):
                 user_id=str(user.id), email=user.email, password_hash=user.hashed_password,
                 full_name=user.full_name or user.email, role=auth_service.DB_TO_AUTH_ROLE[user.role.value],
             )
-    yield
-    await engine.dispose()
+
+    raw_interval = os.getenv("REVOCATION_CACHE_SWEEP_INTERVAL_SECONDS", "5")
+    try:
+        sweep_interval = max(1.0, min(60.0, float(raw_interval)))
+    except ValueError:
+        sweep_interval = 5.0
+    sweeper_task = asyncio.create_task(_revocation_cache_sweeper_loop(sweep_interval))
+    try:
+        yield
+    finally:
+        sweeper_task.cancel()
+        try:
+            await sweeper_task
+        except asyncio.CancelledError:
+            pass
+        await engine.dispose()
 
 
 app = FastAPI(

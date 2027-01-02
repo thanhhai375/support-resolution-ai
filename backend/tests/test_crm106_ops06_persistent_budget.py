@@ -97,6 +97,9 @@ def crm106_sqlite_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     engineer_headers = register_headers(
         "eng.crm106@songnhat.vn", "Eng106@123", "technical_approver", "Engineer CRM106"
     )
+    manager_headers = register_headers(
+        "mgr.crm106@songnhat.vn", "Mgr106@123", "knowledge_steward", "Manager CRM106"
+    )
 
     try:
         yield {
@@ -106,6 +109,7 @@ def crm106_sqlite_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             "bind_new_app_engine": bind_new_app_engine,
             "staff_headers": staff_headers,
             "engineer_headers": engineer_headers,
+            "manager_headers": manager_headers,
         }
     finally:
         for email in created_emails:
@@ -360,8 +364,9 @@ def test_3_monthly_package_cap_and_failed_hold_status_metering(
         assert summary["by_status"]["HOLD_BLOCKED"] == 1
         assert summary["total_calls"] == 3 == copilot_repository.get_monthly_call_count()
 
-        # Kiểm tra endpoint GET /api/copilot/budget phản ánh chính xác trạng thái chạm trần từ DB
-        budget_res = client.get("/api/copilot/budget", headers=staff_headers)
+        # Kiểm tra endpoint GET /api/copilot/budget phản ánh chính xác trạng thái chạm trần từ DB (MANAGER/ADMIN only)
+        assert client.get("/api/copilot/budget", headers=staff_headers).status_code == 403
+        budget_res = client.get("/api/copilot/budget", headers=crm106_sqlite_env["manager_headers"])
         assert budget_res.status_code == 200, budget_res.text
         budget_body = budget_res.json()
         assert budget_body["package_count"] == 2

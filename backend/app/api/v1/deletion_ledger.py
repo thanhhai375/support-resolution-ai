@@ -1,7 +1,6 @@
-"""CRM-63 / SEC-04: Deletion Ledger API endpoints.
+"""CRM-63 / CRM-147 / SEC-04: Deletion Ledger API endpoints (PostgreSQL-backed).
 
-Chỉ ADMIN và MANAGER mới có quyền tạo và tra cứu deletion ledger.
-Các endpoint hiện có (CRM-32, CRM-42) không bị ảnh hưởng.
+Chỉ ADMIN (`administrator`) và MANAGER (`knowledge_steward`) mới có quyền tạo và tra cứu deletion ledger.
 """
 from __future__ import annotations
 
@@ -9,10 +8,15 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
+from app.api.deps import require_role
+from app.main import get_db
+from app.repositories import revocation_repository
 
 router = APIRouter(prefix="/api/v1/deletion-ledger", tags=["CRM63 Deletion Ledger"])
+
+_require_admin_or_manager = require_role("administrator", "knowledge_steward")
 
 
 # ---------------------------------------------------------------------------
@@ -44,20 +48,6 @@ class DeletionResponse(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Role guard: chỉ ADMIN và MANAGER
-# ---------------------------------------------------------------------------
-
-def _require_admin_or_manager(current_user: dict = Depends(get_current_user)) -> dict:
-    role = (current_user.get("role") or "").upper()
-    if role not in {"ADMIN", "MANAGER"}:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chỉ ADMIN hoặc MANAGER mới có quyền thực hiện thao tác này.",
-        )
-    return current_user
-
-
-# ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
 
@@ -67,18 +57,20 @@ def _require_admin_or_manager(current_user: dict = Depends(get_current_user)) ->
     status_code=status.HTTP_201_CREATED,
     summary="Tạo yêu cầu thu hồi/xóa dữ liệu",
     description=(
-        "Ghi nhận yêu cầu thu hồi tài liệu hoặc xóa dữ liệu khách hàng vào sổ cái. "
+        "Ghi nhận bền vững yêu cầu thu hồi tài liệu hoặc xóa dữ liệu khách hàng vào bảng deletion_ledgers. "
         "Invalidation được thực hiện ngay lập tức (SLA ≤ 5 phút)."
     ),
 )
-def create_deletion_request(
+async def create_deletion_request(
     req: DeletionRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(_require_admin_or_manager),
 ) -> DeletionResponse:
-    from app.services.deletion_ledger_service import request_deletion
+    from app.services.deletion_ledger_service import db_request_deletion, serialize_db_ledger
 
     try:
-        entry = request_deletion(
+        ledger = await db_request_deletion(
+            db=db,
             entity_type=req.entity_type,
             entity_id=req.entity_id,
             action=req.action,
@@ -87,8 +79,11 @@ def create_deletion_request(
             audit_metadata=req.audit_metadata,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
+    entry = serialize_db_ledger(ledger)
     sla_met = entry.get("sla_met", True)
     return DeletionResponse(
         **{k: entry.get(k) for k in DeletionResponse.model_fields if k != "message"},
@@ -104,17 +99,23 @@ def create_deletion_request(
     "",
     response_model=List[DeletionResponse],
     summary="Tra cứu danh sách deletion ledger",
-    description="Liệt kê các bản ghi sổ cái thu hồi/xóa. Chỉ ADMIN và MANAGER.",
+    description="Liệt kê các bản ghi sổ cái thu hồi/xóa từ DB. Chỉ ADMIN và MANAGER.",
 )
-def list_deletion_ledger(
+async def list_deletion_ledger(
     entity_type: Optional[str] = Query(None, description="Lọc theo entity_type"),
     ledger_status: Optional[str] = Query(None, alias="status", description="PENDING | COMPLETED | FAILED"),
     limit: int = Query(50, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(_require_admin_or_manager),
 ) -> list:
-    from app.services.deletion_ledger_service import list_ledger_entries
+    from app.services.deletion_ledger_service import db_list_ledger_entries
 
-    entries = list_ledger_entries(entity_type=entity_type, status=ledger_status, limit=limit)
+    entries = await db_list_ledger_entries(
+        db=db,
+        entity_type=entity_type,
+        status=ledger_status,
+        limit=limit,
+    )
     return [
         DeletionResponse(
             **{k: e.get(k) for k in DeletionResponse.model_fields if k != "message"},
@@ -129,13 +130,14 @@ def list_deletion_ledger(
     response_model=DeletionResponse,
     summary="Tra cứu bản ghi deletion ledger theo ID",
 )
-def get_deletion_ledger_entry(
+async def get_deletion_ledger_entry(
     entry_id: str,
+    db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(_require_admin_or_manager),
 ) -> DeletionResponse:
-    from app.services.deletion_ledger_service import get_ledger_entry
+    from app.services.deletion_ledger_service import db_get_ledger_entry
 
-    entry = get_ledger_entry(entry_id)
+    entry = await db_get_ledger_entry(db=db, entry_id=entry_id)
     if not entry:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -123,9 +123,10 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     drives_id = asyncio.run(_seed())
     staff = headers_for("staff.crm142@songnhat.vn", "Staff142@123", "support_agent", "Staff CRM142")
+    manager = headers_for("mgr.crm142@songnhat.vn", "Mgr142@123", "knowledge_steward", "Manager CRM142")
     try:
         with TestClient(app) as client:
-            yield {"client": client, "staff": staff, "sf": session_factory, "drives_id": drives_id}
+            yield {"client": client, "staff": staff, "manager": manager, "sf": session_factory, "drives_id": drives_id}
     finally:
         for e in emails:
             user_repository._USERS.pop(e, None)
@@ -169,16 +170,16 @@ def test_q01_cost_cap_exact_boundary_then_block(env, monkeypatch):
     """Tran 1000, don gia 500: 2 goi COMPLETED (dung bang tran van cho phep), goi 3 va 4 HOLD."""
     monkeypatch.setenv("COPILOT_UNIT_COST_PER_PACKAGE_VND", "500")
     monkeypatch.setenv("COPILOT_MAX_MONTHLY_COST_VND", "1000")
-    c, h = env["client"], env["staff"]
+    c, h, mgr = env["client"], env["staff"], env["manager"]
     log: list[dict] = []
 
     p1 = _generate(c, h, "CRM142 q01 goi 1")
-    b1 = _budget(c, h)
+    b1 = _budget(c, mgr)
     assert p1["status"] == "COMPLETED" and b1["estimated_cost_vnd"] == 500.0
     assert b1["remaining_cost_vnd"] == 500.0 and b1["is_budget_exhausted"] is False
 
     p2 = _generate(c, h, "CRM142 q01 goi 2")
-    b2 = _budget(c, h)
+    b2 = _budget(c, mgr)
     assert p2["status"] == "COMPLETED" and b2["estimated_cost_vnd"] == 1000.0
     assert b2["remaining_cost_vnd"] == 0.0 and b2["is_budget_exhausted"] is True
 
@@ -190,7 +191,7 @@ def test_q01_cost_cap_exact_boundary_then_block(env, monkeypatch):
         assert p["estimated_cost_vnd"] == 0.0
         fb = p["manual_fallback"]
         assert isinstance(fb, dict) and fb["search_keywords"] and fb["response_template"]
-    b4 = _budget(c, h)
+    b4 = _budget(c, mgr)
     assert b4["estimated_cost_vnd"] == 1000.0, "Goi bi chan khong duoc phat sinh them chi phi"
 
     _save("crm142_cost_cap_boundary.json", {
@@ -206,14 +207,14 @@ def test_q02_cost_cap_block_when_remaining_less_than_one_package(env, monkeypatc
     """Tran 1200, don gia 500: goi 3 se len 1500 > 1200 -> HOLD du chua cham 1200 (con 200 < 500)."""
     monkeypatch.setenv("COPILOT_UNIT_COST_PER_PACKAGE_VND", "500")
     monkeypatch.setenv("COPILOT_MAX_MONTHLY_COST_VND", "1200")
-    c, h = env["client"], env["staff"]
+    c, h, mgr = env["client"], env["staff"], env["manager"]
     assert _generate(c, h, "CRM142 q02 goi 1")["status"] == "COMPLETED"
     assert _generate(c, h, "CRM142 q02 goi 2")["status"] == "COMPLETED"
-    b = _budget(c, h)
+    b = _budget(c, mgr)
     assert b["estimated_cost_vnd"] == 1000.0 and b["remaining_cost_vnd"] == 200.0
     p3 = _generate(c, h, "CRM142 q02 goi 3")
     assert p3["status"] == "HOLD" and p3["hold_reason_code"] == "COST_BUDGET_EXHAUSTED"
-    assert _budget(c, h)["estimated_cost_vnd"] == 1000.0
+    assert _budget(c, mgr)["estimated_cost_vnd"] == 1000.0
     _save("crm142_cost_cap_remaining_lt_unit.json", {
         "case": "tran=1200, don gia=500, con lai 200 < 500",
         "budget_before_block": b,
@@ -225,25 +226,30 @@ def test_q03_raising_cap_resumes_normal_processing(env, monkeypatch):
     """Sau khi quan tri nang tran, he thong xu ly lai binh thuong (khong ket HOLD vinh vien)."""
     monkeypatch.setenv("COPILOT_UNIT_COST_PER_PACKAGE_VND", "500")
     monkeypatch.setenv("COPILOT_MAX_MONTHLY_COST_VND", "500")
-    c, h = env["client"], env["staff"]
+    c, h, mgr = env["client"], env["staff"], env["manager"]
     assert _generate(c, h, "CRM142 q03 goi 1")["status"] == "COMPLETED"
     assert _generate(c, h, "CRM142 q03 goi 2")["status"] == "HOLD"
     monkeypatch.setenv("COPILOT_MAX_MONTHLY_COST_VND", "2000")
     p = _generate(c, h, "CRM142 q03 sau khi nang tran")
     assert p["status"] == "COMPLETED"
-    b = _budget(c, h)
+    b = _budget(c, mgr)
     assert b["estimated_cost_vnd"] == 1000.0 and b["max_monthly_cost_vnd"] == 2000.0
 
 
 def test_q04_budget_api_requires_authentication(env):
-    """Khong co token -> khong duoc doc ngan sach (ca 2 duong dan)."""
+    """Khong co token -> 401; STAFF -> 403; MANAGER/ADMIN -> 200 (ca 2 duong dan, CRM-147)."""
     c = env["client"]
     codes = {}
+    staff_codes = {}
     for path in ("/api/copilot/budget", "/api/v1/copilot/budget"):
         r = c.get(path)
         codes[path] = r.status_code
         assert r.status_code in (401, 403), f"{path} tra {r.status_code}"
-    _save("crm142_budget_api_auth.json", {"no_token_status": codes})
+        rs = c.get(path, headers=env["staff"])
+        staff_codes[path] = rs.status_code
+        assert rs.status_code == 403, f"{path} staff tra {rs.status_code}"
+        assert c.get(path, headers=env["manager"]).status_code == 200
+    _save("crm142_budget_api_auth.json", {"no_token_status": codes, "staff_status": staff_codes})
 
 
 # ---------------------------------------------------------------- DAT 06

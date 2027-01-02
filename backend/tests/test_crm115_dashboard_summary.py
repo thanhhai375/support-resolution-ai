@@ -165,7 +165,7 @@ def test_crm115_empty_db_returns_safe_zeros_and_nulls_and_requires_auth(dashboar
     assert ops["monthly_calls_used"] == 0
     assert ops["monthly_call_cap"] == 1600
     assert ops["monthly_cost_vnd"] == 0.0
-    assert ops["monthly_cost_cap_vnd"] == 5_000_000.0
+    assert ops["monthly_cost_cap_vnd"] == 800_000.0
     assert ops["p95_latency_ms"] is None
     assert ops["ai_generation_enabled"] is True
 
@@ -556,7 +556,7 @@ def test_crm115_real_db_aggregation_priority_queue_9_states_and_rbac_redaction(
         assert ops["monthly_calls_used"] == 85
         assert ops["monthly_call_cap"] == 1600
         assert ops["monthly_cost_vnd"] == 345000.5
-        assert ops["monthly_cost_cap_vnd"] == 5_000_000.0
+        assert ops["monthly_cost_cap_vnd"] == 800_000.0
         assert ops["p95_latency_ms"] is not None and ops["p95_latency_ms"] >= 2000.0
         assert ops["ai_generation_enabled"] is False
 

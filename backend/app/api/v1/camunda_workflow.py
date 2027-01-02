@@ -30,7 +30,7 @@ router = APIRouter(prefix="/api/copilot", tags=["Camunda BPMN & Copilot Workflow
 approval_router = APIRouter(prefix="/api/v1/copilot", tags=["Copilot Approval"])
 
 from app.api.deps import get_current_user, require_role, require_role as _require_role  # noqa: E402
-from app.main import get_db  # noqa: E402  (imported after routers exist to prevent circular ImportError)
+from app.main import _copilot_role_guard, get_db  # noqa: E402  (imported after routers exist to prevent circular ImportError)
 from app.repositories import (  # noqa: E402
     copilot_repository,
     revocation_repository,
@@ -72,6 +72,59 @@ _APPROVAL_CACHE: dict[str, dict[str, Any]] = {}
 def reset_approval_cache() -> None:
     """Clear in-memory approval cache (used in unit tests)."""
     _APPROVAL_CACHE.clear()
+
+
+def evict_revoked_from_approval_cache(target_type: str, target_id: str) -> int:
+    """Immediately purge entries matching a revoked `user`, `case`, or `source` from `_APPROVAL_CACHE` (DEMO-06 / SEC 04)."""
+    tt = str(target_type or "").strip().lower()
+    tid = str(target_id or "").strip()
+    if not tt or not tid or not _APPROVAL_CACHE:
+        return 0
+
+    tid_lower = tid.lower()
+    keys_to_remove: list[str] = []
+
+    for cache_key, entry in list(_APPROVAL_CACHE.items()):
+        if not isinstance(entry, dict):
+            continue
+        if tt == "case":
+            candidates = (
+                str(cache_key).strip().lower(),
+                str(entry.get("ticket_id") or "").strip().lower(),
+                str(entry.get("ticket_number") or "").strip().lower(),
+            )
+            if tid_lower in candidates:
+                keys_to_remove.append(cache_key)
+        elif tt == "user":
+            user_fields = (
+                str(entry.get("approved_by") or "").strip().lower(),
+                str(entry.get("rejected_by") or "").strip().lower(),
+                str(entry.get("intended_recipient") or "").strip().lower(),
+                str(entry.get("created_by") or "").strip().lower(),
+            )
+            if tid_lower in user_fields:
+                keys_to_remove.append(cache_key)
+        elif tt == "source":
+            matched_source = False
+            sv = entry.get("source_versions")
+            if isinstance(sv, dict) and any(str(k).strip() == tid for k in sv.keys()):
+                matched_source = True
+            if not matched_source:
+                for cit in list(entry.get("citations") or []):
+                    if not isinstance(cit, dict):
+                        continue
+                    for ckey in ("passage_id", "source_id", "id", "document_code"):
+                        if str(cit.get(ckey) or "").strip() == tid:
+                            matched_source = True
+                            break
+                    if matched_source:
+                        break
+            if matched_source:
+                keys_to_remove.append(cache_key)
+
+    for k in keys_to_remove:
+        _APPROVAL_CACHE.pop(k, None)
+    return len(keys_to_remove)
 
 
 def _build_superseded_warning(superseded_sources: list[dict[str, Any]]) -> Optional[str]:
@@ -263,6 +316,11 @@ def _normalize_package_response_payload(
     out["superseded_sources"] = superseded_list
     out["has_superseded_sources"] = bool(superseded_list)
     out["superseded_warning"] = _build_superseded_warning(superseded_list)
+    proc_meta_obj = out.get("procedural_metadata") or out.get("whitelist_verification")
+    if isinstance(proc_meta_obj, dict) and isinstance(proc_meta_obj.get("emergency_escalation"), dict):
+        out["emergency_escalation"] = dict(proc_meta_obj["emergency_escalation"])
+    elif isinstance(out.get("emergency_escalation"), dict):
+        out["emergency_escalation"] = dict(out["emergency_escalation"])
     out["superseded_warnings"] = [dict(item) for item in superseded_list]
     out["has_superseded_source"] = bool(superseded_list)
     out.setdefault("approval_expires_at", None)
@@ -344,12 +402,70 @@ class CamundaAnalyzeRequest(BaseModel):
 async def analyze_with_camunda_workflow(
     payload: CamundaAnalyzeRequest,
     db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(_copilot_role_guard),
 ) -> dict[str, Any]:
     """Run Copilot analysis and start a Camunda BPMN process instance when `CAMUNDA_URL` is set.
 
     This is the single `POST /api/copilot/analyze` handler: it uses the shared DB session
-    (real retriever + saved `copilot_packages`) exactly like the legacy copilot router.
+    (real retriever + saved `copilot_packages`) and enforces uniform user/case/source revocation (SEC 01 / SEC 04).
     """
+    normalized_caller = _normalize_user_for_legacy_guard(current_user)
+    candidate_case_ids: list[str] = []
+    effective_account_id: Optional[str] = None
+    if payload.ticket_id:
+        candidate_case_ids.append(str(payload.ticket_id).strip())
+        if isinstance(db, AsyncSession) and hasattr(db, "execute"):
+            try:
+                from models import Ticket
+
+                resolved_tid = await _resolve_ticket_uuid_in_session(db, str(payload.ticket_id))
+                t_row = (await db.execute(select(Ticket).where(Ticket.id == resolved_tid))).scalars().first()
+                if t_row is not None:
+                    for cid_val in (str(t_row.id), str(getattr(t_row, "ticket_number", "") or "")):
+                        if cid_val and cid_val not in candidate_case_ids:
+                            candidate_case_ids.append(cid_val)
+                    effective_account_id = getattr(t_row, "account_id", None) or getattr(t_row, "account_key", None)
+            except Exception:
+                pass
+
+    try:
+        revoked_case_id = next(
+            (cid for cid in candidate_case_ids if cid and revocation_repository.is_case_revoked(cid)),
+            None,
+        )
+        allowed_cases = normalized_caller.get("allowed_cases")
+        if revoked_case_id is not None:
+            effective_case_id = revoked_case_id
+        elif candidate_case_ids:
+            if allowed_cases is not None:
+                effective_case_id = next(
+                    (cid for cid in candidate_case_ids if cid in allowed_cases),
+                    candidate_case_ids[0],
+                )
+            else:
+                effective_case_id = candidate_case_ids[0]
+        else:
+            effective_case_id = next(iter(allowed_cases), "copilot-analyze") if allowed_cases else "copilot-analyze"
+
+        auth_service.verify_retrieval_access(
+            normalized_caller,
+            case_id=effective_case_id,
+            account_id=effective_account_id,
+        )
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except (auth_service.AccessRevokedError, auth_service.InsufficientScopeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
     # CRM-119 / SEC-08: chặn ngay tại API trước khi vào pipeline.
     # Engine vẫn tự kiểm tra lần nữa để bảo vệ mọi caller nội bộ khác.
     try:
@@ -424,6 +540,66 @@ async def analyze_with_camunda_workflow(
         if hasattr(package, "model_dump")
         else dict(package)
     )
+
+    # CRM-147 / SEC 04: Uniform source revocation check on POST /api/copilot/analyze (fail-closed 503 on store outage).
+    try:
+        for cit in list(raw_result.get("citations") or []):
+            if not isinstance(cit, dict):
+                continue
+            for ckey in ("passage_id", "source_id", "id", "document_code"):
+                sid = str(cit.get(ckey) or "").strip()
+                if sid and revocation_repository.is_source_revoked(sid):
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"Knowledge source '{sid}' has been withdrawn or revoked",
+                    )
+
+        if (
+            not raw_result.get("is_hazard_escalated")
+            and not raw_result.get("citations")
+            and isinstance(db, AsyncSession)
+            and hasattr(db, "execute")
+        ):
+            revoked_sources = revocation_repository.list_revocations().get("sources", [])
+            if revoked_sources:
+                from models import KnowledgePassage
+                from app.services.retriever import extract_search_tokens
+
+                revoked_ids = {str(r["target_id"]).strip() for r in revoked_sources if r.get("target_id")}
+                kp_stmt = select(KnowledgePassage).where(KnowledgePassage.is_approved.is_(True))
+                if payload.product_id is not None:
+                    kp_stmt = kp_stmt.where(KnowledgePassage.product_id == payload.product_id)
+                kp_rows = (await db.execute(kp_stmt)).scalars().all()
+                desc_lower = payload.ticket_description.lower()
+                toks = extract_search_tokens(payload.ticket_description)
+                probes = [t.lower() for t in (toks["codes"] + toks["phrases"] + toks["keywords"][:5])]
+                for kp in kp_rows:
+                    matched_revoked = None
+                    kp_meta = kp.passage_metadata if isinstance(kp.passage_metadata, dict) else {}
+                    pkey = str(kp_meta.get("passage_key") or "").strip()
+                    if str(kp.id) in revoked_ids:
+                        matched_revoked = str(kp.id)
+                    elif kp.document_code and kp.document_code in revoked_ids:
+                        matched_revoked = kp.document_code
+                    elif pkey and pkey in revoked_ids:
+                        matched_revoked = pkey
+                    if matched_revoked:
+                        haystack = f"{kp.document_name or ''} {kp.section_name or ''} {kp.passage_content or ''}".lower()
+                        if (
+                            not probes
+                            or any(p in haystack for p in probes)
+                            or (kp.document_code and kp.document_code.lower() in desc_lower)
+                        ):
+                            raise HTTPException(
+                                status_code=status.HTTP_403_FORBIDDEN,
+                                detail=f"Knowledge source '{matched_revoked}' has been withdrawn or revoked",
+                            )
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
     live_passages_by_id: dict[str, Any] = {}
     extra_superseded: list[dict[str, Any]] = []
     if isinstance(db, AsyncSession) and raw_result.get("citations"):
@@ -663,24 +839,7 @@ def build_monthly_budget_report(db: Optional[AsyncSession] = None) -> dict[str, 
     }
 
 
-@router.get("/budget")
-async def get_copilot_monthly_budget(
-    db: AsyncSession = Depends(get_db),
-) -> dict[str, Any]:
-    """Return persistent monthly OPS 06 budget & telemetry counters from DB (CRM-106 / CRM-118)."""
-    return build_monthly_budget_report(db)
-
-
-@router.get("/kpi")
-@router.get("/stats")
-async def get_copilot_kpi_statistics(
-    db: AsyncSession = Depends(get_db),
-) -> dict[str, Any]:
-    """Return Copilot KPI statistics from DB for Dashboard RFP Annex E cards (CRM-77)."""
-    return await compute_copilot_kpi_stats(db=db)
-
-
-# --- Approval API (CRM-41 / CRM-44 / CRM-58 / CRM-69) --------------------------------------
+# --- Approval & Governance RBAC (CRM-41 / CRM-44 / CRM-58 / CRM-69 / CRM-147) -------------
 _CRM40_ROLE_TO_LEGACY = {
     "STAFF": "support_agent",
     "ENGINEER": "technical_approver",
@@ -690,7 +849,11 @@ _CRM40_ROLE_TO_LEGACY = {
 _viewer_access = _require_role(
     "support_agent", "technical_approver", "knowledge_steward", "administrator"
 )
-_approver_access = _require_role("technical_approver", "knowledge_steward")
+# CRM-147 / REV 02: Technical approval is locked strictly to ENGINEER (`technical_approver`)
+# so approval authority matches PDF export verification and prevents 403 export deadlocks.
+_approver_access = _require_role("technical_approver")
+_rejecter_access = _require_role("technical_approver", "knowledge_steward")
+_governance_access = _require_role("knowledge_steward", "administrator")
 
 
 def _normalize_user_for_legacy_guard(current_user: dict) -> dict:
@@ -698,6 +861,10 @@ def _normalize_user_for_legacy_guard(current_user: dict) -> dict:
     raw_role = getattr(normalized_user.get("role"), "value", normalized_user.get("role"))
     role_str = str(raw_role).strip() if raw_role is not None else ""
     normalized_user["role"] = _CRM40_ROLE_TO_LEGACY.get(role_str.upper(), role_str.lower())
+    if not normalized_user.get("email"):
+        normalized_user["email"] = str(
+            normalized_user.get("username") or normalized_user.get("sub") or "anonymous@songnhat.vn"
+        )
     return normalized_user
 
 
@@ -706,18 +873,47 @@ def require_viewer_role(current_user: dict = Depends(get_current_user)) -> dict:
     return _viewer_access(_normalize_user_for_legacy_guard(current_user))
 
 
-@approval_router.get("/budget")
-async def get_copilot_monthly_budget_v1(
-    db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_viewer_role),
-) -> dict[str, Any]:
-    """Alias `GET /api/v1/copilot/budget` returning persistent monthly OPS 06 VND cost & call budget counters."""
-    return build_monthly_budget_report(db)
+def require_governance_role(current_user: dict = Depends(get_current_user)) -> dict:
+    """Require MANAGER (`knowledge_steward`) or ADMIN (`administrator`) for budget & KPI governance endpoints."""
+    return _governance_access(_normalize_user_for_legacy_guard(current_user))
 
 
 def require_approver_role(current_user: dict = Depends(get_current_user)) -> dict:
-    """Require ENGINEER or MANAGER (legacy: technical_approver / knowledge_steward) to approve/reject."""
+    """Require ENGINEER (`technical_approver`) to approve technical drafts (REV 02)."""
     return _approver_access(_normalize_user_for_legacy_guard(current_user))
+
+
+def require_rejecter_role(current_user: dict = Depends(get_current_user)) -> dict:
+    """Require ENGINEER or MANAGER (`technical_approver` / `knowledge_steward`) to reject drafts."""
+    return _rejecter_access(_normalize_user_for_legacy_guard(current_user))
+
+
+@router.get("/budget")
+async def get_copilot_monthly_budget(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_governance_role),
+) -> dict[str, Any]:
+    """Return persistent monthly OPS 06 budget & telemetry counters from DB (MANAGER/ADMIN only)."""
+    return build_monthly_budget_report(db)
+
+
+@router.get("/kpi")
+@router.get("/stats")
+async def get_copilot_kpi_statistics(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_governance_role),
+) -> dict[str, Any]:
+    """Return Copilot KPI statistics from DB for Dashboard RFP Annex E cards (MANAGER/ADMIN only)."""
+    return await compute_copilot_kpi_stats(db=db)
+
+
+@approval_router.get("/budget")
+async def get_copilot_monthly_budget_v1(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(require_governance_role),
+) -> dict[str, Any]:
+    """Alias `GET /api/v1/copilot/budget` returning persistent monthly OPS 06 VND cost & call budget counters."""
+    return build_monthly_budget_report(db)
 
 
 class ApproveRequest(BaseModel):
@@ -892,9 +1088,11 @@ DB_PERSIST_TIMEOUT_SECONDS = 5.0
 
 
 async def _load_approval_from_db(
-    ticket_id: str, db: Optional[AsyncSession] = None
+    ticket_id: str,
+    db: Optional[AsyncSession] = None,
+    current_user: Optional[dict[str, Any]] = None,
 ) -> Optional[dict[str, Any]]:
-    """Fetch the latest `CopilotPackage` row for `ticket_id` if available."""
+    """Fetch the latest `CopilotPackage` row for `ticket_id` if available (fails closed 503 on revocation error)."""
     try:
         from models import CopilotPackage, Ticket
 
@@ -932,6 +1130,45 @@ async def _load_approval_from_db(
             await app_main.ensure_db_initialized()
             async with app_main.AsyncSessionLocal() as session:
                 pkg, ticket_row, source_check = await _query(session)
+
+        # Uniform case/user revocation & scope check (SEC 01 / SEC 04)
+        candidate_case_ids = [
+            cid
+            for cid in dict.fromkeys(
+                [
+                    str(ticket_id),
+                    str(getattr(ticket_row, "id", "") or "") if ticket_row is not None else "",
+                    str(getattr(ticket_row, "ticket_number", "") or "") if ticket_row is not None else "",
+                ]
+            )
+            if cid
+        ]
+        for cid in candidate_case_ids:
+            if revocation_repository.is_case_revoked(cid):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"Access to case '{cid}' has been revoked",
+                )
+        if current_user is not None:
+            normalized_caller = _normalize_user_for_legacy_guard(current_user)
+            allowed_cases = normalized_caller.get("allowed_cases")
+            if allowed_cases is not None and candidate_case_ids:
+                effective_case_id = next(
+                    (cid for cid in candidate_case_ids if cid in allowed_cases),
+                    candidate_case_ids[0],
+                )
+            else:
+                effective_case_id = candidate_case_ids[0] if candidate_case_ids else str(ticket_id)
+            effective_account_id = (
+                (getattr(ticket_row, "account_id", None) or getattr(ticket_row, "account_key", None))
+                if ticket_row is not None
+                else None
+            )
+            auth_service.verify_retrieval_access(
+                normalized_caller,
+                case_id=effective_case_id,
+                account_id=effective_account_id,
+            )
 
         if pkg is None:
             return None
@@ -980,24 +1217,24 @@ async def _load_approval_from_db(
             else (False, ticket_repository.ensure_utc(getattr(pkg, "approval_expires_at", None)))
         )
         inv_reason = getattr(pkg, "invalidation_reason", None)
-        if status_upper == "APPROVED" and not inv_reason:
-            # Live check whether any cited source was withdrawn/revoked (REV 07)
-            for cit in list(pkg.citations or []):
-                if not isinstance(cit, dict):
-                    continue
-                for key in ("passage_id", "source_id", "id", "document_code"):
-                    sid = str(cit.get(key) or "").strip()
-                    if sid:
-                        try:
-                            if revocation_repository.is_source_revoked(sid):
-                                inv_reason = (
-                                    f"Phê duyệt bị vô hiệu hóa do nguồn trích dẫn '{sid}' đã bị thu hồi (REV 07)."
-                                )
-                                break
-                        except revocation_repository.RevocationStoreUnavailableError:
-                            pass
-                if inv_reason:
-                    break
+        # CRM-147 / SEC 04 / REV 07: Always check revocation store for cited sources (never `except: pass`; fail-closed 503)
+        cited_sids: list[str] = []
+        for cit in list(pkg.citations or []):
+            if not isinstance(cit, dict):
+                continue
+            for key in ("passage_id", "source_id", "id", "document_code"):
+                sid = str(cit.get(key) or "").strip()
+                if sid and sid not in cited_sids:
+                    cited_sids.append(sid)
+        for sid in list((getattr(pkg, "source_versions", None) or {}).keys()):
+            sid_clean = str(sid or "").strip()
+            if sid_clean and sid_clean not in cited_sids:
+                cited_sids.append(sid_clean)
+        for sid in cited_sids:
+            if revocation_repository.is_source_revoked(sid):
+                if not inv_reason:
+                    inv_reason = f"Phê duyệt bị vô hiệu hóa do nguồn trích dẫn '{sid}' đã bị thu hồi (REV 07)."
+                break
 
         drifted_sources = list(source_check.get("drifted_sources") or [])
         superseded_sources = list(source_check.get("superseded_sources") or [])
@@ -1008,8 +1245,16 @@ async def _load_approval_from_db(
             elif drifted_sources:
                 inv_reason = "SOURCE_VERSION_CHANGED"
 
+        is_hazard_ticket = (
+            bool(getattr(ticket_row, "is_hazard_escalated", False)) if ticket_row is not None else False
+        )
+        if not is_hazard_ticket and isinstance(proc_meta, dict):
+            esc_obj = proc_meta.get("emergency_escalation")
+            if isinstance(esc_obj, dict) and esc_obj.get("is_hazard_escalated") is True:
+                is_hazard_ticket = True
+
         unresolved_placeholders = find_unresolved_placeholders(draft_text)
-        is_valid = bool(status_upper == "APPROVED" and not expired and not inv_reason)
+        is_valid = bool(status_upper == "APPROVED" and not expired and not inv_reason and not is_hazard_ticket)
         ret_ms = getattr(pkg, "retrieval_latency_ms", None)
         gen_ms = getattr(pkg, "generation_latency_ms", None)
         tot_ms = getattr(pkg, "latency_ms", None)
@@ -1045,7 +1290,7 @@ async def _load_approval_from_db(
             ),
             "procedural_metadata": proc_meta,
             "whitelist_verification": proc_meta,
-            "is_hazard_escalated": bool(getattr(ticket_row, "is_hazard_escalated", False)) if ticket_row is not None else False,
+            "is_hazard_escalated": is_hazard_ticket,
             "approval_status": status_upper,
             "rejection_reason": pkg.review_note if status_upper == "REJECTED" else None,
             "approved_by": pkg.reviewed_by if status_upper == "APPROVED" else None,
@@ -1062,7 +1307,7 @@ async def _load_approval_from_db(
             "drifted_sources": drifted_sources,
             "unresolved_placeholders": unresolved_placeholders,
             "is_approval_valid": is_valid,
-            "can_export": bool(is_valid and not unresolved_placeholders),
+            "can_export": bool(is_valid and not unresolved_placeholders and not is_hazard_ticket),
             "outcome_status": ticket_repository.normalize_outcome_status(
                 getattr(pkg, "outcome_status", None)
             ),
@@ -1074,6 +1319,21 @@ async def _load_approval_from_db(
             live_passages_by_id=live_passages_by_id,
             extra_superseded_sources=superseded_sources,
         )
+    except HTTPException:
+        raise
+    except (
+        auth_service.PolicyServiceUnavailableError,
+        revocation_repository.RevocationStoreUnavailableError,
+    ) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except (auth_service.AccessRevokedError, auth_service.InsufficientScopeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
     except Exception as exc:
         logger.debug("Could not load copilot_packages for %s: %s", ticket_id, exc)
         return None
@@ -1219,9 +1479,11 @@ async def _persist_decision_inner(
                 }
 
             if ticket is not None:
-                ticket.status = "RESOLVED" if approved else "IN_PROGRESS"
+                # CRM-147 / REV 05: Approval is decoupled from ticket resolution (never auto-set RESOLVED).
                 if approved:
                     ticket.assigned_to = reviewer
+                elif str(getattr(ticket, "status", "") or "").upper() == "OPEN":
+                    ticket.status = "IN_PROGRESS"
                 ticket.updated_at = ts
             await session.commit()
             return True, meta_out
@@ -1240,14 +1502,53 @@ async def _persist_decision_inner(
 
 
 async def get_approval_state(
-    ticket_id: str, db: Optional[AsyncSession] = None
+    ticket_id: str,
+    db: Optional[AsyncSession] = None,
+    current_user: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
-    """Return Copilot draft, citations, approval_status, rejection_reason, and BPMN status (CRM-58)."""
-    record = await _load_approval_from_db(ticket_id, db=db)
+    """Return Copilot draft, citations, approval_status, rejection_reason, and BPMN status (CRM-58 / CRM-147)."""
+    if not revocation_repository.is_authoritative_check_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authoritative authorization service unavailable; failing closed",
+        )
+    try:
+        if revocation_repository.is_case_revoked(str(ticket_id)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Access to case '{ticket_id}' has been revoked",
+            )
+    except revocation_repository.RevocationStoreUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    record = await _load_approval_from_db(ticket_id, db=db, current_user=current_user)
     if record is None:
         cached = _APPROVAL_CACHE.get(str(ticket_id))
         if cached is not None:
-            record = _normalize_package_response_payload(dict(cached))
+            cached_copy = dict(cached)
+            try:
+                for cit in list(cached_copy.get("citations") or []):
+                    if not isinstance(cit, dict):
+                        continue
+                    for ckey in ("passage_id", "source_id", "id", "document_code"):
+                        sid = str(cit.get(ckey) or "").strip()
+                        if sid and revocation_repository.is_source_revoked(sid):
+                            if not cached_copy.get("invalidation_reason"):
+                                cached_copy["invalidation_reason"] = (
+                                    f"Phê duyệt bị vô hiệu hóa do nguồn trích dẫn '{sid}' đã bị thu hồi (REV 07)."
+                                )
+                            cached_copy["is_approval_valid"] = False
+                            cached_copy["can_export"] = False
+                            break
+            except revocation_repository.RevocationStoreUnavailableError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail=str(exc),
+                ) from exc
+            record = _normalize_package_response_payload(cached_copy)
 
     if record is None:
         raise HTTPException(
@@ -1257,7 +1558,15 @@ async def get_approval_state(
 
     proc = await get_process_status(str(ticket_id))
     record["process_status"] = proc["status"] if proc else None
-    record["process_instance_id"] = proc.get("process_instance_id") if proc else None
+    record["process_instance_id"] = (
+        proc.get("process_instance_id")
+        if proc
+        else (
+            (record.get("emergency_escalation") or {}).get("process_instance_id")
+            if isinstance(record.get("emergency_escalation"), dict)
+            else None
+        )
+    )
     return record
 
 
@@ -1405,19 +1714,10 @@ async def _review(
 @approval_router.get("/kpi")
 async def get_copilot_kpi_v1_alias(
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_viewer_role),
+    current_user: dict = Depends(require_governance_role),
 ) -> dict[str, Any]:
-    """v1 alias returning Copilot KPI statistics from DB (CRM-77)."""
+    """v1 alias returning Copilot KPI statistics from DB (MANAGER/ADMIN only)."""
     return await compute_copilot_kpi_stats(db=db)
-
-
-@approval_router.get("/budget")
-async def get_copilot_monthly_budget_v1_alias(
-    db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_viewer_role),
-) -> dict[str, Any]:
-    """v1 alias returning persistent monthly OPS 06 budget & telemetry counters from DB (CRM-106)."""
-    return build_monthly_budget_report(db)
 
 
 @approval_router.get("/{ticket_id}/approval")
@@ -1429,7 +1729,7 @@ async def get_copilot_approval(
 ) -> dict[str, Any]:
     """Return draft, citations, approval_status, and rejection_reason for `ticket_id` (CRM-58)."""
     response.headers["Cache-Control"] = "no-store"
-    return await get_approval_state(ticket_id, db=db)
+    return await get_approval_state(ticket_id, db=db, current_user=current_user)
 
 
 @approval_router.patch("/{ticket_id}/approve")
@@ -1458,7 +1758,7 @@ async def reject_copilot_draft(
     ticket_id: str,
     payload: RejectRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(require_approver_role),
+    current_user: dict = Depends(require_rejecter_role),
 ) -> dict[str, Any]:
     """REJECTED + `rejection_reason`; transitions Camunda User Task to `REJECTED`."""
     reviewer = payload.rejected_by or current_user.get("email") or "unknown"
@@ -1481,7 +1781,7 @@ def _export_user(current_user: dict = Depends(get_current_user)) -> dict:
 
 
 _INTERNAL_PASSAGE_TOKEN = (
-    r"(?:\[(?:passage_id|ref)\s*:\s*[^\]]*\]|\bpassage_id\s*[=:]\s*[A-Za-z0-9._-]+)"
+    r"(?:\[(?:passage_id|ref|snippet_id)\s*:\s*[^\]]*\]|\b(?:passage_id|snippet_id)\s*[=:]\s*[A-Za-z0-9._-]+)"
 )
 
 _DOUBLE_BRACE_PLACEHOLDER_RE = re.compile(r"\{\{[^{}\r\n]+\}\}")
@@ -2224,6 +2524,16 @@ async def export_approved_response(
             detail=str(live_source_check["forbidden_403"]),
         )
 
+    # CRM-147 / DEMO-05 / SUP 04 / REV 07: Strictly block PDF export whenever ticket is hazard-escalated.
+    if bool(getattr(ticket, "is_hazard_escalated", False)):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "SUP 04 / DEMO-05 / REV 07: Ticket đang ở trạng thái chuyển cấp an toàn khẩn cấp "
+                "(is_hazard_escalated=True) — nghiêm cấm xuất PDF phản hồi khách hàng."
+            ),
+        )
+
     if str(package.approval_status).upper() != "APPROVED":
         raise HTTPException(status_code=409, detail="Only approved responses can be exported")
     if not package.reviewed_by:
@@ -2384,8 +2694,10 @@ async def export_approved_response(
 # before routes were attached to `router` / `approval_router`; mount them now.
 import app.main as _app_main  # noqa: E402
 
-if _app_main._backend_components_registered and "/api/v1/copilot/{ticket_id}/approve" not in {
-    getattr(r, "path", "") for r in _app_main.app.routes
-}:
+if _app_main._backend_components_registered and not any(
+    getattr(r, "router", None) is approval_router
+    or getattr(r, "path", "") == "/api/v1/copilot/{ticket_id}/approve"
+    for r in _app_main.app.routes
+):
     _app_main.app.include_router(router, dependencies=[Depends(_app_main._copilot_role_guard)])
     _app_main.app.include_router(approval_router)

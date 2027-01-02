@@ -42,7 +42,7 @@ def policy_client():
         return {"role": user["role"]}
 
     @app.patch("/tickets/{ticket_id}/copilot/approve")
-    def approve(user=Depends(tickets_require_role(UserRole.ENGINEER, UserRole.MANAGER))):
+    def approve(user=Depends(tickets_require_role(UserRole.ENGINEER))):
         return {"role": user["role"]}
 
     return app
@@ -101,13 +101,20 @@ def test_admin_is_not_allowed_to_approve_copilot_ticket(policy_client):
     assert response.status_code == 403
     assert response.json() == {"detail": "Insufficient permissions"}
 
-@pytest.mark.parametrize("role", ["ENGINEER", "MANAGER"])
-def test_engineer_and_manager_can_approve_copilot_ticket(policy_client, role):
-    response = _client_for_role(policy_client, role).patch(
+def test_manager_is_not_allowed_to_approve_copilot_ticket(policy_client):
+    response = _client_for_role(policy_client, "MANAGER").patch(
+        "/tickets/00000000-0000-0000-0000-000000000001/copilot/approve"
+    )
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Insufficient permissions"}
+
+
+def test_engineer_can_approve_copilot_ticket(policy_client):
+    response = _client_for_role(policy_client, "ENGINEER").patch(
         "/tickets/00000000-0000-0000-0000-000000000001/copilot/approve"
     )
     assert response.status_code == 200
-    assert response.json()["role"] == role
+    assert response.json()["role"] == "ENGINEER"
 
 
 def test_unknown_role_is_denied(policy_client):

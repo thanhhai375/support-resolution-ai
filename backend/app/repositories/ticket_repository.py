@@ -847,7 +847,7 @@ async def fetch_ticket_context_for_copilot(
 DEFAULT_PASSAGE_CAP = 300
 DEFAULT_MONTHLY_PACKAGE_CAP = 800
 DEFAULT_MONTHLY_CALL_CAP = 1600
-DEFAULT_MONTHLY_COST_CAP_VND = 5_000_000.0
+DEFAULT_MONTHLY_COST_CAP_VND = 800_000.0
 _INACTIVE_PASSAGE_STATUSES = frozenset(
     {"withdrawn", "revoked", "superseded", "draft", "unapproved", "restricted"}
 )
@@ -1076,9 +1076,10 @@ async def get_dashboard_summary(
     session: AsyncSession,
     *,
     include_governance_details: bool = True,
+    current_user: Optional[dict[str, Any]] = None,
     now: Optional[datetime] = None,
 ) -> dict[str, Any]:
-    """Aggregate real DB metrics for the SongNhat RFP Dashboard (CRM-115).
+    """Aggregate real DB metrics for the SongNhat RFP Dashboard (CRM-115 / CRM-147).
 
     Returns 4 structured sections:
       - `kpis`: queue counters & assistance/escalation rates
@@ -1087,17 +1088,91 @@ async def get_dashboard_summary(
       - `operations_health`: batch freshness (DAT 08), passage cap, revocations, P95 latency,
         and (for MANAGER/ADMIN only) monthly budget/cost caps and AI kill-switch status.
     """
-    from app.repositories import copilot_repository
+    from app.api.deps import normalize_to_legacy_role
+    from app.repositories import copilot_repository, revocation_repository
     from models import CopilotPackage, KnowledgePassage, Product, RevokedEntity, Ticket
+
+    if not revocation_repository.is_authoritative_check_available():
+        raise revocation_repository.RevocationStoreUnavailableError(
+            "Authoritative authorization service unavailable; failing closed"
+        )
+    authoritative_revocations = revocation_repository.list_revocations()
+
+    distinct_revocations: set[tuple[str, str]] = set()
+    revoked_source_ids: set[str] = set()
+    revoked_case_ids: set[str] = set()
+
+    for bucket_name, tt_name in (("users", "user"), ("sources", "source"), ("cases", "case")):
+        for item in authoritative_revocations.get(bucket_name, []):
+            tid_val = str(item.get("target_id") or "").strip()
+            if not tid_val:
+                continue
+            key_norm = tid_val.lower() if tt_name == "user" else tid_val
+            distinct_revocations.add((tt_name, key_norm))
+            if tt_name == "source":
+                revoked_source_ids.add(tid_val)
+            elif tt_name == "case":
+                revoked_case_ids.add(tid_val)
+                revoked_case_ids.add(tid_val.lower())
+
+    if await _table_exists(session, "revoked_entities"):
+        rev_rows = list((await session.execute(select(RevokedEntity))).scalars().all())
+        for rev_obj in rev_rows:
+            tt_val = str(getattr(rev_obj, "target_type", "") or "").strip().lower()
+            tid_val = str(getattr(rev_obj, "target_id", "") or "").strip()
+            if not tt_val or not tid_val:
+                continue
+            key_norm = tid_val.lower() if tt_val == "user" else tid_val
+            distinct_revocations.add((tt_val, key_norm))
+            if tt_val == "source":
+                revoked_source_ids.add(tid_val)
+            elif tt_val == "case":
+                revoked_case_ids.add(tid_val)
+                revoked_case_ids.add(tid_val.lower())
+
+    active_revocations = len(distinct_revocations)
 
     effective_now = ensure_utc(now) or datetime.now(timezone.utc)
     expiring_cutoff = effective_now + timedelta(hours=24)
     month_start = effective_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     month_key = f"{effective_now.year:04d}-{effective_now.month:02d}"
 
-    # 1. Load Tickets + Product codes
+    # 1. Load Tickets + Product codes (excluding revoked cases and enforcing caller case/account scope)
     ticket_stmt = select(Ticket, Product.code).outerjoin(Product, Ticket.product_id == Product.id)
-    ticket_rows = list((await session.execute(ticket_stmt)).all())
+    raw_ticket_rows = list((await session.execute(ticket_stmt)).all())
+
+    caller_legacy_role = normalize_to_legacy_role(current_user.get("role")) if current_user else ""
+    allowed_cases = (
+        set(str(c) for c in current_user["allowed_cases"])
+        if current_user and caller_legacy_role != "administrator" and current_user.get("allowed_cases") is not None
+        else None
+    )
+    allowed_accounts = (
+        set(str(a) for a in current_user["allowed_accounts"])
+        if current_user and caller_legacy_role != "administrator" and current_user.get("allowed_accounts") is not None
+        else None
+    )
+
+    ticket_rows: list[tuple[Any, Any]] = []
+    excluded_ticket_ids: set[Any] = set()
+    for ticket, product_code in raw_ticket_rows:
+        tid_str = str(ticket.id)
+        tnum_str = str(getattr(ticket, "ticket_number", "") or "")
+        if (
+            tid_str in revoked_case_ids
+            or tid_str.lower() in revoked_case_ids
+            or (tnum_str and (tnum_str in revoked_case_ids or tnum_str.lower() in revoked_case_ids))
+        ):
+            excluded_ticket_ids.add(ticket.id)
+            continue
+        if allowed_cases is not None and tid_str not in allowed_cases and tnum_str not in allowed_cases:
+            excluded_ticket_ids.add(ticket.id)
+            continue
+        t_acc = getattr(ticket, "account_id", None) or getattr(ticket, "account_key", None)
+        if allowed_accounts is not None and t_acc is not None and str(t_acc) not in allowed_accounts:
+            excluded_ticket_ids.add(ticket.id)
+            continue
+        ticket_rows.append((ticket, product_code))
 
     # 2. Load CopilotPackages ordered newest-first so we easily pick latest per ticket
     pkg_stmt = select(CopilotPackage).order_by(
@@ -1107,25 +1182,28 @@ async def get_dashboard_summary(
     all_packages = list((await session.execute(pkg_stmt)).scalars().all())
     latest_pkg_by_ticket: dict[Any, Any] = {}
     for pkg in all_packages:
+        if pkg.ticket_id in excluded_ticket_ids:
+            continue
         if pkg.ticket_id not in latest_pkg_by_ticket:
             latest_pkg_by_ticket[pkg.ticket_id] = pkg
 
-    # 3. Load KnowledgePassages for active approved count
+    # 3. Load KnowledgePassages for active approved count (excluding revoked sources)
     passages = list((await session.execute(select(KnowledgePassage))).scalars().all())
     active_approved_passages = 0
     for kp in passages:
         if not kp.is_approved:
             continue
         meta = kp.passage_metadata if isinstance(kp.passage_metadata, dict) else {}
+        pkey = str(meta.get("passage_key") or "").strip()
+        if (
+            str(kp.id) in revoked_source_ids
+            or (kp.document_code and kp.document_code in revoked_source_ids)
+            or (pkey and pkey in revoked_source_ids)
+        ):
+            continue
         st = str(meta.get("status") or meta.get("effective_status") or "current").strip().lower()
         if st not in _INACTIVE_PASSAGE_STATUSES:
             active_approved_passages += 1
-
-    # 4. Active revocations count from PostgreSQL/SQLite `revoked_entities`
-    active_revocations = 0
-    if await _table_exists(session, "revoked_entities"):
-        rev_rows = list((await session.execute(select(RevokedEntity.id))).scalars().all())
-        active_revocations = len(rev_rows)
 
     # 5. Latest ingestion batch metrics (`run_ingestion_batches`, DAT 02 / DAT 08)
     batch_metrics = await _fetch_latest_batch_metrics(session)

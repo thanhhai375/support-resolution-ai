@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from typing import Any
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -8,6 +9,50 @@ from app.repositories import revocation_repository
 from app.services import auth_service
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+CRM40_TO_LEGACY_ROLE: dict[str, str] = {
+    "STAFF": "support_agent",
+    "ENGINEER": "technical_approver",
+    "MANAGER": "knowledge_steward",
+    "ADMIN": "administrator",
+}
+LEGACY_TO_CRM40_ROLE: dict[str, str] = {
+    legacy: crm for crm, legacy in CRM40_TO_LEGACY_ROLE.items()
+}
+
+
+def normalize_to_legacy_role(role: Any) -> str:
+    """Normalize either CRM-40 (STAFF/ENGINEER/MANAGER/ADMIN) or legacy auth role to legacy vocabulary."""
+    raw = getattr(role, "value", role)
+    if raw is None:
+        return ""
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return ""
+    upper = cleaned.upper()
+    if upper in CRM40_TO_LEGACY_ROLE:
+        return CRM40_TO_LEGACY_ROLE[upper]
+    lower = cleaned.lower()
+    if lower in LEGACY_TO_CRM40_ROLE:
+        return lower
+    return lower
+
+
+def normalize_to_crm_role(role: Any) -> str:
+    """Normalize either legacy auth role or CRM-40 role to CRM-40 vocabulary (STAFF/ENGINEER/MANAGER/ADMIN)."""
+    raw = getattr(role, "value", role)
+    if raw is None:
+        return ""
+    cleaned = str(raw).strip()
+    if not cleaned:
+        return ""
+    lower = cleaned.lower()
+    if lower in LEGACY_TO_CRM40_ROLE:
+        return LEGACY_TO_CRM40_ROLE[lower]
+    upper = cleaned.upper()
+    if upper in CRM40_TO_LEGACY_ROLE:
+        return upper
+    return upper
 
 
 def get_bearer_token(
@@ -54,20 +99,24 @@ def get_current_user(
     return user
 
 
-def require_role(*allowed_roles: str) -> Callable[..., dict]:
+def require_role(*allowed_roles: Any) -> Callable[..., dict]:
     """Dependency that restricts endpoint access to users with one of `allowed_roles`.
 
+    Accepts both legacy roles (`administrator`, `knowledge_steward`, `technical_approver`,
+    `support_agent`) and CRM-40 roles (`ADMIN`, `MANAGER`, `ENGINEER`, `STAFF`).
     Raises 401 if unauthenticated and 403 Forbidden if the user's role is not allowed.
     """
-    unknown = set(allowed_roles) - set(settings.valid_roles)
-    if not allowed_roles or unknown:
+    normalized_allowed = tuple(normalize_to_legacy_role(r) for r in allowed_roles)
+    unknown = set(normalized_allowed) - set(settings.valid_roles)
+    if not normalized_allowed or unknown:
         raise ValueError(
             f"Invalid role(s): {sorted(unknown) or 'none provided'}. "
             f"Valid roles: {settings.valid_roles}"
         )
 
     def checker(current_user: dict = Depends(get_current_user)) -> dict:
-        if current_user["role"] not in allowed_roles:
+        caller_legacy_role = normalize_to_legacy_role(current_user.get("role"))
+        if caller_legacy_role not in normalized_allowed:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Forbidden: insufficient permissions",
